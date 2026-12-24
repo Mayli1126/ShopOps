@@ -1,0 +1,303 @@
+# ShopOps v2.1 T01 infrastructure (implementation doc §15.1).
+# Profiles:
+#   core          : nginx, frontend, backend-java, agent-python, mysql, redis, rabbitmq, qdrant
+#   observability : core + prometheus + grafana
+# Usage from repository root: docker compose --profile core config / up -d
+# Secrets are placeholders by default; copy .env.example -> .env and replace before real use.
+
+name: shopops
+
+x-app-env: &app-env
+  SHOPOPS_ENV: "${SHOPOPS_ENV:-dev}"
+  SHOPOPS_DEMO_RESET_ENABLED: "${SHOPOPS_DEMO_RESET_ENABLED:-true}"
+  SHOPOPS_BUSINESS_DB_URL: "${SHOPOPS_BUSINESS_DB_URL:-jdbc:mysql://mysql:3306/shopops?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}"
+  SHOPOPS_AGENT_DB_URL: "${SHOPOPS_AGENT_DB_URL:-mysql+pymysql://shopops_python:change-me-python-db-password@mysql:3306/shopops_agent?charset=utf8mb4}"
+  JWT_ISSUER: "${JWT_ISSUER:-shopops}"
+  JWT_AUDIENCE: "${JWT_AUDIENCE:-shopops-api}"
+  JWT_PRIVATE_KEY_PATH: "${JWT_PRIVATE_KEY_PATH:-deploy/secrets/jwt-private.pem}"
+  JWT_PUBLIC_KEY_PATH: "${JWT_PUBLIC_KEY_PATH:-deploy/secrets/jwt-public.pem}"
+  REFRESH_TOKEN_TTL_DAYS: "${REFRESH_TOKEN_TTL_DAYS:-7}"
+  SERVICE_TOKEN: "${SERVICE_TOKEN:-change-me-service-token-replace-before-use}"
+  AGENT_TOKEN_ENCRYPTION_KEY: "${AGENT_TOKEN_ENCRYPTION_KEY:-change-me-agent-token-encryption-key-replace}"
+  REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+  RABBITMQ_URL: "${RABBITMQ_URL:-amqp://shopops:change-me-rabbitmq-password@rabbitmq:5672/%2f}"
+  QDRANT_URL: "${QDRANT_URL:-http://qdrant:6333}"
+  MODEL_BASE_URL: "${MODEL_BASE_URL:-https://replace-me-model-endpoint.invalid/v1}"
+  MODEL_API_KEY: "${MODEL_API_KEY:-replace-me-model-api-key}"
+  MODEL_NAME: "${MODEL_NAME:-replace-me-primary-model}"
+  FALLBACK_MODEL_NAME: "${FALLBACK_MODEL_NAME:-replace-me-fallback-model}"
+  MODEL_TIMEOUT_SECONDS: "${MODEL_TIMEOUT_SECONDS:-60}"
+  MODEL_MAX_RETRIES: "${MODEL_MAX_RETRIES:-2}"
+  EMBEDDING_BACKEND: "${EMBEDDING_BACKEND:-local}"
+  EMBEDDING_MODEL: "${EMBEDDING_MODEL:-BAAI/bge-small-zh-v1.5}"
+  RERANKER_MODEL: "${RERANKER_MODEL:-BAAI/bge-reranker-base}"
+
+services:
+  mysql:
+    image: mysql:8.0
+    profiles: ["core", "observability"]
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-change-me-root-password}"
+      SHOPOPS_JAVA_DB_USER: "${SHOPOPS_JAVA_DB_USER:-shopops_java}"
+      SHOPOPS_JAVA_DB_PASSWORD: "${SHOPOPS_JAVA_DB_PASSWORD:-change-me-java-db-password}"
+      SHOPOPS_PYTHON_DB_USER: "${SHOPOPS_PYTHON_DB_USER:-shopops_python}"
+      SHOPOPS_PYTHON_DB_PASSWORD: "${SHOPOPS_PYTHON_DB_PASSWORD:-change-me-python-db-password}"
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./deploy/mysql/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - shopops
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["core", "observability"]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - shopops
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    profiles: ["core", "observability"]
+    restart: unless-stopped
+    hostname: shopops-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: "${RABBITMQ_DEFAULT_USER:-shopops}"
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_DEFAULT_PASS:-change-me-rabbitmq-password}"
+      TZ: UTC
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    networks:
+      - shopops
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    profiles: ["core", "observability"]
+    restart: unless-stopped
+    volumes:
+      - qdrant_data:/qdrant/storage
+    ports:
+      - "127.0.0.1:${QDRANT_HTTP_PORT:-6333}:6333"
+      - "127.0.0.1:${QDRANT_GRPC_PORT:-6334}:6334"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - shopops
+
+  backend-java:
+    build:
+      context: ./backend-java
+      dockerfile: Dockerfile
+    image: shopops/backend-java:t01
+    profiles: ["core", "observability"]
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      PORT: 8080
+    volumes:
+      - ./deploy/secrets:/app/deploy/secrets:ro
+      - uploads_data:/data/uploads
+    ports:
+      - "127.0.0.1:${BACKEND_JAVA_PORT:-8080}:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/actuator/health | grep -q '\"status\":\"UP\"' || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 8
+      start_period: 15s
+    networks:
+      - shopops
+
+  agent-python:
+    build:
+      context: ./agent-python
+      dockerfile: Dockerfile
+    image: shopops/agent-python:t01
+    profiles: ["core", "observability"]
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+    volumes:
+      - ./deploy/secrets:/app/deploy/secrets:ro
+      - model_cache:/data/models
+    ports:
+      - "127.0.0.1:${AGENT_PYTHON_PORT:-8000}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+    networks:
+      - shopops
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: shopops/frontend:t01
+    profiles: ["core", "observability"]
+    restart: unless-stopped
+    expose:
+      - "80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 8
+      start_period: 5s
+    networks:
+      - shopops
+
+  nginx:
+    image: nginx:1.27-alpine
+    profiles: ["core", "observability"]
+    restart: unless-stopped
+    ports:
+      - "${NGINX_HTTP_PORT:-80}:80"
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./deploy/nginx/conf.d:/etc/nginx/conf.d:ro
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend-java:
+        condition: service_healthy
+      agent-python:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/nginx-health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 8
+      start_period: 5s
+    networks:
+      - shopops
+
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: ["observability"]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.route-prefix=/prometheus
+      - --web.external-url=http://localhost/prometheus/
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      backend-java:
+        condition: service_healthy
+      agent-python:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:9090/prometheus/-/healthy | grep -q 'Prometheus Server is Healthy' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+    networks:
+      - shopops
+
+  grafana:
+    image: grafana/grafana:latest
+    profiles: ["observability"]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-change-me-grafana-admin-password}"
+      GF_SERVER_ROOT_URL: "${GRAFANA_ROOT_URL:-http://localhost/grafana/}"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3000/grafana/api/health | grep -q '\"database\": \"ok\"' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+    networks:
+      - shopops
+
+networks:
+  shopops:
+    name: shopops
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  mysql_data:
+  redis_data:
+  rabbitmq_data:
+  qdrant_data:
+  uploads_data:
+  model_cache:
+  prometheus_data:
+  grafana_data:

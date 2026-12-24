@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# T01: wait for Compose services to become healthy and verify gateway endpoints.
+# Usage: scripts/healthcheck [core|observability]
+# Does not swallow startup/migration failures: exits non-zero and prints logs on failure.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+PROFILE="${1:-core}"
+if [ "${PROFILE}" = "observability" ]; then
+  SERVICES=(mysql redis rabbitmq qdrant backend-java agent-python frontend nginx prometheus grafana)
+else
+  SERVICES=(mysql redis rabbitmq qdrant backend-java agent-python frontend nginx)
+fi
+
+TIMEOUT="${SHOPOPS_HEALTH_TIMEOUT:-300}"
+DEADLINE=$(( $(date +%s) + TIMEOUT ))
+
+print_failure_logs() {
+  echo "---- docker compose ps (${PROFILE}) ----" >&2
+  docker compose --profile "${PROFILE}" ps >&2 || true
+  for svc in "${SERVICES[@]}"; do
+    echo "---- logs: ${svc} (last 60 lines) ----" >&2
+    docker compose --profile "${PROFILE}" logs --tail=60 "${svc}" >&2 || true
+  done
+}
+
+echo "==> waiting for ${#SERVICES[@]} services in profile ${PROFILE} (timeout ${TIMEOUT}s)"
+while true; do
+  ALL_OK=1
+  for svc in "${SERVICES[@]}"; do
+    cid="$(docker compose --profile "${PROFILE}" ps -q "${svc}" 2>/dev/null || true)"
+    if [ -z "${cid}" ]; then
+      echo "  [WAIT] ${svc}: container not created yet"
+      ALL_OK=0
+      continue
+    fi
+    state="$(docker inspect --format '{{.State.Status}}' "${cid}")"
+    health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${cid}")"
+    if [ "${state}" = "exited" ] || [ "${state}" = "dead" ]; then
+      echo "  [FAIL] ${svc}: state=${state} health=${health}" >&2
+      print_failure_logs
+      exit 1
+    fi
+    if [ "${health}" = "unhealthy" ]; then
+      echo "  [FAIL] ${svc}: health=unhealthy" >&2
+      print_failure_logs
+      exit 1
+    fi
+    if [ "${health}" = "healthy" ] || { [ "${health}" = "none" ] && [ "${state}" = "running" ]; }; then
+      echo "  [OK]   ${svc}: state=${state} health=${health}"
+    else
+      echo "  [WAIT] ${svc}: state=${state} health=${health}"
+      ALL_OK=0
+    fi
+  done
+  if [ "${ALL_OK}" = "1" ]; then
+    break
+  fi
+  if [ "$(date +%s)" -ge "${DEADLINE}" ]; then
+    echo "ERROR: healthcheck timed out after ${TIMEOUT}s" >&2
+    print_failure_logs
+    exit 1
+  fi
+  sleep 3
+done
+
+echo "==> verifying gateway endpoints"
+NGINX_PORT="$(docker compose --profile "${PROFILE}" port nginx 80 2>/dev/null | tail -1 | sed -E 's/.*:([0-9]+)$/\1/')"
+if [ -z "${NGINX_PORT}" ]; then
+  echo "ERROR: unable to resolve published nginx port" >&2
+  exit 1
+fi
+
+check_url() {
+  local label="$1" url="$2" expect="$3"
+  local body
+  body="$(curl -fsS --max-time 5 "${url}")"
+  if ! printf '%s' "${body}" | grep -q "${expect}"; then
+    echo "  [FAIL] ${label}: ${url} did not contain '${expect}'" >&2
+    echo "         body: ${body}" >&2
+    exit 1
+  fi
+  echo "  [OK]   ${label}: ${url} -> 200"
+}
+
+check_url "gateway health"   "http://127.0.0.1:${NGINX_PORT}/nginx-health" "ok"
+check_url "frontend route"   "http://127.0.0.1:${NGINX_PORT}/" "ShopOps"
+check_url "java /api route"  "http://127.0.0.1:${NGINX_PORT}/api/ops/health" '"status":"UP"'
+check_url "python /api/agent" "http://127.0.0.1:${NGINX_PORT}/api/agent/health" '"status":"ok"'
+
+if [ "${PROFILE}" = "observability" ]; then
+  check_url "prometheus route" "http://127.0.0.1:${NGINX_PORT}/prometheus/-/healthy" "Prometheus Server is Healthy"
+  check_url "grafana route"    "http://127.0.0.1:${NGINX_PORT}/grafana/api/health" '"database": "ok"'
+fi
+
+echo "HEALTHCHECK PASS (${PROFILE})"

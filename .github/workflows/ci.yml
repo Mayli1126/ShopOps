@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Contract baseline + Compose config + Nginx isolation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate contract baseline (T00)
+        run: python scripts/check-contracts
+      - name: Validate Nginx /api/internal isolation
+        run: python scripts/check-nginx-isolation
+      - name: Prepare placeholder env for compose config
+        run: cp .env.example .env
+      - name: Validate Compose core profile
+        run: docker compose --profile core config >/dev/null && echo "COMPOSE_CORE_CONFIG_OK"
+      - name: Validate Compose observability profile
+        run: docker compose --profile observability config >/dev/null && echo "COMPOSE_OBSERVABILITY_CONFIG_OK"
+
+  java-placeholder:
+    name: Java placeholder build/test (T02 replaces)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build/test Java backend
+        run: |
+          if [ -f backend-java/pom.xml ]; then
+            (cd backend-java && rm -rf /tmp/shopops-m2 && ./mvnw -q -Dmaven.repo.local=/tmp/shopops-m2 test)
+          else
+            mkdir -p /tmp/shopops-java-classes
+            javac -d /tmp/shopops-java-classes backend-java/src/Main.java
+            echo "JAVA_PLACEHOLDER_COMPILE_OK (T02 will add Spring Boot tests)"
+          fi
+
+  python-placeholder:
+    name: Python placeholder tests (T03 replaces)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile/test Python agent service
+        run: |
+          python -m py_compile agent-python/main.py
+          if [ -f agent-python/pyproject.toml ] || [ -d agent-python/tests ]; then
+            python -m pip install -q pytest
+            (cd agent-python && python -m pytest -q)
+          else
+            echo "PYTHON_PLACEHOLDER_COMPILE_OK (T03 will add FastAPI tests)"
+          fi
+
+  frontend-placeholder:
+    name: Frontend placeholder build (T04 replaces)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build frontend
+        run: |
+          if [ -f frontend/package.json ]; then
+            corepack enable
+            (cd frontend && pnpm install --frozen-lockfile && pnpm build)
+          else
+            docker build -t shopops-frontend-ci -f frontend/Dockerfile frontend
+            echo "FRONTEND_PLACEHOLDER_BUILD_OK (T04 will add Vite/React build)"
+          fi

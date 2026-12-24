@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Verify Nginx gateway has the required /api/internal/** network isolation rule.
+
+Checks deploy/nginx/conf.d/default.conf for a /api/internal/ location block that:
+  - has at least one `allow <cidr-or-ip>;`
+  - ends with `deny all;` after the allow entries
+  - proxies to the Java backend
+Also checks /api/agent/ -> Python, /api/ -> Java and monitoring paths are not open.
+Exits 0 on PASS, 1 on FAIL.
+"""
+from __future__ import annotations
+
+import pathlib
+import re
+import sys
+
+CONF = pathlib.Path(__file__).resolve().parent.parent / "deploy" / "nginx" / "conf.d" / "default.conf"
+
+
+def extract_block(text: str, header_pattern: str) -> str | None:
+    m = re.search(header_pattern, text)
+    if not m:
+        return None
+    start = text.find("{", m.start())
+    if start == -1:
+        return None
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1 : i]
+    return None
+
+
+def main() -> int:
+    if not CONF.exists():
+        print(f"[FAIL] missing nginx config: {CONF}")
+        return 1
+    text = CONF.read_text(encoding="utf-8")
+    errors: list[str] = []
+
+    internal = extract_block(text, r"location\s+\^~\s+/api/internal/\s*\{")
+    if internal is None:
+        errors.append("missing `location ^~ /api/internal/ { ... }` block")
+    else:
+        allows = re.findall(r"\ballow\s+([0-9a-fA-F:.]+(?:/\d+)?)\s*;", internal)
+        if not allows:
+            errors.append("/api/internal/ block has no `allow <ip-or-cidr>;`")
+        if not re.search(r"\bdeny\s+all\s*;", internal):
+            errors.append("/api/internal/ block has no `deny all;`")
+        if allows and re.search(r"\bdeny\s+all\s*;", internal):
+            last_allow = max(m.end() for m in re.finditer(r"\ballow\s+[^;]+;", internal))
+            deny_pos = re.search(r"\bdeny\s+all\s*;", internal).start()
+            if deny_pos < last_allow:
+                errors.append("`deny all;` must come after `allow` entries")
+        if "backend_java_upstream" not in internal:
+            errors.append("/api/internal/ block does not proxy to backend_java_upstream")
+        print(f"[INFO] /api/internal/ allow entries: {allows}")
+
+    agent = extract_block(text, r"location\s+\^~\s+/api/agent/\s*\{")
+    if agent is None or "agent_python_upstream" not in agent:
+        errors.append("/api/agent/ block missing or not proxying to agent_python_upstream")
+    if agent and "proxy_buffering off" not in agent:
+        errors.append("/api/agent/ block must disable proxy_buffering for SSE")
+    if agent and "Last-Event-ID" not in agent:
+        errors.append("/api/agent/ block must forward Last-Event-ID")
+
+    api = extract_block(text, r"location\s+\^~\s+/api/\s*\{")
+    if api is None or "backend_java_upstream" not in api:
+        errors.append("/api/ block missing or not proxying to backend_java_upstream")
+
+    callbacks = extract_block(text, r"location\s+\^~\s+/api/callbacks/\s*\{")
+    if callbacks is None or "backend_java_upstream" not in callbacks:
+        errors.append("/api/callbacks/ block missing or not proxying to backend_java_upstream")
+
+    for mon in ("grafana", "prometheus"):
+        block = extract_block(text, rf"location\s+\^~\s+/{mon}/\s*\{{")
+        if block is None:
+            errors.append(f"/{mon}/ location missing")
+        elif not re.search(r"\bdeny\s+all\s*;", block):
+            errors.append(f"/{mon}/ location must be restricted with `deny all;`")
+
+    if errors:
+        for e in errors:
+            print(f"[FAIL] {e}")
+        return 1
+    print("[PASS] Nginx routes and /api/internal/** isolation rule verified")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

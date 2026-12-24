@@ -1,0 +1,45 @@
+{
+  "annotations": { "list": [] },
+  "editable": false,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "shopops-prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 0 },
+      "id": 1,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto"
+      },
+      "targets": [
+        { "expr": "up", "legendFormat": "{{job}}", "refId": "A" }
+      ],
+      "title": "Targets Up (T01/T27 placeholder)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "shopops-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "id": 2,
+      "targets": [
+        { "expr": "sum by (job) (rate(prometheus_http_requests_total[5m]))", "legendFormat": "{{job}}", "refId": "A" }
+      ],
+      "title": "Prometheus HTTP Request Rate (placeholder)",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["shopops", "t01"],
+  "templating": { "list": [] },
+  "time": { "from": "now-15m", "to": "now" },
+  "timezone": "browser",
+  "title": "ShopOps Overview (T01 placeholder)",
+  "uid": "shopops-overview",
+  "version": 1
+}

@@ -1,0 +1,20 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # T02 will expose Spring Boot Actuator Prometheus metrics here.
+  - job_name: backend-java
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["backend-java:8080"]
+
+  # T03 will expose Python Agent Harness metrics here.
+  - job_name: agent-python
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["agent-python:8000"]

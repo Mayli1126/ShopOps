@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# T01: stop Compose services. Data volumes are preserved unless `--volumes` is passed.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+docker compose --profile core --profile observability down "$@"

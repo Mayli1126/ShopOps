@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# T01: build and start ShopOps core infrastructure, then wait until healthy.
+# Usage:
+#   scripts/dev-up                    # core profile (default)
+#   scripts/dev-up --observability    # core + prometheus/grafana
+#   scripts/dev-up --no-build         # optional extra args passed to `docker compose up`
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+PROFILE="core"
+if [ "${1:-}" = "--observability" ]; then
+  PROFILE="observability"
+  shift
+fi
+
+if [ ! -f .env ]; then
+  echo "INFO: .env not found; using compose placeholder defaults." >&2
+  echo "INFO: copy .env.example to .env and replace placeholders before real use." >&2
+fi
+
+echo "==> docker compose --profile ${PROFILE} up -d --build $*"
+docker compose --profile "${PROFILE}" up -d --build "$@"
+
+exec scripts/healthcheck "${PROFILE}"
