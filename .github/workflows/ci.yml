@@ -59,7 +59,7 @@ jobs:
         run: |
           python -m py_compile agent-python/main.py
           if [ -f agent-python/pyproject.toml ] || [ -d agent-python/tests ]; then
-            python -m pip install -q pytest
+            python -m pip install -e "./agent-python[dev]"
             (cd agent-python && python -m pytest -q)
           else
             echo "PYTHON_PLACEHOLDER_COMPILE_OK (T03 will add FastAPI tests)"

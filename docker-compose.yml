@@ -11,11 +11,14 @@ x-app-env: &app-env
   SHOPOPS_ENV: "${SHOPOPS_ENV:-dev}"
   SHOPOPS_DEMO_RESET_ENABLED: "${SHOPOPS_DEMO_RESET_ENABLED:-true}"
   SHOPOPS_BUSINESS_DB_URL: "${SHOPOPS_BUSINESS_DB_URL:-jdbc:mysql://mysql:3306/shopops?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}"
+  SHOPOPS_JAVA_DB_USER: "${SHOPOPS_JAVA_DB_USER:-shopops_java}"
+  SHOPOPS_JAVA_DB_PASSWORD: "${SHOPOPS_JAVA_DB_PASSWORD:-change-me-java-db-password}"
   SHOPOPS_AGENT_DB_URL: "${SHOPOPS_AGENT_DB_URL:-mysql+pymysql://shopops_python:change-me-python-db-password@mysql:3306/shopops_agent?charset=utf8mb4}"
   JWT_ISSUER: "${JWT_ISSUER:-shopops}"
   JWT_AUDIENCE: "${JWT_AUDIENCE:-shopops-api}"
   JWT_PRIVATE_KEY_PATH: "${JWT_PRIVATE_KEY_PATH:-deploy/secrets/jwt-private.pem}"
   JWT_PUBLIC_KEY_PATH: "${JWT_PUBLIC_KEY_PATH:-deploy/secrets/jwt-public.pem}"
+  JWT_JWKS_URL: "${JWT_JWKS_URL:-}"
   REFRESH_TOKEN_TTL_DAYS: "${REFRESH_TOKEN_TTL_DAYS:-7}"
   SERVICE_TOKEN: "${SERVICE_TOKEN:-change-me-service-token-replace-before-use}"
   AGENT_TOKEN_ENCRYPTION_KEY: "${AGENT_TOKEN_ENCRYPTION_KEY:-change-me-agent-token-encryption-key-replace}"
@@ -28,9 +31,12 @@ x-app-env: &app-env
   FALLBACK_MODEL_NAME: "${FALLBACK_MODEL_NAME:-replace-me-fallback-model}"
   MODEL_TIMEOUT_SECONDS: "${MODEL_TIMEOUT_SECONDS:-60}"
   MODEL_MAX_RETRIES: "${MODEL_MAX_RETRIES:-2}"
+  MODEL_PROVIDER: "${MODEL_PROVIDER:-fake}"
   EMBEDDING_BACKEND: "${EMBEDDING_BACKEND:-local}"
   EMBEDDING_MODEL: "${EMBEDDING_MODEL:-BAAI/bge-small-zh-v1.5}"
   RERANKER_MODEL: "${RERANKER_MODEL:-BAAI/bge-reranker-base}"
+  CORS_ALLOW_ORIGINS: "${CORS_ALLOW_ORIGINS:-http://localhost}"
+  LOG_LEVEL: "${LOG_LEVEL:-INFO}"
 
 services:
   mysql:
