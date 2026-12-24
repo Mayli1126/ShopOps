@@ -1,0 +1,132 @@
+{
+  "name": "list_anomaly_tickets",
+  "version": "2.1",
+  "description": "分页查询订单异常工单。",
+  "handler": "JAVA",
+  "access_type": "read",
+  "risk_level": "low",
+  "required_roles": [
+    "STORE_ADMIN",
+    "OPS",
+    "APPROVER"
+  ],
+  "hitl_mode": "NONE",
+  "action_type": null,
+  "timeout_ms": 5000,
+  "retry_policy": {
+    "mode": "READ_RETRY",
+    "max_retries": 2,
+    "backoff_ms": [
+      200,
+      1000
+    ],
+    "retry_on": [
+      "TOOL_TIMEOUT",
+      "TOOL_FAILED"
+    ]
+  },
+  "idempotency_required": false,
+  "error_types": [
+    "CROSS_STORE_ACCESS",
+    "DELEGATION_EXPIRED",
+    "FORBIDDEN",
+    "NOT_FOUND",
+    "TOOL_FAILED",
+    "TOOL_TIMEOUT",
+    "VALIDATION_ERROR"
+  ],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "OPEN",
+          "ANALYZING",
+          "PENDING_APPROVAL",
+          "PENDING_CONFIRMATION",
+          "EXECUTING",
+          "VERIFYING",
+          "CLOSED",
+          "REJECTED",
+          "FAILED",
+          "REPLAN",
+          "MANUAL"
+        ]
+      },
+      "anomaly_type": {
+        "type": "string",
+        "enum": [
+          "LATE_SHIPMENT",
+          "LOGISTICS_STALLED",
+          "REFUND_SURGE",
+          "AMOUNT_MISMATCH",
+          "STATE_INCONSISTENCY",
+          "PAYMENT_EXCEPTION"
+        ]
+      },
+      "page": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 1
+      },
+      "page_size": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100,
+        "default": 20
+      }
+    }
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "status",
+      "data",
+      "error_code",
+      "approval_id",
+      "message"
+    ],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "WAITING_HUMAN",
+          "REJECTED",
+          "FAILED"
+        ]
+      },
+      "data": {
+        "type": "object"
+      },
+      "error_code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          null,
+          "CROSS_STORE_ACCESS",
+          "DELEGATION_EXPIRED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "TOOL_FAILED",
+          "TOOL_TIMEOUT",
+          "VALIDATION_ERROR"
+        ]
+      },
+      "approval_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": "string"
+      }
+    }
+  }
+}

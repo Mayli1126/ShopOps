@@ -1,0 +1,131 @@
+{
+  "name": "save_anomaly_plan",
+  "version": "2.1",
+  "description": "保存异常处理计划（仅建议，不执行动作）。",
+  "handler": "JAVA",
+  "access_type": "write",
+  "risk_level": "low",
+  "required_roles": [
+    "OPS"
+  ],
+  "hitl_mode": "NONE",
+  "action_type": null,
+  "timeout_ms": 10000,
+  "retry_policy": {
+    "mode": "IDEMPOTENT_RETRY",
+    "max_retries": 1,
+    "backoff_ms": [
+      500
+    ],
+    "retry_on": [
+      "TOOL_TIMEOUT",
+      "TOOL_FAILED"
+    ]
+  },
+  "idempotency_required": true,
+  "error_types": [
+    "CROSS_STORE_ACCESS",
+    "DELEGATION_EXPIRED",
+    "FORBIDDEN",
+    "IDEMPOTENCY_CONFLICT",
+    "NOT_FOUND",
+    "STATE_CONFLICT",
+    "TOOL_FAILED",
+    "TOOL_TIMEOUT",
+    "VALIDATION_ERROR",
+    "VERSION_CONFLICT"
+  ],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "anomaly_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "plan_json": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "action_type": {
+                  "type": "string"
+                },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {}
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "required": [
+      "anomaly_id",
+      "plan_json"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "status",
+      "data",
+      "error_code",
+      "approval_id",
+      "message"
+    ],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "WAITING_HUMAN",
+          "REJECTED",
+          "FAILED"
+        ]
+      },
+      "data": {
+        "type": "object"
+      },
+      "error_code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          null,
+          "CROSS_STORE_ACCESS",
+          "DELEGATION_EXPIRED",
+          "FORBIDDEN",
+          "IDEMPOTENCY_CONFLICT",
+          "NOT_FOUND",
+          "STATE_CONFLICT",
+          "TOOL_FAILED",
+          "TOOL_TIMEOUT",
+          "VALIDATION_ERROR",
+          "VERSION_CONFLICT"
+        ]
+      },
+      "approval_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": "string"
+      }
+    }
+  }
+}

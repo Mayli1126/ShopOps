@@ -1,0 +1,183 @@
+{
+  "name": "create_product_draft",
+  "version": "2.1",
+  "description": "创建商品草稿（DRAFT）内容并生成 SKU；Agent 发起时为确认动作，不发布商品。",
+  "handler": "JAVA",
+  "access_type": "write",
+  "risk_level": "medium",
+  "required_roles": [
+    "OPS"
+  ],
+  "hitl_mode": "CONFIRMATION",
+  "action_type": "CREATE_PRODUCT_DRAFT",
+  "timeout_ms": 10000,
+  "retry_policy": {
+    "mode": "IDEMPOTENT_RETRY",
+    "max_retries": 1,
+    "backoff_ms": [
+      500
+    ],
+    "retry_on": [
+      "TOOL_TIMEOUT",
+      "TOOL_FAILED"
+    ]
+  },
+  "idempotency_required": true,
+  "error_types": [
+    "CROSS_STORE_ACCESS",
+    "DELEGATION_EXPIRED",
+    "FORBIDDEN",
+    "IDEMPOTENCY_CONFLICT",
+    "NOT_FOUND",
+    "PRODUCT_COMPLIANCE_FAILED",
+    "PRODUCT_VERSION_CONFLICT",
+    "STATE_CONFLICT",
+    "TOOL_FAILED",
+    "TOOL_TIMEOUT",
+    "VALIDATION_ERROR",
+    "VERSION_CONFLICT"
+  ],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "title": {
+        "type": "string"
+      },
+      "spu_code": {
+        "type": "string"
+      },
+      "category_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "brand": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "selling_points": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "images": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "skus": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sku_code": {
+              "type": "string"
+            },
+            "spec": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "color": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "string"
+                },
+                "spec_name": {
+                  "type": "string"
+                },
+                "spec_value": {
+                  "type": "string"
+                }
+              }
+            },
+            "price_cents": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cost_cents": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "INACTIVE"
+              ]
+            }
+          },
+          "required": [
+            "sku_code",
+            "price_cents",
+            "cost_cents"
+          ]
+        },
+        "minItems": 1
+      }
+    },
+    "required": [
+      "title"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "status",
+      "data",
+      "error_code",
+      "approval_id",
+      "message"
+    ],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "WAITING_HUMAN",
+          "REJECTED",
+          "FAILED"
+        ]
+      },
+      "data": {
+        "type": "object"
+      },
+      "error_code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          null,
+          "CROSS_STORE_ACCESS",
+          "DELEGATION_EXPIRED",
+          "FORBIDDEN",
+          "IDEMPOTENCY_CONFLICT",
+          "NOT_FOUND",
+          "PRODUCT_COMPLIANCE_FAILED",
+          "PRODUCT_VERSION_CONFLICT",
+          "STATE_CONFLICT",
+          "TOOL_FAILED",
+          "TOOL_TIMEOUT",
+          "VALIDATION_ERROR",
+          "VERSION_CONFLICT"
+        ]
+      },
+      "approval_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": "string"
+      }
+    }
+  }
+}

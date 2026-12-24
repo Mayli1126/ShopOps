@@ -1,0 +1,144 @@
+{
+  "name": "propose_refund",
+  "version": "2.1",
+  "description": "提交退款/退货审批提案（仅 REFUND_ONLY/RETURN_REFUND）；金额与明细由预钩子计算。",
+  "handler": "JAVA",
+  "access_type": "write",
+  "risk_level": "high",
+  "required_roles": [
+    "CS",
+    "OPS"
+  ],
+  "hitl_mode": "APPROVAL",
+  "action_type": "CREATE_REFUND",
+  "timeout_ms": 10000,
+  "retry_policy": {
+    "mode": "IDEMPOTENT_RETRY",
+    "max_retries": 1,
+    "backoff_ms": [
+      500
+    ],
+    "retry_on": [
+      "TOOL_TIMEOUT",
+      "TOOL_FAILED"
+    ]
+  },
+  "idempotency_required": true,
+  "error_types": [
+    "APPROVAL_REQUIRED",
+    "CROSS_STORE_ACCESS",
+    "DELEGATION_EXPIRED",
+    "FORBIDDEN",
+    "IDEMPOTENCY_CONFLICT",
+    "NOT_FOUND",
+    "REFUND_AMOUNT_EXCEEDED",
+    "REFUND_IN_PROGRESS",
+    "REFUND_NOT_ELIGIBLE",
+    "REFUND_STATE_CONFLICT",
+    "STATE_CONFLICT",
+    "TOOL_FAILED",
+    "TOOL_TIMEOUT",
+    "VALIDATION_ERROR",
+    "VERSION_CONFLICT"
+  ],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "order_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "refund_type": {
+        "type": "string",
+        "enum": [
+          "REFUND_ONLY",
+          "RETURN_REFUND"
+        ]
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "minItems": 1
+      },
+      "reason_code": {
+        "type": "string",
+        "enum": [
+          "BUYER_REMORSE",
+          "QUALITY_ISSUE",
+          "WRONG_ITEM",
+          "LATE_DELIVERY",
+          "MERCHANT_FAULT",
+          "OTHER"
+        ]
+      }
+    },
+    "required": [
+      "order_id",
+      "refund_type",
+      "items",
+      "reason_code"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "status",
+      "data",
+      "error_code",
+      "approval_id",
+      "message"
+    ],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "WAITING_HUMAN",
+          "REJECTED",
+          "FAILED"
+        ]
+      },
+      "data": {
+        "type": "object"
+      },
+      "error_code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          null,
+          "APPROVAL_REQUIRED",
+          "CROSS_STORE_ACCESS",
+          "DELEGATION_EXPIRED",
+          "FORBIDDEN",
+          "IDEMPOTENCY_CONFLICT",
+          "NOT_FOUND",
+          "REFUND_AMOUNT_EXCEEDED",
+          "REFUND_IN_PROGRESS",
+          "REFUND_NOT_ELIGIBLE",
+          "REFUND_STATE_CONFLICT",
+          "STATE_CONFLICT",
+          "TOOL_FAILED",
+          "TOOL_TIMEOUT",
+          "VALIDATION_ERROR",
+          "VERSION_CONFLICT"
+        ]
+      },
+      "approval_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": "string"
+      }
+    }
+  }
+}

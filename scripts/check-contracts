@@ -1,0 +1,1609 @@
+#!/usr/bin/env python3
+"""ShopOps contract checker (T00).
+
+Standard-library only. Validates machine-readable contracts under specs/
+and repository acceptance artifacts against the v2.1 PRD / implementation docs.
+
+Usage:
+  python scripts/check-contracts [--spec-dir PATH] [--docs-dir PATH]
+Exit codes: 0 = all checks passed, 1 = one or more checks failed.
+"""
+
+import argparse
+import csv
+import json
+import pathlib
+import re
+import sys
+
+PRD_NAME = "ShopOps电商运营Agent平台需求与技术方案.md"
+IMP_NAME = "ShopOps开发实施文档.md"
+CSV_HEADER = ["acceptance_id", "prd_section", "contract_clause", "tables", "apis", "tools",
+              "test_class_or_case", "task_ids", "notes"]
+
+SYSTEM_FIELDS = {
+    "user_id", "store_id", "run_id", "approval_id", "idempotency_key",
+    "trace_id", "requester_user_id", "agent_run_id",
+}
+
+VALID_BIZ_TYPES = {
+    "product", "sku", "inventory", "order", "ad_campaign", "ad_import_batch",
+    "support_ticket", "flash_sale_activity", "coupon",
+}
+
+VALID_ROLES = {"STORE_ADMIN", "OPS", "CS", "APPROVER"}
+
+TOOL_FIELDS = [
+    "name", "version", "description", "handler", "access_type", "risk_level",
+    "required_roles", "hitl_mode", "action_type", "timeout_ms", "retry_policy",
+    "idempotency_required", "error_types", "input_schema", "output_schema",
+]
+
+
+class Reporter:
+    def __init__(self):
+        self.results = []
+
+    def check(self, cid, ok, pass_msg, fail_msg=None):
+        if ok:
+            self.results.append((cid, True, pass_msg))
+            print(f"[PASS] {cid} {pass_msg}")
+        else:
+            self.results.append((cid, False, fail_msg or pass_msg))
+            print(f"[FAIL] {cid} {fail_msg or pass_msg}")
+
+    def summary(self):
+        total = len(self.results)
+        passed = sum(1 for _, ok, _ in self.results if ok)
+        failed = total - passed
+        print(f"SUMMARY: subchecks={total} passed={passed} failed={failed}")
+        print("RESULT: " + ("PASS" if failed == 0 else "FAIL"))
+        return failed == 0
+
+
+def _short(items, limit=8):
+    items = sorted(str(x) for x in items)
+    if len(items) <= limit:
+        return ", ".join(items) if items else "(none)"
+    return ", ".join(items[:limit]) + f" ... (+{len(items) - limit} more)"
+
+
+# ---------------- Markdown helpers ----------------
+
+HEADING_RE = re.compile(r"^(#{1,6})\s+([0-9]+(?:\.[0-9]+)*)\.?\s+(.*)$", re.M)
+
+
+def split_sections(text):
+    if not text:
+        return {}
+    matches = list(HEADING_RE.finditer(text))
+    out = {}
+    for i, m in enumerate(matches):
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        number = m.group(2)
+        body = text[start:end]
+        if number in out:
+            out[number] += "\n" + body
+        else:
+            out[number] = body
+    return out
+
+
+def _is_separator(cells):
+    if not cells:
+        return False
+    return all(re.fullmatch(r":?-{2,}:?", c.strip()) for c in cells if c.strip() != "")
+
+
+def table_rows(section):
+    rows = []
+    block = []
+    if not section:
+        return rows
+
+    def flush():
+        nonlocal block
+        for cells in block:
+            if _is_separator(cells):
+                continue
+            rows.append([c.strip() for c in cells])
+        block = []
+
+    for line in section.splitlines():
+        s = line.strip()
+        if s.startswith("|") and s.endswith("|"):
+            cells = [c.strip() for c in s[1:-1].split("|")]
+            block.append(cells)
+        else:
+            if block:
+                flush()
+    if block:
+        flush()
+    return rows
+
+
+def backtick_tokens(cell, pattern=r"([A-Za-z][A-Za-z0-9_.\-]+)"):
+    return re.findall(r"`(" + pattern + r")`", cell or "")
+
+
+def strip_code(s):
+    return (s or "").replace("`", "").strip()
+
+
+def load_text(path):
+    try:
+        return path.read_text(encoding="utf-8")
+    except Exception:
+        return None
+
+
+# ---------------- Doc extractors ----------------
+
+def parse_error_codes(imp):
+    sec = split_sections(imp).get("1.6", "")
+    out = set()
+    for cells in table_rows(sec):
+        if len(cells) < 2:
+            continue
+        out.update(re.findall(r"`([A-Z][A-Z0-9_]*)`", cells[1]))
+    return out
+
+
+def parse_failure_classes_and_map(imp):
+    sec = split_sections(imp).get("7.10", "")
+    classes = set()
+    m = re.search(r"失败分类至少[：:]\s*(.+)", sec)
+    if m:
+        classes.update(re.findall(r"`([A-Z][A-Z0-9_]+)`", m.group(1)))
+    mapping = {}
+    for cells in table_rows(sec):
+        if len(cells) < 2:
+            continue
+        cats = re.findall(r"`([A-Z][A-Z0-9_]+)`", cells[0])
+        if not cats or cells[0].strip() in ("失败分类",):
+            continue
+        # Only treat rows whose first cell is entirely category tokens / separators.
+        if not re.fullmatch(r"[\s`/|A-Z0-9_]+", cells[0]):
+            continue
+        codes = []
+        for tok in re.findall(r"`([^`]+)`", cells[1]):
+            tok = tok.strip()
+            if "=" in tok or " " in tok:
+                continue
+            if re.fullmatch(r"[A-Z][A-Z0-9_]+", tok):
+                codes.append(tok)
+        for c in cats:
+            mapping[c] = sorted(set(codes))
+    return classes, mapping
+
+
+def parse_events(imp):
+    sec = split_sections(imp).get("1.9", "")
+    events = set()
+    for cells in table_rows(sec):
+        if len(cells) < 2:
+            continue
+        for tok in re.findall(r"`([a-z][a-z0-9_.]+)`", cells[1]):
+            if "." in tok:
+                events.add(tok)
+    return events
+
+
+def parse_envelope_fields(imp):
+    sec = split_sections(imp).get("1.9", "")
+    m = re.search(r"```json\s*(\{.*?\})\s*```", sec, re.S)
+    if not m:
+        return set()
+    try:
+        obj = json.loads(m.group(1))
+    except Exception:
+        return set()
+    return set(obj.keys()) if isinstance(obj, dict) else set()
+
+
+def parse_actions(imp):
+    secs = split_sections(imp)
+    out = {}
+    for num, mode in (("6.4.1", "APPROVAL"), ("6.4.2", "CONFIRMATION")):
+        for cells in table_rows(secs.get(num, "")):
+            if not cells:
+                continue
+            m = re.fullmatch(r"`([A-Z][A-Z0-9_]+)`", cells[0].strip())
+            if m and m.group(1) not in ("ACTION_TYPE",):
+                out[m.group(1)] = mode
+    return out
+
+
+def parse_tool_names(imp):
+    sec = split_sections(imp).get("7.5.2", "")
+    names = []
+    for cells in table_rows(sec):
+        if not cells:
+            continue
+        m = re.fullmatch(r"`([a-z][a-z0-9_]+)`", cells[0].strip())
+        if m:
+            names.append(m.group(1))
+    return names
+
+
+def _extract_route_segments(first_cell):
+    """Parse method/path pairs from an API table first cell, handling shorthand."""
+    raw = strip_code(first_cell)
+    segments = re.split(r"\s+/\s+", raw)
+    pairs = []
+    base_full_path = None
+    methods_re = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE)\b")
+    for seg in segments:
+        seg = seg.strip()
+        if not seg:
+            continue
+        methods = methods_re.findall(seg)
+        if not methods:
+            continue
+        path_m = re.search(r"(/api/[A-Za-z0-9_\-/{}.]+)", seg)
+        if path_m:
+            path = path_m.group(1).rstrip(".,;")
+            if path.startswith("/api/"):
+                base_full_path = path
+        else:
+            # shorthand like GET /{id}
+            rel_m = re.search(r"(/\{[A-Za-z0-9_]+\}[A-Za-z0-9_/\-{}]*)", seg)
+            if rel_m and base_full_path:
+                path = base_full_path.rstrip("/") + rel_m.group(1)
+            else:
+                continue
+        for method in methods:
+            pairs.append((method.upper(), path))
+    return pairs
+
+
+def normalize_path(path):
+    return re.sub(r"\{[^}]+\}", "{}", path)
+
+
+def parse_doc_routes(imp):
+    secs = split_sections(imp)
+    java_routes = set()
+    python_routes = set()
+    # §8.x tables belong to Java except /api/agent/** (admin reset row belongs to Python)
+    for num, body in secs.items():
+        if not num.startswith("8."):
+            continue
+        for cells in table_rows(body):
+            if not cells:
+                continue
+            pairs = _extract_route_segments(cells[0])
+            for method, path in pairs:
+                norm = normalize_path(path)
+                if path.startswith("/api/agent/"):
+                    python_routes.add((method, norm))
+                else:
+                    java_routes.add((method, norm))
+    # §9.x tables belong to Python
+    for num, body in secs.items():
+        if not num.startswith("9."):
+            continue
+        for cells in table_rows(body):
+            if not cells:
+                continue
+            for method, path in _extract_route_segments(cells[0]):
+                python_routes.add((method, normalize_path(path)))
+    return java_routes, python_routes
+
+
+def parse_openapi_routes(doc):
+    routes = set()
+    for path, item in (doc.get("paths") or {}).items():
+        if not isinstance(item, dict):
+            continue
+        for method in ("get", "post", "put", "patch", "delete"):
+            if method in item:
+                routes.add((method.upper(), normalize_path(path)))
+    return routes
+
+
+def parse_state_cell(cell, wait_states=None):
+    raw_cell = cell or ""
+    has_create = "创建" in raw_cell
+    s = raw_cell.replace("`", "").replace("**", "").strip()
+    s = re.sub(r"[（(][^）)]*[）)]", "", s).strip()
+    parts = re.split(r"[/,、]", s)
+    out = []
+    for part in parts:
+        p = part.strip()
+        if p == "WAITING_*":
+            if wait_states:
+                out.extend(sorted(wait_states))
+            else:
+                out.append("WAITING_*")
+            continue
+        p = p.strip("*").strip()
+        if re.fullmatch(r"[A-Z][A-Z0-9_]+", p):
+            out.append(p)
+    if not out and has_create:
+        return ["__CREATE__"]
+    return out
+
+
+def extract_state_section(imp, sec_num, wait_states=None):
+    sec = split_sections(imp).get(sec_num, "")
+    states = set()
+    transitions = set()
+    for cells in table_rows(sec):
+        if len(cells) < 2:
+            continue
+        if "当前状态" in cells[0] or cells[0].strip() in ("当前状态", "状态"):
+            continue
+        srcs = parse_state_cell(cells[0], wait_states)
+        dsts = parse_state_cell(cells[1], wait_states)
+        # Ignore explicit illegal transition rows / no-change rows
+        rest = " ".join(cells[2:]) if len(cells) > 2 else ""
+        if any(k in rest for k in ("非法", "不允许", "不设为持久状态", "衍生状态")):
+            continue
+        for s in srcs:
+            if s not in ("__CREATE__", "WAITING_*"):
+                states.add(s)
+        for s in dsts:
+            if s not in ("__CREATE__", "WAITING_*"):
+                states.add(s)
+        if srcs == ["__CREATE__"]:
+            continue
+        for frm in srcs:
+            if frm == "__CREATE__":
+                continue
+            for to in dsts:
+                if to in ("__CREATE__",):
+                    continue
+                if frm == to:
+                    continue
+                transitions.add((frm, to))
+    return states, transitions
+
+
+def parse_table_names(imp, section_nums):
+    names = set()
+    secs = split_sections(imp)
+    for num in section_nums:
+        for cells in table_rows(secs.get(num, "")):
+            if not cells:
+                continue
+            m = re.fullmatch(r"`([a-z][a-z0-9_]+)`", cells[0].strip())
+            if m:
+                names.add(m.group(1))
+    return names
+
+
+def parse_config_keys(imp):
+    sec = split_sections(imp).get("1.11", "")
+    keys = []
+    for cells in table_rows(sec):
+        if not cells:
+            continue
+        m = re.fullmatch(r"`([a-z][a-z0-9_]+)`", cells[0].strip())
+        if m:
+            keys.append(m.group(1))
+    return set(keys)
+
+
+def parse_prd_acceptance_ids(prd):
+    ids = set(re.findall(r"^\|\s*((?:G|P|I|A|C|O|M|MK)-\d{2})\s*\|", prd or "", re.M))
+    return ids
+
+
+def parse_task_ids(imp):
+    secs = split_sections(imp)
+    out = set()
+    for n in range(19, 26):
+        for cells in table_rows(secs.get(str(n), "")):
+            if not cells:
+                continue
+            m = re.match(r"^(T\d{2})\b", cells[0].strip())
+            if m:
+                out.add(m.group(1))
+    return out
+
+
+def parse_doc_state_machines(imp):
+    """Return {section_num: (states, transitions)} for §4.1–§4.10."""
+    result = {}
+    for i in range(1, 11):
+        num = f"4.{i}"
+        result[num] = extract_state_section(imp, num)
+    return result
+
+
+# ---------------- Spec helpers ----------------
+
+def walk_refs(obj, fn):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k == "$ref" and isinstance(v, str):
+                fn(v)
+            else:
+                walk_refs(v, fn)
+    elif isinstance(obj, list):
+        for v in obj:
+            walk_refs(v, fn)
+
+
+def resolve_pointer(doc, pointer):
+    if pointer in ("", "#"):
+        return doc
+    if pointer.startswith("#"):
+        pointer = pointer[1:]
+    if not pointer.startswith("/"):
+        return None
+    cur = doc
+    for part in pointer.lstrip("/").split("/"):
+        part = part.replace("~1", "/").replace("~0", "~")
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        elif isinstance(cur, list):
+            try:
+                cur = cur[int(part)]
+            except Exception:
+                return None
+        else:
+            return None
+    return cur
+
+
+def contains_system_field(schema, names=SYSTEM_FIELDS):
+    found = []
+
+    def visit(node):
+        if isinstance(node, dict):
+            if "properties" in node and isinstance(node["properties"], dict):
+                for k, v in node["properties"].items():
+                    if k in names:
+                        found.append(k)
+                    visit(v)
+            for key in ("items", "additionalProperties", "not", "if", "then", "else"):
+                if key in node and isinstance(node[key], (dict, list)):
+                    visit(node[key])
+            for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+                if key in node and isinstance(node[key], list):
+                    for v in node[key]:
+                        visit(v)
+            for key, v in node.items():
+                if key not in ("properties", "items", "allOf", "anyOf", "oneOf", "prefixItems",
+                               "not", "if", "then", "else", "additionalProperties"):
+                    if isinstance(v, (dict, list)):
+                        visit(v)
+        elif isinstance(node, list):
+            for v in node:
+                visit(v)
+
+    visit(schema)
+    return sorted(set(found))
+
+
+def check_additional_properties_false(schema):
+    """Return list of JSON paths whose object schema has properties but not additionalProperties:false."""
+    bad = []
+
+    def visit(node, path="$"):
+        if isinstance(node, dict):
+            if isinstance(node.get("properties"), dict):
+                if node.get("additionalProperties") is not False:
+                    bad.append(path)
+                for k, v in node["properties"].items():
+                    visit(v, f"{path}.properties.{k}")
+            for key in ("items",):
+                if key in node:
+                    visit(node[key], f"{path}.{key}")
+            for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+                if isinstance(node.get(key), list):
+                    for i, v in enumerate(node[key]):
+                        visit(v, f"{path}.{key}[{i}]")
+        elif isinstance(node, list):
+            for i, v in enumerate(node):
+                visit(v, f"{path}[{i}]")
+
+    visit(schema)
+    return bad
+
+
+def load_json(path, reporter, cid, label=None):
+    label = label or str(path)
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        reporter.check(cid, False, f"missing required file: {path.as_posix()}")
+        return None
+    except Exception as e:
+        reporter.check(cid, False, f"invalid JSON {label}: {type(e).__name__}: {e}")
+        return None
+
+
+# ---------------- Check groups ----------------
+
+class Ctx:
+    def __init__(self, spec_dir, docs_dir, reporter):
+        self.spec_dir = spec_dir
+        self.docs_dir = docs_dir
+        self.reporter = reporter
+        self.prd_path = docs_dir / PRD_NAME
+        self.imp_path = docs_dir / IMP_NAME
+        self.prd = load_text(self.prd_path)
+        self.imp = load_text(self.imp_path)
+        self.docs_ok = self.prd is not None and self.imp is not None
+        self.json_files = {}
+
+    def missing_doc_msg(self):
+        miss = []
+        if self.prd is None:
+            miss.append(str(self.prd_path))
+        if self.imp is None:
+            miss.append(str(self.imp_path))
+        return "missing document: " + ", ".join(miss)
+
+    def imp_sections(self):
+        return split_sections(self.imp or "")
+
+
+def check_a(ctx, rep):
+    files = sorted(ctx.spec_dir.rglob("*.json")) if ctx.spec_dir.exists() else []
+    docs = {}
+    errors = []
+    for p in files:
+        try:
+            docs[p] = json.loads(p.read_text(encoding="utf-8"))
+        except Exception as e:
+            errors.append(f"{p.as_posix()}: {type(e).__name__}: {e}")
+    rep.check("a.1", len(files) > 0 and not errors,
+              f"JSON 解析通过（{len(files)} 个文件）",
+              "JSON 解析失败: " + "; ".join(errors[:5]) if errors else "specs/**/*.json 为空")
+    ctx.json_files = docs
+
+    openapi_docs = [(p, d) for p, d in docs.items() if isinstance(d, dict) and "openapi" in d]
+    bad_ver = []
+    bad_paths = []
+    for p, d in openapi_docs:
+        ov = str(d.get("openapi", ""))
+        if not ov.startswith("3.1"):
+            bad_ver.append(f"{p.as_posix()} -> {ov!r}")
+        if not isinstance(d.get("paths"), dict) or not d.get("paths"):
+            bad_paths.append(p.as_posix())
+    rep.check("a.2", bool(openapi_docs) and not bad_ver,
+              f"OpenAPI 3.1.x 校验通过（{len(openapi_docs)} 个文件）",
+              "OpenAPI 版本不符: " + "; ".join(bad_ver) if bad_ver else "未发现 OpenAPI 文档")
+    rep.check("a.3", bool(openapi_docs) and not bad_paths,
+              "OpenAPI paths 非空",
+              "OpenAPI paths 为空: " + _short(bad_paths))
+
+    unresolved = []
+
+    def check_ref(base_path, doc, ref):
+        if ref.startswith("#"):
+            if resolve_pointer(doc, ref) is None:
+                unresolved.append(f"{base_path.name}: {ref}")
+            return
+        file_part, _, ptr = ref.partition("#")
+        target = (base_path.parent / file_part).resolve()
+        try:
+            target_doc = json.loads(target.read_text(encoding="utf-8"))
+        except Exception:
+            unresolved.append(f"{base_path.name}: {ref} (file missing)")
+            return
+        if ptr and resolve_pointer(target_doc, "#" + ptr) is None:
+            unresolved.append(f"{base_path.name}: {ref} (pointer missing)")
+
+    for p, d in docs.items():
+        walk_refs(d, lambda r, p=p, d=d: check_ref(p, d, r))
+    rep.check("a.4", not unresolved,
+              f"$ref 全部可解析（{len(files)} 个 JSON 文件）",
+              "$ref 不可解析: " + _short(unresolved))
+
+
+def check_b(ctx, rep):
+    if not ctx.docs_ok:
+        for cid in ("b.1", "b.2", "b.3"):
+            rep.check(cid, False, ctx.missing_doc_msg())
+        return
+    java_expected, python_expected = parse_doc_routes(ctx.imp)
+
+    java_path = ctx.spec_dir / "openapi" / "shopops-java.json"
+    py_path = ctx.spec_dir / "openapi" / "agent-python.json"
+    java_doc = None
+    py_doc = None
+    try:
+        java_doc = json.loads(java_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        jerr = f"missing/invalid {java_path.as_posix()}: {type(e).__name__}" if isinstance(e, FileNotFoundError) else str(e)
+    else:
+        jerr = None
+    try:
+        py_doc = json.loads(py_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        perr = f"missing/invalid {py_path.as_posix()}: {type(e).__name__}"
+    else:
+        perr = None
+
+    if java_doc is not None:
+        java_actual = parse_openapi_routes(java_doc)
+        missing = java_expected - java_actual
+        rep.check("b.1", not missing,
+                  f"Java OpenAPI 覆盖 IMP §8 路由（{len(java_expected)} 条）",
+                  f"Java OpenAPI 缺失路由: {_short([m[0] + ' ' + m[1] for m in missing])}")
+    else:
+        rep.check("b.1", False, jerr)
+
+    if py_doc is not None:
+        py_actual = parse_openapi_routes(py_doc)
+        missing = python_expected - py_actual
+        rep.check("b.2", not missing,
+                  f"Python OpenAPI 覆盖 IMP §9 + §8.5 reset 路由（{len(python_expected)} 条）",
+                  f"Python OpenAPI 缺失路由: {_short([m[0] + ' ' + m[1] for m in missing])}")
+    else:
+        rep.check("b.2", False, perr)
+
+    if py_doc is not None:
+        bad = []
+        for path in (py_doc.get("paths") or {}):
+            if path.startswith(("/api/internal/", "/api/ops/", "/api/mall/")):
+                bad.append(path)
+        rep.check("b.3", not bad,
+                  "Python OpenAPI 未包含 Java 路径前缀",
+                  "Python OpenAPI 含禁止路径: " + _short(bad))
+    else:
+        rep.check("b.3", False, perr)
+
+
+def _load_error_codes(ctx, rep, cid):
+    p = ctx.spec_dir / "errors" / "error-codes.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        rep.check(cid, False, f"missing required file: {p.as_posix()}")
+    except Exception as e:
+        rep.check(cid, False, f"invalid JSON {p.as_posix()}: {type(e).__name__}: {e}")
+    return None
+
+
+def check_c(ctx, rep):
+    if not ctx.docs_ok:
+        for cid in ("c.1", "c.2", "c.3"):
+            rep.check(cid, False, ctx.missing_doc_msg())
+        return
+    doc_codes = parse_error_codes(ctx.imp)
+    data = _load_error_codes(ctx, rep, "c.1")
+    if data is None:
+        rep.check("c.2", False, "missing error-codes.json")
+        rep.check("c.3", False, "missing error-codes.json")
+        return
+    entries = data.get("codes") if isinstance(data, dict) else None
+    code_set = set()
+    bad_entries = []
+    if isinstance(entries, list):
+        for e in entries:
+            if isinstance(e, dict) and isinstance(e.get("code"), str):
+                code_set.add(e["code"])
+                if not all(k in e for k in ("code", "group", "http_status", "description")):
+                    bad_entries.append(e.get("code", "?"))
+            elif isinstance(e, str):
+                code_set.add(e)
+                bad_entries.append(e)
+    missing = doc_codes - code_set
+    extra = code_set - doc_codes
+    ok = isinstance(entries, list) and not missing and not extra and not bad_entries
+    parts = []
+    if missing:
+        parts.append("missing=" + _short(missing))
+    if extra:
+        parts.append("extra=" + _short(extra))
+    if bad_entries:
+        parts.append("bad_entries(missing fields)=" + _short(bad_entries))
+    rep.check("c.1", ok, f"error-codes 与 IMP §1.6 一致（{len(doc_codes)} 个）",
+              "error-codes 不一致: " + "; ".join(parts))
+
+    failure_classes, doc_map = parse_failure_classes_and_map(ctx.imp)
+    raw_map = data.get("failure_category_mapping")
+    mapping_categories = set()
+    referenced_codes = set()
+    if isinstance(raw_map, list):
+        for item in raw_map:
+            if isinstance(item, dict):
+                cat = None
+                for k in ("failure_category", "failure_class", "category", "name"):
+                    if isinstance(item.get(k), str):
+                        cat = item[k]
+                        break
+                if cat:
+                    mapping_categories.add(cat)
+                vals = None
+                for k in ("error_codes", "codes", "mapped_error_codes", "mapping"):
+                    if k in item:
+                        vals = item[k]
+                        break
+                if isinstance(vals, list):
+                    for v in vals:
+                        if isinstance(v, str):
+                            referenced_codes.add(v)
+                        elif isinstance(v, dict):
+                            for vk in ("code", "error_code"):
+                                if isinstance(v.get(vk), str):
+                                    referenced_codes.add(v[vk])
+                elif isinstance(vals, str):
+                    referenced_codes.update(re.findall(r"[A-Z][A-Z0-9_]+", vals))
+            elif isinstance(item, str):
+                mapping_categories.add(item)
+    missing_cats = failure_classes - mapping_categories
+    extra_cats = mapping_categories - failure_classes
+    rep.check("c.2", bool(failure_classes) and not missing_cats and not extra_cats,
+              f"failure_category_mapping 覆盖全部失败分类（{len(failure_classes)} 个）",
+              f"失败分类映射缺失/多余: missing={_short(missing_cats)} extra={_short(extra_cats)}")
+
+    unknown_refs = referenced_codes - doc_codes
+    # doc mapping's codes (minus non-error terminal markers) are informational; registry refs must exist.
+    rep.check("c.3", not unknown_refs and len(referenced_codes) > 0,
+              f"failure_category_mapping 引用错误码均存在于 §1.6（{len(referenced_codes)} 个引用）",
+              f"映射引用未知错误码: {_short(unknown_refs)}" if unknown_refs else "failure_category_mapping 未引用任何错误码")
+
+
+def _extract_event_types(data):
+    if not isinstance(data, dict):
+        return set()
+    ev = data.get("events")
+    out = set()
+    if isinstance(ev, list):
+        for item in ev:
+            if isinstance(item, str):
+                out.add(item)
+            elif isinstance(item, dict):
+                for k in ("event_type", "type", "name"):
+                    if isinstance(item.get(k), str):
+                        out.add(item[k])
+                        break
+    elif isinstance(ev, dict):
+        out.update(ev.keys())
+    return out
+
+
+def _envelope_field_set(data):
+    if not isinstance(data, dict):
+        return set()
+    env = data.get("envelope_schema")
+    if isinstance(env, dict):
+        if isinstance(env.get("properties"), dict):
+            return set(env["properties"].keys())
+        if isinstance(env.get("fields"), list):
+            return set(x for x in env["fields"] if isinstance(x, str))
+        if isinstance(env.get("fields"), dict):
+            return set(env["fields"].keys())
+        if isinstance(env.get("schema"), dict):
+            return _envelope_field_set({"envelope_schema": env["schema"]})
+    return set()
+
+
+def check_d(ctx, rep):
+    if not ctx.docs_ok:
+        for cid in ("d.1", "d.2"):
+            rep.check(cid, False, ctx.missing_doc_msg())
+        return
+    doc_events = parse_events(ctx.imp)
+    p = ctx.spec_dir / "events" / "events.json"
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        for cid in ("d.1", "d.2"):
+            rep.check(cid, False, f"missing required file: {p.as_posix()}")
+        return
+    except Exception as e:
+        for cid in ("d.1", "d.2"):
+            rep.check(cid, False, f"invalid JSON {p.as_posix()}: {type(e).__name__}: {e}")
+        return
+    actual = _extract_event_types(data)
+    missing = doc_events - actual
+    extra = actual - doc_events
+    rep.check("d.1", not missing and not extra and bool(doc_events),
+              f"events 与 IMP §1.9 一致（{len(doc_events)} 个）",
+              f"events 不一致: missing={_short(missing)} extra={_short(extra)}")
+    required_fields = parse_envelope_fields(ctx.imp)
+    actual_fields = _envelope_field_set(data)
+    missing_f = required_fields - actual_fields
+    rep.check("d.2", bool(required_fields) and not missing_f,
+              f"envelope_schema 含 §1.9 全部字段（{len(required_fields)} 个）",
+              f"envelope_schema 缺失字段: {_short(missing_f)}")
+
+
+def _load_action_registry(ctx, rep, cid):
+    p = ctx.spec_dir / "actions" / "action-registry.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        rep.check(cid, False, f"missing required file: {p.as_posix()}")
+    except Exception as e:
+        rep.check(cid, False, f"invalid JSON {p.as_posix()}: {type(e).__name__}: {e}")
+    return None
+
+
+def check_e(ctx, rep):
+    if not ctx.docs_ok:
+        for cid in ("e.1", "e.2", "e.3", "e.4", "e.5", "e.6"):
+            rep.check(cid, False, ctx.missing_doc_msg())
+        return
+    doc_actions = parse_actions(ctx.imp)
+    data = _load_action_registry(ctx, rep, "e.1")
+    if data is None:
+        for cid in ("e.2", "e.3", "e.4", "e.5", "e.6"):
+            rep.check(cid, False, "missing action-registry.json")
+        return
+    actions = data.get("actions") if isinstance(data, dict) else None
+    by_type = {}
+    dup = []
+    if isinstance(actions, list):
+        for a in actions:
+            if not isinstance(a, dict):
+                continue
+            at = a.get("action_type")
+            if isinstance(at, str):
+                if at in by_type:
+                    dup.append(at)
+                by_type[at] = a
+    actual_set = set(by_type.keys())
+    doc_set = set(doc_actions.keys())
+    missing = doc_set - actual_set
+    extra = actual_set - doc_set
+    rep.check("e.1", isinstance(actions, list) and not missing and not extra and not dup,
+              f"actions 动作集合与 §6.4 一致（{len(doc_set)} 个）",
+              f"actions 不一致: missing={_short(missing)} extra={_short(extra)} dup={_short(dup)}")
+
+    app_expected = {a for a, m in doc_actions.items() if m == "APPROVAL"}
+    conf_expected = {a for a, m in doc_actions.items() if m == "CONFIRMATION"}
+    mode_bad = []
+    for at in doc_set & actual_set:
+        mode = by_type[at].get("mode") or by_type[at].get("approval_mode")
+        if mode != doc_actions[at]:
+            mode_bad.append(f"{at}: {mode!r} != {doc_actions[at]}")
+    rep.check("e.2", len(doc_actions) == 29 and len(app_expected) == 15 and len(conf_expected) == 14 and not mode_bad,
+              "模式匹配正确（APPROVAL 15 / CONFIRMATION 14）",
+              f"模式不匹配（期望 15/14）: {_short(mode_bad)}")
+
+    hda_bad = []
+    for at, a in by_type.items():
+        mode = a.get("mode") or a.get("approval_mode")
+        hda = a.get("human_direct_allowed")
+        expected_hda = True if mode == "CONFIRMATION" else False
+        if hda is not expected_hda:
+            hda_bad.append(f"{at}: {hda!r} != {expected_hda}")
+    rep.check("e.3", not hda_bad,
+              "human_direct_allowed 与模式一致（APPROVAL=false, CONFIRMATION=true）",
+              "human_direct_allowed 不符: " + _short(hda_bad))
+
+    sys_bad = []
+    for at, a in by_type.items():
+        ps = a.get("params_schema")
+        if ps is None:
+            sys_bad.append(f"{at}: params_schema missing")
+            continue
+        found = contains_system_field(ps)
+        if found:
+            sys_bad.append(f"{at}: {','.join(found)}")
+    rep.check("e.4", not sys_bad,
+              "params_schema 不含系统字段",
+              "params_schema 含系统字段/缺失: " + _short(sys_bad))
+
+    bind_bad = []
+    for at, a in by_type.items():
+        b = a.get("bindings")
+        ok = False
+        if isinstance(b, dict):
+            ok = len(b) > 0
+            # reject explicit empty version binding
+            for v in b.values():
+                if v in (None, "", [], {}):
+                    ok = False
+        elif isinstance(b, list):
+            ok = len(b) > 0
+        elif isinstance(b, str):
+            ok = bool(b.strip())
+        if not ok:
+            bind_bad.append(at)
+    rep.check("e.5", not bind_bad,
+              "bindings 版本绑定非空",
+              "bindings 为空: " + _short(bind_bad))
+
+    biz_bad = []
+    for at, a in by_type.items():
+        bt = a.get("biz_type")
+        if bt not in VALID_BIZ_TYPES:
+            biz_bad.append(f"{at}: {bt!r}")
+    rep.check("e.6", not biz_bad,
+              f"biz_type 合法（{len(VALID_BIZ_TYPES)} 个允许值）",
+              "biz_type 非法: " + _short(biz_bad))
+
+
+def check_f(ctx, rep):
+    doc_tools = []
+    doc_tool_set = set()
+    if ctx.imp:
+        doc_tools = parse_tool_names(ctx.imp)
+        doc_tool_set = set(doc_tools)
+    tool_dir = ctx.spec_dir / "tools"
+    files = sorted(tool_dir.glob("*.json")) if tool_dir.exists() else []
+    if not files:
+        for cid in ("f.1", "f.2", "f.3", "f.4", "f.5", "f.6", "f.7", "f.8"):
+            rep.check(cid, False, f"missing tools directory/files: {tool_dir.as_posix()}")
+        return
+    loaded = []
+    parse_errs = []
+    for p in files:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            loaded.append((p, d))
+        except Exception as e:
+            parse_errs.append(f"{p.name}: {type(e).__name__}")
+    names = {d.get("name") for _, d in loaded if isinstance(d, dict)}
+    dup_names = len(names) != len(loaded)
+    names_ok = (len(files) == 62 and len(doc_tools) == 62 and names == doc_tool_set and not dup_names and not parse_errs)
+    rep.check("f.1", names_ok,
+              "工具数量 62 且名称集合与 §7.5.2 一致",
+              f"工具集合不一致: files={len(files)} docs={len(doc_tools)} missing={_short(doc_tool_set - names)} "
+              f"extra={_short(names - doc_tool_set)} dup={dup_names} parse_errs={_short(parse_errs)}")
+
+    field_bad = []
+    for p, d in loaded:
+        if not isinstance(d, dict):
+            field_bad.append(f"{p.name}: not object")
+            continue
+        missing = [k for k in TOOL_FIELDS if k not in d]
+        if missing:
+            field_bad.append(f"{p.name}: missing {','.join(missing)}")
+            continue
+        if d.get("handler") not in ("JAVA", "AGENT_NATIVE"):
+            field_bad.append(f"{p.name}: handler={d.get('handler')!r}")
+        if d.get("access_type") not in ("read", "compute", "write"):
+            field_bad.append(f"{p.name}: access_type={d.get('access_type')!r}")
+        if d.get("risk_level") not in ("low", "medium", "high"):
+            field_bad.append(f"{p.name}: risk_level={d.get('risk_level')!r}")
+        if d.get("hitl_mode") not in ("NONE", "CONFIRMATION", "APPROVAL"):
+            field_bad.append(f"{p.name}: hitl_mode={d.get('hitl_mode')!r}")
+        if not isinstance(d.get("required_roles"), list) or not d.get("required_roles") or \
+           any(r not in VALID_ROLES for r in d.get("required_roles", [])):
+            field_bad.append(f"{p.name}: required_roles invalid")
+        if not isinstance(d.get("timeout_ms"), int) or d.get("timeout_ms") <= 0:
+            field_bad.append(f"{p.name}: timeout_ms invalid")
+        rp = d.get("retry_policy")
+        if not isinstance(rp, dict) or not all(k in rp for k in ("mode", "max_retries", "backoff_ms", "retry_on")):
+            field_bad.append(f"{p.name}: retry_policy invalid")
+        if not isinstance(d.get("idempotency_required"), bool):
+            field_bad.append(f"{p.name}: idempotency_required invalid")
+        if not isinstance(d.get("error_types"), list) or not d.get("error_types"):
+            field_bad.append(f"{p.name}: error_types invalid")
+        if not isinstance(d.get("input_schema"), dict) or not isinstance(d.get("output_schema"), dict):
+            field_bad.append(f"{p.name}: schema invalid")
+        if d.get("additionalProperties", None) is not None:
+            field_bad.append(f"{p.name}: unexpected top-level additionalProperties")
+    rep.check("f.2", not field_bad,
+              "工具顶层字段齐全且枚举合法（15 字段）",
+              "工具字段/枚举错误: " + _short(field_bad))
+
+    # f.3 cross-check with action registry (missing registry => fail, not crash)
+    act_path = ctx.spec_dir / "actions" / "action-registry.json"
+    action_map = {}
+    act_err = None
+    try:
+        act_data = json.loads(act_path.read_text(encoding="utf-8"))
+        for a in act_data.get("actions", []):
+            if isinstance(a, dict) and isinstance(a.get("action_type"), str):
+                action_map[a["action_type"]] = a.get("mode") or a.get("approval_mode")
+    except FileNotFoundError:
+        act_err = f"missing required file: {act_path.as_posix()}"
+    except Exception as e:
+        act_err = f"invalid JSON {act_path.as_posix()}: {type(e).__name__}"
+    hitl_bad = []
+    if act_err:
+        hitl_bad.append(act_err)
+    else:
+        for p, d in loaded:
+            if not isinstance(d, dict):
+                continue
+            hm = d.get("hitl_mode")
+            at = d.get("action_type")
+            if hm == "NONE":
+                if at not in (None, ""):
+                    hitl_bad.append(f"{p.stem}: NONE with action_type={at!r}")
+            else:
+                if at not in action_map:
+                    hitl_bad.append(f"{p.stem}: action_type {at!r} not in registry")
+                elif action_map[at] != hm:
+                    hitl_bad.append(f"{p.stem}: {at} mode {action_map[at]} != {hm}")
+    rep.check("f.3", not hitl_bad,
+              "hitl_mode 与 action_type 在 Action Registry 存在且模式一致",
+              "HITL/action 映射不一致: " + _short(hitl_bad))
+
+    sys_bad = []
+    for p, d in loaded:
+        if isinstance(d, dict):
+            found = contains_system_field(d.get("input_schema", {}))
+            if found:
+                sys_bad.append(f"{p.stem}: {','.join(found)}")
+    rep.check("f.4", not sys_bad,
+              "工具 input_schema 不含系统字段",
+              "工具 input_schema 含系统字段: " + _short(sys_bad))
+
+    ap_bad = []
+    for p, d in loaded:
+        if not isinstance(d, dict):
+            continue
+        if d.get("input_schema", {}).get("additionalProperties") is not False:
+            ap_bad.append(f"{p.stem}: root additionalProperties != false")
+            continue
+        bad_paths = check_additional_properties_false(d.get("input_schema", {}))
+        if bad_paths:
+            ap_bad.append(f"{p.stem}: " + ",".join(bad_paths[:3]))
+    rep.check("f.5", not ap_bad,
+              "工具 input_schema 根及嵌套对象 additionalProperties=false",
+              "additionalProperties 违规: " + _short(ap_bad))
+
+    idem_bad = []
+    for p, d in loaded:
+        if isinstance(d, dict) and d.get("access_type") == "write" and d.get("idempotency_required") is not True:
+            idem_bad.append(p.stem)
+    rep.check("f.6", not idem_bad,
+              "写工具 idempotency_required=true",
+              "写工具幂等标记错误: " + _short(idem_bad))
+
+    doc_codes = parse_error_codes(ctx.imp) if ctx.imp else set()
+    et_bad = []
+    for p, d in loaded:
+        if not isinstance(d, dict):
+            continue
+        ets = d.get("error_types")
+        if not isinstance(ets, list) or not ets:
+            et_bad.append(f"{p.stem}: empty")
+            continue
+        unknown = set(ets) - doc_codes if doc_codes else set()
+        if unknown:
+            et_bad.append(f"{p.stem}: unknown {','.join(sorted(unknown))}")
+    rep.check("f.7", bool(doc_codes) and not et_bad,
+              "工具 error_types 均存在于 §1.6",
+              "工具 error_types 违规: " + _short(et_bad) if et_bad else "文档错误码未解析到")
+
+    native_bad = []
+    for p, d in loaded:
+        if isinstance(d, dict) and d.get("handler") == "AGENT_NATIVE":
+            if d.get("access_type") not in ("read", "compute"):
+                native_bad.append(f"{p.stem}: {d.get('access_type')}")
+            if d.get("hitl_mode") != "NONE" or d.get("action_type") not in (None, ""):
+                native_bad.append(f"{p.stem}: native HITL not allowed")
+    rep.check("f.8", not native_bad,
+              "AGENT_NATIVE 工具仅 read/compute",
+              "AGENT_NATIVE 违规: " + _short(native_bad))
+
+
+def _normalize_machine(m):
+    if not isinstance(m, dict):
+        return None
+    states = m.get("states")
+    initial = m.get("initial")
+    terminal = m.get("terminal")
+    transitions = m.get("transitions")
+    if not isinstance(states, list) or not isinstance(initial, list) or not isinstance(terminal, list) \
+       or not isinstance(transitions, list):
+        return None
+    pairs = set()
+    for t in transitions:
+        if not isinstance(t, dict):
+            return None
+        frm, to = t.get("from"), t.get("to")
+        if not isinstance(frm, str) or not isinstance(to, str):
+            return None
+        pairs.add((frm, to))
+    return {
+        "states": list(states), "initial": list(initial), "terminal": list(terminal),
+        "pairs": pairs, "source_clause": m.get("source_clause", ""),
+        "raw": m,
+    }
+
+
+def check_g(ctx, rep):
+    if not ctx.docs_ok:
+        for cid in ("g.1", "g.2", "g.3", "g.4"):
+            rep.check(cid, False, ctx.missing_doc_msg())
+        return
+
+    # ---- business-states (A) ----
+    biz_path = ctx.spec_dir / "state-machines" / "business-states.json"
+    biz = None
+    biz_err = None
+    try:
+        biz = json.loads(biz_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        biz_err = f"missing required file: {biz_path.as_posix()}"
+    except Exception as e:
+        biz_err = f"invalid JSON {biz_path.as_posix()}: {type(e).__name__}: {e}"
+
+    if biz is None:
+        rep.check("g.1", False, biz_err)
+        rep.check("g.2", False, biz_err)
+    else:
+        machines = (biz.get("machines") if isinstance(biz, dict) else None)
+        struct_errs = []
+        norm_machines = {}
+        if not isinstance(machines, dict) or not machines:
+            struct_errs.append("machines missing/empty")
+            machines = {}
+        for name, raw in machines.items():
+            nm = _normalize_machine(raw)
+            if nm is None:
+                struct_errs.append(f"{name}: invalid structure")
+                continue
+            norm_machines[name] = nm
+            st = set(nm["states"])
+            if len(st) != len(nm["states"]):
+                struct_errs.append(f"{name}: duplicate states")
+            for x in nm["initial"]:
+                if x not in st:
+                    struct_errs.append(f"{name}: initial {x} not in states")
+            for x in nm["terminal"]:
+                if x not in st:
+                    struct_errs.append(f"{name}: terminal {x} not in states")
+            for frm, to in nm["pairs"]:
+                if frm not in st:
+                    struct_errs.append(f"{name}: transition from {frm} not in states")
+                if to not in st:
+                    struct_errs.append(f"{name}: transition to {to} not in states")
+                if frm in nm["terminal"]:
+                    struct_errs.append(f"{name}: terminal {frm} has outgoing transition")
+        rep.check("g.1", not struct_errs,
+                  f"business-states 内部结构合法（{len(norm_machines)} machines）",
+                  "business-states 结构错误: " + _short(struct_errs))
+
+        doc_biz = parse_doc_state_machines(ctx.imp)
+        # group A machines by source_clause section like §4.3
+        groups = {}
+        clause_missing = []
+        for name, nm in norm_machines.items():
+            m = re.search(r"§\s*4\.([0-9]+)", nm["source_clause"] or "")
+            if not m:
+                clause_missing.append(f"{name}: source_clause={nm['source_clause']!r}")
+                continue
+            groups.setdefault(f"4.{m.group(1)}", []).append((name, nm))
+        diff_errs = list(clause_missing)
+        for sec in [f"4.{i}" for i in range(1, 11)]:
+            exp_states, exp_trans = doc_biz.get(sec, (set(), set()))
+            entries = groups.get(sec, [])
+            if not entries:
+                if exp_states:
+                    diff_errs.append(f"{sec}: no machine in business-states")
+                continue
+            a_states = set()
+            a_trans = set()
+            for _, nm in entries:
+                a_states.update(nm["states"])
+                a_trans.update(nm["pairs"])
+            miss_s = exp_states - a_states
+            miss_t = exp_trans - a_trans
+            if miss_s:
+                diff_errs.append(f"{sec}: missing states {_short(miss_s, 4)}")
+            if miss_t:
+                diff_errs.append(f"{sec}: missing transitions {_short([a + '->' + b for a, b in miss_t], 3)}")
+        rep.check("g.2", not diff_errs,
+                  "business-states 与 IMP §4.1–§4.10 对应",
+                  "business-states 与文档不一致: " + _short(diff_errs, 6))
+
+    # ---- agent-states ----
+    agent_path = ctx.spec_dir / "state-machines" / "agent-states.json"
+    agent = None
+    agent_err = None
+    try:
+        agent = json.loads(agent_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        agent_err = f"missing required file: {agent_path.as_posix()}"
+    except Exception as e:
+        agent_err = f"invalid JSON {agent_path.as_posix()}: {type(e).__name__}: {e}"
+
+    if agent is None:
+        rep.check("g.3", False, agent_err)
+        rep.check("g.4", False, agent_err)
+        return
+
+    agent_machines = agent.get("machines") if isinstance(agent, dict) else None
+    agent_errs = []
+    if not isinstance(agent_machines, dict) or "agent_run" not in agent_machines or "eval_run" not in agent_machines:
+        agent_errs.append("machines must contain agent_run and eval_run")
+        agent_machines = agent_machines or {}
+    norm = {}
+    for name in ("agent_run", "eval_run"):
+        if name in agent_machines:
+            nm = _normalize_machine(agent_machines[name])
+            if nm is None:
+                agent_errs.append(f"{name}: invalid structure")
+            else:
+                norm[name] = nm
+    # internal structural validity for agent machines
+    for name, nm in norm.items():
+        st = set(nm["states"])
+        for frm, to in nm["pairs"]:
+            if frm not in st:
+                agent_errs.append(f"{name}: transition from {frm} not in states")
+            if to not in st:
+                agent_errs.append(f"{name}: transition to {to} not in states")
+            if frm in nm["terminal"]:
+                agent_errs.append(f"{name}: terminal {frm} has outgoing transition")
+        for x in nm["initial"]:
+            if x not in st:
+                agent_errs.append(f"{name}: initial {x} not in states")
+        for x in nm["terminal"]:
+            if x not in st:
+                agent_errs.append(f"{name}: terminal {x} not in states")
+        if set(nm["terminal"]) & set(nm["initial"]):
+            agent_errs.append(f"{name}: terminal intersects initial")
+
+    # compare agent_run with §4.11
+    sec411 = split_sections(ctx.imp).get("4.11", "")
+    wait_states = set(re.findall(r"`(WAITING_[A-Z_]+)`", sec411))
+    doc_states, doc_pairs = extract_state_section(ctx.imp, "4.11", wait_states)
+    if "agent_run" in norm:
+        am = norm["agent_run"]
+        a_states = set(am["states"])
+        if a_states != doc_states:
+            agent_errs.append(f"agent_run states diff: missing={_short(doc_states - a_states)} extra={_short(a_states - doc_states)}")
+        if am["pairs"] != doc_pairs:
+            agent_errs.append(f"agent_run transitions diff: missing={_short([a+'->'+b for a,b in doc_pairs - am['pairs']], 3)} "
+                              f"extra={_short([a+'->'+b for a,b in am['pairs'] - doc_pairs], 3)}")
+        if set(am["initial"]) != {"PENDING"}:
+            agent_errs.append(f"agent_run initial != [PENDING]: {am['initial']}")
+        if set(am["terminal"]) != {"SUCCEEDED", "FAILED", "MANUAL", "CANCELLED"}:
+            agent_errs.append(f"agent_run terminal mismatch: {am['terminal']}")
+    else:
+        agent_errs.append("agent_run missing")
+    # compare eval_run §4.12 states
+    sec412 = split_sections(ctx.imp).get("4.12", "")
+    doc_eval_states = set()
+    for cells in table_rows(sec412):
+        if cells:
+            toks = parse_state_cell(cells[0])
+            doc_eval_states.update(t for t in toks if t != "__CREATE__")
+    if "eval_run" in norm:
+        em = norm["eval_run"]
+        if set(em["states"]) != doc_eval_states:
+            agent_errs.append(f"eval_run states diff: missing={_short(doc_eval_states - set(em['states']))} "
+                              f"extra={_short(set(em['states']) - doc_eval_states)}")
+    else:
+        agent_errs.append("eval_run missing")
+    rep.check("g.3", not agent_errs,
+              "agent-states 与 IMP §4.11–§4.12 一致（含 27 条 agent_run 迁移）",
+              "agent-states 错误: " + _short(agent_errs, 6))
+
+    # g.4 terminal_reasons and config_refs
+    g4_errs = []
+    tr_expected = set()
+    m = re.search(r"terminal_reason[^\n]*取值至少[：:]([^\n]+)", sec411)
+    if m:
+        tr_expected = set(re.findall(r"`([A-Z][A-Z0-9_]+)`", m.group(1)))
+    tr_actual = set(agent.get("terminal_reasons", [])) if isinstance(agent, dict) else set()
+    if not tr_expected:
+        g4_errs.append("cannot parse terminal_reasons from §4.11")
+    elif tr_actual != tr_expected:
+        g4_errs.append(f"terminal_reasons diff: missing={_short(tr_expected - tr_actual)} extra={_short(tr_actual - tr_expected)}")
+    config_refs = agent.get("config_refs", []) if isinstance(agent, dict) else []
+    doc_keys = parse_config_keys(ctx.imp)
+    if not isinstance(config_refs, list) or not config_refs:
+        g4_errs.append("config_refs empty")
+    else:
+        unknown_refs = set(config_refs) - doc_keys
+        if unknown_refs:
+            g4_errs.append("config_refs unknown keys: " + _short(unknown_refs))
+    rep.check("g.4", not g4_errs,
+              f"terminal_reasons/config_refs 与文档一致（{len(tr_expected)} terminal reasons, {len(config_refs)} config refs）",
+              "agent-states 元数据错误: " + _short(g4_errs))
+
+
+def _parse_ddl_tables(text):
+    cleaned = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    cleaned = re.sub(r"--[^\n]*", "", cleaned)
+    return set(re.findall(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"']?([A-Za-z0-9_]+)[`\"']?",
+                          cleaned, flags=re.I))
+
+
+def check_h(ctx, rep):
+    if not ctx.imp:
+        for cid in ("h.1", "h.2", "h.3"):
+            rep.check(cid, False, ctx.missing_doc_msg())
+        return
+    shopops_expected = parse_table_names(ctx.imp, [f"3.2.{i}" for i in range(1, 10)])
+    agent_expected = parse_table_names(ctx.imp, ["3.3"])
+    shopops_path = ctx.spec_dir / "db" / "shopops.draft.sql"
+    agent_path = ctx.spec_dir / "db" / "shopops_agent.draft.sql"
+    shop_sql = load_text(shopops_path)
+    agent_sql = load_text(agent_path)
+    shop_tables = _parse_ddl_tables(shop_sql) if shop_sql is not None else None
+    agent_tables = _parse_ddl_tables(agent_sql) if agent_sql is not None else None
+
+    if shop_tables is None:
+        rep.check("h.1", False, f"missing required file: {shopops_path.as_posix()}")
+    else:
+        m = shopops_expected - shop_tables
+        e = shop_tables - shopops_expected
+        rep.check("h.1", not m and not e and bool(shopops_expected),
+                  f"shopops.draft.sql 表集合与 §3.2 一致（{len(shopops_expected)} 张）",
+                  f"shopops 表集合不一致: missing={_short(m)} extra={_short(e)}")
+
+    if agent_tables is None:
+        rep.check("h.2", False, f"missing required file: {agent_path.as_posix()}")
+    else:
+        m = agent_expected - agent_tables
+        e = agent_tables - agent_expected
+        rep.check("h.2", not m and not e and bool(agent_expected),
+                  f"shopops_agent.draft.sql 表集合与 §3.3 一致（{len(agent_expected)} 张）",
+                  f"shopops_agent 表集合不一致: missing={_short(m)} extra={_short(e)}")
+
+    cross_errs = []
+    if agent_tables is not None:
+        leaked = agent_tables & shopops_expected
+        if leaked:
+            cross_errs.append("agent DDL contains business tables: " + _short(leaked))
+    if shop_tables is not None:
+        leaked = shop_tables & agent_expected
+        if leaked:
+            cross_errs.append("shopops DDL contains agent tables: " + _short(leaked))
+    if shop_tables is not None and agent_tables is not None:
+        overlap = shop_tables & agent_tables
+        if overlap:
+            cross_errs.append("table overlap: " + _short(overlap))
+    rep.check("h.3", not cross_errs,
+              "两库 DDL 无跨库/混表",
+              "跨库混表: " + "; ".join(cross_errs))
+
+
+def _collect_referenced_config_keys(ctx):
+    refs = set()
+    if not ctx.spec_dir.exists():
+        return refs
+    for p in ctx.spec_dir.rglob("*.json"):
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+
+        def visit(node):
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    if k == "config_refs" and isinstance(v, list):
+                        for x in v:
+                            if isinstance(x, str):
+                                refs.add(x)
+                    else:
+                        visit(v)
+            elif isinstance(node, list):
+                for x in node:
+                    visit(x)
+
+        visit(d)
+    return refs
+
+
+def check_i(ctx, rep):
+    if not ctx.imp:
+        rep.check("i.1", False, ctx.missing_doc_msg())
+        rep.check("i.2", False, ctx.missing_doc_msg())
+        return
+    doc_keys = parse_config_keys(ctx.imp)
+    p = ctx.spec_dir / "config" / "config-defaults.json"
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        rep.check("i.1", False, f"missing required file: {p.as_posix()}")
+        rep.check("i.2", False, f"missing required file: {p.as_posix()}")
+        return
+    except Exception as e:
+        rep.check("i.1", False, f"invalid JSON {p.as_posix()}: {type(e).__name__}: {e}")
+        rep.check("i.2", False, f"invalid JSON {p.as_posix()}: {type(e).__name__}: {e}")
+        return
+    items = data.get("keys") if isinstance(data, dict) else None
+    keys = set()
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, str):
+                keys.add(item)
+            elif isinstance(item, dict):
+                for k in ("key", "config_key", "name"):
+                    if isinstance(item.get(k), str):
+                        keys.add(item[k])
+                        break
+    missing = doc_keys - keys
+    extra = keys - doc_keys
+    rep.check("i.1", isinstance(items, list) and not missing and not extra and bool(doc_keys),
+              f"config-defaults 覆盖 IMP §1.11 全部键并无多余（{len(doc_keys)} 个）",
+              f"config-defaults 不一致: missing={_short(missing)} extra={_short(extra)}")
+
+    referenced = _collect_referenced_config_keys(ctx)
+    unknown = referenced - doc_keys
+    not_in_config = referenced - keys
+    errs = []
+    if unknown:
+        errs.append("unknown vs §1.11: " + _short(unknown))
+    if not_in_config:
+        errs.append("not in config-defaults: " + _short(not_in_config))
+    rep.check("i.2", not errs,
+              f"契约引用的配置键均存在于 config-defaults/§1.11（{len(referenced)} 个引用）",
+              "配置键引用错误: " + "; ".join(errs))
+
+
+def _read_csv_rows(path):
+    with path.open("r", encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.reader(f))
+    if not rows:
+        return None, []
+    return rows[0], rows[1:]
+
+
+def check_j(ctx, rep):
+    if not ctx.prd:
+        for cid in ("j.1", "j.2", "j.3", "j.4", "j.5", "j.6"):
+            rep.check(cid, False, ctx.missing_doc_msg())
+        return
+    prd_ids = parse_prd_acceptance_ids(ctx.prd)
+    task_ids = parse_task_ids(ctx.imp or "")
+    modules_path = ctx.spec_dir / "acceptance-matrix" / "modules.csv"
+    global_path = ctx.spec_dir / "acceptance-matrix" / "global.csv"
+
+    file_rows = {}
+    missing_files = []
+    header_errs = []
+    for label, p in (("modules", modules_path), ("global", global_path)):
+        if not p.exists():
+            missing_files.append(p.as_posix())
+            file_rows[label] = []
+            continue
+        header, raw = _read_csv_rows(p)
+        if header != CSV_HEADER:
+            header_errs.append(f"{p.as_posix()} header={header}")
+        rows = []
+        for i, raw_row in enumerate(raw, start=2):
+            if len(raw_row) == 0 or all(c.strip() == "" for c in raw_row):
+                continue
+            # map by position; if header wrong still map first len(CSV_HEADER)
+            if len(raw_row) != len(CSV_HEADER):
+                header_errs.append(f"{p.as_posix()}:{i} cols={len(raw_row)}")
+                continue
+            rows.append({CSV_HEADER[j]: raw_row[j].strip() for j in range(len(CSV_HEADER))})
+        file_rows[label] = rows
+
+    all_rows = [(label, r) for label, rows in file_rows.items() for r in rows]
+    actual_ids = [r["acceptance_id"] for _, r in all_rows]
+    actual_set = set(actual_ids)
+    missing = prd_ids - actual_set
+    extra = actual_set - prd_ids
+    rep.check("j.1", not missing_files and not missing and not extra and len(prd_ids) == 99,
+              f"验收矩阵合并集合与 PRD 全部验收编号一致（{len(prd_ids)} 个）",
+              f"验收集合不一致: missing_files={_short(missing_files)} missing_ids={_short(missing)} extra_ids={_short(extra)}")
+
+    dups = []
+    seen = set()
+    for label, rows in file_rows.items():
+        local = [r["acceptance_id"] for r in rows]
+        seen_local = set()
+        for x in local:
+            if x in seen_local:
+                dups.append(f"{label}:{x}")
+            seen_local.add(x)
+        for x in local:
+            if x in seen:
+                dups.append(f"cross:{x}")
+            seen.add(x)
+    rep.check("j.2", not dups,
+              "验收编号无重复（文件内/跨文件）",
+              "验收编号重复: " + _short(dups))
+
+    bad_reverse = [r["acceptance_id"] for _, r in all_rows if r["acceptance_id"] not in prd_ids]
+    rep.check("j.3", not bad_reverse,
+              "每行 acceptance_id 可反查 PRD",
+              "无法反查 PRD 的编号: " + _short(bad_reverse))
+
+    bad_tasks = []
+    for label, r in all_rows:
+        for t in [x for x in r["task_ids"].split("|") if x.strip()]:
+            if t.strip() not in task_ids:
+                bad_tasks.append(f"{r['acceptance_id']}:{t}")
+        if not r["task_ids"].strip():
+            bad_tasks.append(f"{r['acceptance_id']}:empty")
+    rep.check("j.4", not bad_tasks,
+              f"每行 task_ids 均在 IMP §19–§25 存在（{len(task_ids)} 个任务）",
+              "无效 task_ids: " + _short(bad_tasks))
+
+    empty_cells = []
+    for label, r in all_rows:
+        for col in CSV_HEADER:
+            if not r[col].strip():
+                empty_cells.append(f"{r['acceptance_id']}:{col}")
+    rep.check("j.5", not header_errs and not empty_cells,
+              "CSV 表头 9 列且所有列非空",
+              "CSV 结构/空值错误: " + _short(header_errs + empty_cells))
+
+    mod_ids = {r["acceptance_id"] for r in file_rows.get("modules", [])}
+    glo_ids = {r["acceptance_id"] for r in file_rows.get("global", [])}
+    overlap = mod_ids & glo_ids
+    expected_global = {f"G-{i:02d}" for i in range(1, 16)}
+    expected_modules = prd_ids - expected_global
+    overlap_bad = bool(overlap)
+    if mod_ids and glo_ids and (mod_ids != expected_modules or glo_ids != expected_global):
+        # report membership split under j.6 as well
+        overlap_bad = True
+    rep.check("j.6", not overlap and not overlap_bad,
+              "modules.csv（84）与 global.csv（15）不重叠且分工正确",
+              f"矩阵分工错误: overlap={_short(overlap)} modules={len(mod_ids)} global={len(glo_ids)}")
+
+
+
+def check_k(ctx, rep):
+    adr_dirs = []
+    for cand in (ctx.docs_dir / "docs" / "adr", ctx.docs_dir / "adr"):
+        if cand.exists() and cand.is_dir():
+            adr_dirs.append(cand)
+    files = []
+    seen = set()
+    for d in adr_dirs:
+        for p in sorted(d.glob("*.md")):
+            rp = p.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                files.append(p)
+    files = sorted(files)
+    numbered = []
+    num_errs = []
+    for p in files:
+        m = re.match(r"^(\d{4})-.*\.md$", p.name)
+        if m:
+            numbered.append((m.group(1), p))
+    nums = [n for n, _ in numbered]
+    dups = sorted({n for n in nums if nums.count(n) > 1})
+    expected = {f"{i:04d}" for i in range(1, 17)}
+    actual = set(nums)
+    missing = expected - actual
+    rep.check("k.1", not dups and not missing and len(numbered) >= 16,
+              f"ADR 编号唯一且 0001–0016 齐全（{len(numbered)} 篇）",
+              f"ADR 编号问题: missing={_short(missing)} dup={_short(dups)} files={len(numbered)}")
+
+    content_errs = []
+    for n, p in numbered:
+        text = load_text(p) or ""
+        checks = {
+            "title": bool(re.search(r"^\s*#\s+\S+", text, re.M)),
+            "status": ("状态" in text and "已接受" in text),
+            "background": ("背景" in text),
+            "decision": ("决策" in text),
+            "discarded": bool(re.search(r"被舍弃方案|舍弃方案|替代方案", text)),
+            "impact": bool(re.search(r"影响|关联契约", text)),
+            "acceptance": ("验收" in text),
+        }
+        miss = [k for k, ok in checks.items() if not ok]
+        if miss:
+            content_errs.append(f"{p.name}: {','.join(miss)}")
+    rep.check("k.2", not content_errs,
+              "ADR 模板要素完整（标题/状态/背景/决策/被舍弃方案/影响与验收编号）",
+              "ADR 内容缺失: " + _short(content_errs))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="ShopOps contract checker")
+    default_root = pathlib.Path(__file__).resolve().parent.parent
+    parser.add_argument("--spec-dir", default=str(default_root / "specs"))
+    parser.add_argument("--docs-dir", default=str(default_root))
+    args = parser.parse_args(argv)
+    spec_dir = pathlib.Path(args.spec_dir).resolve()
+    docs_dir = pathlib.Path(args.docs_dir).resolve()
+    rep = Reporter()
+    ctx = Ctx(spec_dir, docs_dir, rep)
+
+    groups = [
+        ("a", check_a), ("b", check_b), ("c", check_c), ("d", check_d),
+        ("e", check_e), ("f", check_f), ("g", check_g), ("h", check_h),
+        ("i", check_i), ("j", check_j), ("k", check_k),
+    ]
+    for gid, fn in groups:
+        try:
+            fn(ctx, rep)
+        except Exception as e:
+            rep.check(f"{gid}.x", False, f"{gid} 组执行异常: {type(e).__name__}: {e}")
+
+    ok = rep.summary()
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

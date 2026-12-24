@@ -1,0 +1,620 @@
+{
+  "version": "2.1",
+  "codes": [
+    {
+      "code": "VALIDATION_ERROR",
+      "group": "通用",
+      "http_status": [
+        400
+      ],
+      "description": "请求参数、字段或结构化 Schema 校验失败"
+    },
+    {
+      "code": "UNAUTHORIZED",
+      "group": "通用",
+      "http_status": [
+        401
+      ],
+      "description": "未认证、访问令牌无效或已过期"
+    },
+    {
+      "code": "FORBIDDEN",
+      "group": "通用",
+      "http_status": [
+        403
+      ],
+      "description": "已认证但无权限执行该操作"
+    },
+    {
+      "code": "CROSS_STORE_ACCESS",
+      "group": "通用",
+      "http_status": [
+        403
+      ],
+      "description": "跨店铺或跨租户访问被拒绝，并写审计"
+    },
+    {
+      "code": "NOT_FOUND",
+      "group": "通用",
+      "http_status": [
+        404
+      ],
+      "description": "资源不存在或对当前调用方不可见"
+    },
+    {
+      "code": "RATE_LIMITED",
+      "group": "通用",
+      "http_status": [
+        429
+      ],
+      "description": "请求过于频繁，触发限流"
+    },
+    {
+      "code": "NOT_IMPLEMENTED",
+      "group": "通用",
+      "http_status": [
+        501
+      ],
+      "description": "接口或能力尚未实现"
+    },
+    {
+      "code": "INTERNAL_ERROR",
+      "group": "通用",
+      "http_status": [
+        500
+      ],
+      "description": "服务内部错误"
+    },
+    {
+      "code": "STATE_CONFLICT",
+      "group": "并发/幂等",
+      "http_status": [
+        409
+      ],
+      "description": "当前业务状态不允许该操作或非法状态转换"
+    },
+    {
+      "code": "VERSION_CONFLICT",
+      "group": "并发/幂等",
+      "http_status": [
+        409
+      ],
+      "description": "乐观锁版本不匹配"
+    },
+    {
+      "code": "IDEMPOTENCY_CONFLICT",
+      "group": "并发/幂等",
+      "http_status": [
+        409
+      ],
+      "description": "同一幂等键对应不同请求体或参数"
+    },
+    {
+      "code": "REQUEST_IN_PROGRESS",
+      "group": "并发/幂等",
+      "http_status": [
+        409
+      ],
+      "description": "同一幂等键请求正在处理中，可携带 Retry-After 重试"
+    },
+    {
+      "code": "DUPLICATE_REQUEST",
+      "group": "并发/幂等",
+      "http_status": [
+        409
+      ],
+      "description": "重复请求已被识别，未重复产生业务副作用"
+    },
+    {
+      "code": "APPROVAL_REQUIRED",
+      "group": "审批/确认",
+      "http_status": [
+        409
+      ],
+      "description": "高风险动作必须先通过审批提案"
+    },
+    {
+      "code": "CONFIRMATION_REQUIRED",
+      "group": "审批/确认",
+      "http_status": [
+        409
+      ],
+      "description": "中风险动作必须先通过确认"
+    },
+    {
+      "code": "APPROVAL_EXPIRED",
+      "group": "审批/确认",
+      "http_status": [
+        409
+      ],
+      "description": "审批/确认单已过期"
+    },
+    {
+      "code": "APPROVAL_PARAMS_CHANGED",
+      "group": "审批/确认",
+      "http_status": [
+        409
+      ],
+      "description": "审批参数哈希或业务版本已变化，原审批失效"
+    },
+    {
+      "code": "APPROVAL_CONSUMED",
+      "group": "审批/确认",
+      "http_status": [
+        409
+      ],
+      "description": "审批单已被消费，不能重复执行"
+    },
+    {
+      "code": "APPROVAL_REJECTED",
+      "group": "审批/确认",
+      "http_status": [
+        409
+      ],
+      "description": "审批/确认已被拒绝"
+    },
+    {
+      "code": "APPROVAL_REVISION_REQUESTED",
+      "group": "审批/确认",
+      "http_status": [
+        409
+      ],
+      "description": "审批人要求修改，当前审批已终止"
+    },
+    {
+      "code": "APPROVAL_EXECUTION_FAILED",
+      "group": "审批/确认",
+      "http_status": [
+        409
+      ],
+      "description": "审批通过后的领域执行失败"
+    },
+    {
+      "code": "SELF_APPROVAL_FORBIDDEN",
+      "group": "审批/确认",
+      "http_status": [
+        403
+      ],
+      "description": "高风险审批申请人不能审批自己发起的动作"
+    },
+    {
+      "code": "PRODUCT_NOT_ONLINE",
+      "group": "商品",
+      "http_status": [
+        404
+      ],
+      "description": "商品未上架或已删除，不能展示或购买"
+    },
+    {
+      "code": "PRODUCT_COMPLIANCE_FAILED",
+      "group": "商品",
+      "http_status": [
+        422
+      ],
+      "description": "商品合规检查未通过"
+    },
+    {
+      "code": "PRODUCT_VERSION_CONFLICT",
+      "group": "商品",
+      "http_status": [
+        409
+      ],
+      "description": "商品内容版本与预期不一致或不可用于当前操作"
+    },
+    {
+      "code": "MIXED_STORE_CART",
+      "group": "商品",
+      "http_status": [
+        422
+      ],
+      "description": "购物车或结算包含多个店铺，不能合并下单"
+    },
+    {
+      "code": "CART_ITEM_INVALID",
+      "group": "商品",
+      "http_status": [
+        422
+      ],
+      "description": "购物车条目对应商品/SKU 已失效或库存不足"
+    },
+    {
+      "code": "INVENTORY_INSUFFICIENT",
+      "group": "库存",
+      "http_status": [
+        409
+      ],
+      "description": "可用库存不足，数据库条件更新未命中"
+    },
+    {
+      "code": "INVENTORY_INCONSISTENT",
+      "group": "库存",
+      "http_status": [
+        409
+      ],
+      "description": "库存行与流水或不变量不一致"
+    },
+    {
+      "code": "PAYMENT_TIMEOUT",
+      "group": "订单/支付",
+      "http_status": [
+        409
+      ],
+      "description": "订单已超过支付期限"
+    },
+    {
+      "code": "PAYMENT_NOT_ALLOWED",
+      "group": "订单/支付",
+      "http_status": [
+        409
+      ],
+      "description": "当前订单状态或支付尝试不允许支付"
+    },
+    {
+      "code": "ORDER_NOT_PAYABLE",
+      "group": "订单/支付",
+      "http_status": [
+        409
+      ],
+      "description": "订单当前不是可支付状态"
+    },
+    {
+      "code": "ORDER_NOT_CANCELLABLE",
+      "group": "订单/支付",
+      "http_status": [
+        409
+      ],
+      "description": "订单当前不允许取消"
+    },
+    {
+      "code": "ADDRESS_NOT_CHANGEABLE",
+      "group": "订单/支付",
+      "http_status": [
+        409
+      ],
+      "description": "订单已发货或状态不允许修改地址"
+    },
+    {
+      "code": "REFUND_NOT_ELIGIBLE",
+      "group": "退款/售后",
+      "http_status": [
+        422
+      ],
+      "description": "订单/明细不符合退款或退货资格"
+    },
+    {
+      "code": "REFUND_AMOUNT_EXCEEDED",
+      "group": "退款/售后",
+      "http_status": [
+        422
+      ],
+      "description": "退款金额超过可退上限"
+    },
+    {
+      "code": "REFUND_STATE_CONFLICT",
+      "group": "退款/售后",
+      "http_status": [
+        409
+      ],
+      "description": "退款单当前状态不允许该操作"
+    },
+    {
+      "code": "REFUND_IN_PROGRESS",
+      "group": "退款/售后",
+      "http_status": [
+        409
+      ],
+      "description": "存在进行中的退款单，拒绝发货等冲突动作"
+    },
+    {
+      "code": "INSPECTION_PENDING",
+      "group": "退款/售后",
+      "http_status": [
+        409
+      ],
+      "description": "退货质检尚未完成"
+    },
+    {
+      "code": "INSPECTION_FAILED",
+      "group": "退款/售后",
+      "http_status": [
+        409
+      ],
+      "description": "退货质检未通过，按规则不退款或回库"
+    },
+    {
+      "code": "ACTIVITY_NOT_STARTED",
+      "group": "营销",
+      "http_status": [
+        409
+      ],
+      "description": "秒杀活动尚未开始"
+    },
+    {
+      "code": "ACTIVITY_ENDED",
+      "group": "营销",
+      "http_status": [
+        409
+      ],
+      "description": "秒杀活动已结束"
+    },
+    {
+      "code": "ACTIVITY_PAUSED",
+      "group": "营销",
+      "http_status": [
+        409
+      ],
+      "description": "秒杀活动已暂停"
+    },
+    {
+      "code": "ACTIVITY_SOLD_OUT",
+      "group": "营销",
+      "http_status": [
+        409
+      ],
+      "description": "秒杀活动库存已售罄"
+    },
+    {
+      "code": "ACTIVITY_UNAVAILABLE",
+      "group": "营销",
+      "http_status": [
+        503
+      ],
+      "description": "秒杀提示缓存重建或显式压力保护期间暂不可用；不表示活动不存在或已结束"
+    },
+    {
+      "code": "PURCHASE_LIMIT_EXCEEDED",
+      "group": "营销",
+      "http_status": [
+        409
+      ],
+      "description": "超过每人限购数量"
+    },
+    {
+      "code": "COUPON_UNAVAILABLE",
+      "group": "营销",
+      "http_status": [
+        409
+      ],
+      "description": "优惠券当前不可领取或不可使用"
+    },
+    {
+      "code": "COUPON_LIMIT_EXCEEDED",
+      "group": "营销",
+      "http_status": [
+        409
+      ],
+      "description": "超过优惠券每人累计领取上限"
+    },
+    {
+      "code": "COUPON_EXPIRED",
+      "group": "营销",
+      "http_status": [
+        409
+      ],
+      "description": "优惠券已过期"
+    },
+    {
+      "code": "FILE_INVALID",
+      "group": "文件/导入",
+      "http_status": [
+        422
+      ],
+      "description": "上传文件格式、大小、行数或内容校验失败"
+    },
+    {
+      "code": "IMPORT_CONFLICT",
+      "group": "文件/导入",
+      "http_status": [
+        409
+      ],
+      "description": "导入数据与已有批次或日期冲突"
+    },
+    {
+      "code": "IMPORT_REJECTED",
+      "group": "文件/导入",
+      "http_status": [
+        422
+      ],
+      "description": "导入批次被校验拒绝或拒绝策略要求整批拒绝"
+    },
+    {
+      "code": "TOOL_NOT_FOUND",
+      "group": "工具/模型",
+      "http_status": [
+        404
+      ],
+      "description": "工具未在 Tool Registry 中注册"
+    },
+    {
+      "code": "TOOL_TIMEOUT",
+      "group": "工具/模型",
+      "http_status": [
+        504
+      ],
+      "description": "工具调用超时"
+    },
+    {
+      "code": "TOOL_FAILED",
+      "group": "工具/模型",
+      "http_status": [
+        502
+      ],
+      "description": "工具执行失败"
+    },
+    {
+      "code": "MODEL_FAILED",
+      "group": "工具/模型",
+      "http_status": [
+        502
+      ],
+      "description": "模型调用失败"
+    },
+    {
+      "code": "MODEL_TIMEOUT",
+      "group": "工具/模型",
+      "http_status": [
+        504
+      ],
+      "description": "模型调用超时"
+    },
+    {
+      "code": "MODEL_FORMAT",
+      "group": "工具/模型",
+      "http_status": [
+        502
+      ],
+      "description": "模型输出不符合约定的结构化 Schema"
+    },
+    {
+      "code": "DELEGATION_EXPIRED",
+      "group": "工具/模型",
+      "http_status": [
+        401
+      ],
+      "description": "运行级委托令牌无效或已过期"
+    },
+    {
+      "code": "WEBHOOK_SIGNATURE_INVALID",
+      "group": "工具/模型",
+      "http_status": [
+        401
+      ],
+      "description": "回调签名、时间戳或事件 ID 校验失败"
+    },
+    {
+      "code": "RAG_NO_ANSWER",
+      "group": "RAG/知识",
+      "http_status": [
+        422
+      ],
+      "description": "知识检索没有可靠答案"
+    },
+    {
+      "code": "RAG_CITATION",
+      "group": "RAG/知识",
+      "http_status": [
+        422
+      ],
+      "description": "结论缺少可支撑引用或引用与检索片段不一致"
+    }
+  ],
+  "failure_category_mapping": [
+    {
+      "failure_category": "INTENT_ERROR",
+      "error_codes": [
+        "VALIDATION_ERROR"
+      ],
+      "note": "意图识别错误，模型侧错误不产生业务副作用"
+    },
+    {
+      "failure_category": "TOOL_SELECTION",
+      "error_codes": [
+        "VALIDATION_ERROR"
+      ],
+      "note": "模型选择错误工具或不允许的工具"
+    },
+    {
+      "failure_category": "TOOL_ARGS",
+      "error_codes": [
+        "VALIDATION_ERROR",
+        "TOOL_FAILED"
+      ],
+      "note": "工具参数错误按参数校验处理；工具执行层面的参数错误为 TOOL_FAILED"
+    },
+    {
+      "failure_category": "POLICY_DENIED",
+      "error_codes": [
+        "FORBIDDEN",
+        "CROSS_STORE_ACCESS"
+      ],
+      "note": "越权或跨店访问"
+    },
+    {
+      "failure_category": "APPROVAL_REQUIRED",
+      "error_codes": [
+        "APPROVAL_REQUIRED",
+        "CONFIRMATION_REQUIRED"
+      ],
+      "note": "未走审批/确认闸门"
+    },
+    {
+      "failure_category": "APPROVAL_REJECTED",
+      "error_codes": [
+        "APPROVAL_REJECTED",
+        "APPROVAL_REVISION_REQUESTED",
+        "APPROVAL_EXPIRED"
+      ],
+      "note": "审批决策未通过或失效"
+    },
+    {
+      "failure_category": "EXECUTION_FAILED",
+      "error_codes": [
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "note": "审批通过后领域执行终态失败"
+    },
+    {
+      "failure_category": "STATE_CONFLICT",
+      "error_codes": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED"
+      ],
+      "note": "状态、版本或审批参数不匹配"
+    },
+    {
+      "failure_category": "RAG_NO_ANSWER",
+      "error_codes": [
+        "RAG_NO_ANSWER"
+      ],
+      "note": "检索无可靠答案"
+    },
+    {
+      "failure_category": "RAG_CITATION",
+      "error_codes": [
+        "RAG_CITATION"
+      ],
+      "note": "引用缺失或不支持结论"
+    },
+    {
+      "failure_category": "MODEL_FORMAT",
+      "error_codes": [
+        "MODEL_FORMAT"
+      ],
+      "note": "结构化输出不符合 Schema"
+    },
+    {
+      "failure_category": "MODEL_TIMEOUT",
+      "error_codes": [
+        "MODEL_TIMEOUT"
+      ],
+      "note": "模型调用超时"
+    },
+    {
+      "failure_category": "TOOL_TIMEOUT",
+      "error_codes": [
+        "TOOL_TIMEOUT"
+      ],
+      "note": "工具调用超时"
+    },
+    {
+      "failure_category": "BUDGET_EXCEEDED",
+      "error_codes": [
+        "INTERNAL_ERROR"
+      ],
+      "note": "无专用错误码；同时记录 terminal_reason=BUDGET_EXCEEDED"
+    },
+    {
+      "failure_category": "DELEGATION_EXPIRED",
+      "error_codes": [
+        "DELEGATION_EXPIRED"
+      ],
+      "note": "运行级委托令牌过期"
+    },
+    {
+      "failure_category": "MANUAL_TAKEOVER",
+      "error_codes": [],
+      "note": "转人工不是错误；记录 terminal_reason=MANUAL_TAKEOVER"
+    }
+  ]
+}

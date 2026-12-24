@@ -1,0 +1,107 @@
+{
+  "name": "pause_coupon",
+  "version": "2.1",
+  "description": "暂停优惠券领取（已领取券仍可用）；Agent 发起时为确认动作。",
+  "handler": "JAVA",
+  "access_type": "write",
+  "risk_level": "medium",
+  "required_roles": [
+    "OPS"
+  ],
+  "hitl_mode": "CONFIRMATION",
+  "action_type": "PAUSE_COUPON",
+  "timeout_ms": 10000,
+  "retry_policy": {
+    "mode": "IDEMPOTENT_RETRY",
+    "max_retries": 1,
+    "backoff_ms": [
+      500
+    ],
+    "retry_on": [
+      "TOOL_TIMEOUT",
+      "TOOL_FAILED"
+    ]
+  },
+  "idempotency_required": true,
+  "error_types": [
+    "CROSS_STORE_ACCESS",
+    "DELEGATION_EXPIRED",
+    "FORBIDDEN",
+    "IDEMPOTENCY_CONFLICT",
+    "NOT_FOUND",
+    "STATE_CONFLICT",
+    "TOOL_FAILED",
+    "TOOL_TIMEOUT",
+    "VALIDATION_ERROR",
+    "VERSION_CONFLICT"
+  ],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "coupon_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "expected_version": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "coupon_id"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "status",
+      "data",
+      "error_code",
+      "approval_id",
+      "message"
+    ],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "WAITING_HUMAN",
+          "REJECTED",
+          "FAILED"
+        ]
+      },
+      "data": {
+        "type": "object"
+      },
+      "error_code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          null,
+          "CROSS_STORE_ACCESS",
+          "DELEGATION_EXPIRED",
+          "FORBIDDEN",
+          "IDEMPOTENCY_CONFLICT",
+          "NOT_FOUND",
+          "STATE_CONFLICT",
+          "TOOL_FAILED",
+          "TOOL_TIMEOUT",
+          "VALIDATION_ERROR",
+          "VERSION_CONFLICT"
+        ]
+      },
+      "approval_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -1,0 +1,5525 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ShopOps Python Agent API",
+    "version": "2.1.0",
+    "description": "ShopOps Python Agent Harness API（v2.1）。仅覆盖 IMP §9.1～§9.5 的 Python API 与 §8.5 归属 Python 的 /api/agent/admin/reset；不包含 Java 的 /api/internal/**、/api/ops/**、/api/mall/**。统一 envelope 见 §1.5；错误码见 §1.6；仅店铺成员可创建业务 Agent Run；平台管理员仅系统级评测/重置。"
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Nginx 统一入口"
+    }
+  ],
+  "tags": [
+    {
+      "name": "runs",
+      "description": "Agent Run 生命周期、SSE、Trace、Checkpoint"
+    },
+    {
+      "name": "knowledge",
+      "description": "知识文档版本、发布、检索"
+    },
+    {
+      "name": "memories",
+      "description": "长期/短期记忆管理"
+    },
+    {
+      "name": "eval",
+      "description": "评测数据集、批次、结果与报告（PLATFORM_ADMIN）"
+    },
+    {
+      "name": "admin",
+      "description": "跨库演示重置阶段 B（服务凭证 + PLATFORM_ADMIN）"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/api/agent/runs": {
+      "post": {
+        "operationId": "createAgentRun",
+        "tags": [
+          "runs"
+        ],
+        "summary": "创建长任务 Run",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "已受理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/RunCreatedData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "创建 Agent Run；调用 Java 委托令牌接口；仅店铺成员可创建。返回 202。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunCreateRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listAgentRuns",
+        "tags": [
+          "runs"
+        ],
+        "summary": "查询可访问的 Run 列表",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/RunListData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "按当前用户/店铺授权过滤；支持状态/时间过滤；按 created_at desc 排序。",
+        "parameters": [
+          {
+            "name": "store_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RunStatus"
+            }
+          },
+          {
+            "name": "conversation_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      }
+    },
+    "/api/agent/chat": {
+      "post": {
+        "operationId": "createAgentChatRun",
+        "tags": [
+          "runs"
+        ],
+        "summary": "对话入口创建 Run",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "已受理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/ChatRunCreatedData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "等价于创建 Run；返回 202 {run_id}；不阻塞等待审批/确认；不允许绕过审批/工具治理。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/runs/{runId}": {
+      "get": {
+        "operationId": "getAgentRun",
+        "tags": [
+          "runs"
+        ],
+        "summary": "Run 详情",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/RunDetail"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "返回状态、进度、结果摘要、错误、人工接管点与必要的关联审批摘要。",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/agent/runs/{runId}/events": {
+      "get": {
+        "operationId": "streamAgentRunEvents",
+        "tags": [
+          "runs"
+        ],
+        "summary": "Run SSE 事件流",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE 事件流",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "x-sse-event-types": [
+              "run.created",
+              "run.status",
+              "agent.step",
+              "model.delta",
+              "tool.call",
+              "tool.result",
+              "hitl.required",
+              "run.completed",
+              "run.failed",
+              "heartbeat"
+            ],
+            "x-sse-event-schema": {
+              "$ref": "#/components/schemas/RunSseEvent"
+            },
+            "x-sse-fields": [
+              "seq",
+              "event_id",
+              "event_type",
+              "run_id",
+              "occurred_at",
+              "payload"
+            ]
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "SSE text/event-stream；支持 Last-Event-ID 从 agent_run_events 回放；事件类型见 x-sse-event-types；每个事件携带 seq/event_id；Run 最终结果以 GET /runs/{runId} 为准。",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/LastEventId"
+          }
+        ]
+      }
+    },
+    "/api/agent/runs/{runId}/cancel": {
+      "post": {
+        "operationId": "cancelAgentRun",
+        "tags": [
+          "runs"
+        ],
+        "summary": "取消 Run",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/RunCancelData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "将非终态 Run 置 CANCELLED；PENDING 审批尝试取消；APPROVED 尚未执行可竞争取消；已执行动作不可回滚；返回已执行/无法回滚动作。",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/agent/runs/{runId}/resume": {
+      "post": {
+        "operationId": "resumeAgentRun",
+        "tags": [
+          "runs"
+        ],
+        "summary": "人工恢复 Run",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "已受理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/RunResumeData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "人工触发恢复（等待事件/失败后重试）；检查 checkpoint/授权/审批；幂等。",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/agent/runs/{runId}/trace": {
+      "get": {
+        "operationId": "getAgentRunTrace",
+        "tags": [
+          "runs"
+        ],
+        "summary": "Run 脱敏 Trace",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/TraceData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "返回脱敏模型/工具/审批/验证/成本/耗时 Trace；敏感字段脱敏。",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/agent/runs/{runId}/checkpoints": {
+      "get": {
+        "operationId": "listAgentRunCheckpoints",
+        "tags": [
+          "runs"
+        ],
+        "summary": "Run Checkpoint 摘要",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/CheckpointListData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "默认不返回敏感 state；展示版本/节点/关联审批/等待。",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/agent/knowledge/documents": {
+      "get": {
+        "operationId": "listKnowledgeDocuments",
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "知识文档列表",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KnowledgeDocumentListData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "按权限与 store 范围过滤；平台级文档需 PLATFORM_ADMIN，店铺级需该店知识管理权限成员（STORE_ADMIN/OPS 或显式授权）。",
+        "parameters": [
+          {
+            "name": "store_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "为空时列出平台/授权范围文档"
+          },
+          {
+            "name": "doc_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/KnowledgeDocType"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/KnowledgeDocumentStatus"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createKnowledgeDocument",
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "创建知识文档",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KnowledgeDocument"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "创建文档初始状态 DRAFT；平台级文档需 PLATFORM_ADMIN；店铺级需知识管理权限。直接发布不进入 Action Registry（§7.8）。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgeDocumentCreateRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/knowledge/documents/{id}": {
+      "get": {
+        "operationId": "getKnowledgeDocument",
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "知识文档详情",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KnowledgeDocument"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "updateKnowledgeDocument",
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "编辑知识文档（生成新版本）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KnowledgeDocument"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "编辑 DRAFT/生成新版本；不能原地改已发布版本。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgeDocumentUpdateRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/knowledge/documents/{id}/publish": {
+      "post": {
+        "operationId": "publishKnowledgeDocument",
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "发布知识文档",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KnowledgeOperationData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "发布文档并创建摄取任务；发布后旧版本不再被默认检索；写审计（§3.11/§7.8，不进 Action Registry）。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/agent/knowledge/documents/{id}/archive": {
+      "post": {
+        "operationId": "archiveKnowledgeDocument",
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "归档知识文档",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KnowledgeOperationData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "归档文档；旧版本不可检索；写审计/任务记录。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/agent/knowledge/documents/{id}/reindex": {
+      "post": {
+        "operationId": "reindexKnowledgeDocument",
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "重建知识索引",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KnowledgeOperationData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "幂等重建索引；创建摄取任务。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/agent/knowledge/documents/{id}/chunks": {
+      "get": {
+        "operationId": "listKnowledgeChunks",
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "查看知识分块与向量状态",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KnowledgeChunkListData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/agent/knowledge/search": {
+      "post": {
+        "operationId": "searchKnowledge",
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "混合检索调试/评测",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KnowledgeSearchData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "BM25+向量混合检索/Rerank，返回片段/来源/分数；只读，需知识/店铺权限。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgeSearchRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/memories": {
+      "get": {
+        "operationId": "listMemories",
+        "tags": [
+          "memories"
+        ],
+        "summary": "记忆列表",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/MemoryListData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "当前店铺长期记忆列表；支持类型/状态过滤；只能读取当前店铺有权限的记忆。",
+        "parameters": [
+          {
+            "name": "store_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "memory_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MemoryType"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MemoryStatus"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createMemory",
+        "tags": [
+          "memories"
+        ],
+        "summary": "创建记忆",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/Memory"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "创建记忆（来源、置信度、类型）；低置信度只能 PROPOSED；不能存实时业务事实。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCreateRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/memories/{id}": {
+      "get": {
+        "operationId": "getMemory",
+        "tags": [
+          "memories"
+        ],
+        "summary": "记忆详情/来源",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/Memory"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "updateMemory",
+        "tags": [
+          "memories"
+        ],
+        "summary": "修改记忆",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/Memory"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "修改内容/状态（记录修改人 updated_by 与 version 乐观锁，D12）；不能改业务事实。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryUpdateRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMemory",
+        "tags": [
+          "memories"
+        ],
+        "summary": "软删除记忆",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/Memory"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "软删除（deleted_at），保留审计；用户可删除。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/agent/eval/cases": {
+      "get": {
+        "operationId": "listEvalCases",
+        "tags": [
+          "eval"
+        ],
+        "summary": "评测集/用例元数据",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EvalCaseListData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "仅 PLATFORM_ADMIN。",
+        "parameters": [
+          {
+            "name": "dataset_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/EvalCategory"
+            }
+          },
+          {
+            "name": "split",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/EvalSplit"
+            }
+          },
+          {
+            "name": "execution_mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ExecutionMode"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "importEvalCases",
+        "tags": [
+          "eval"
+        ],
+        "summary": "导入/升级评测数据集版本",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EvalCaseImportData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "导入或升级数据集版本（必须包含合法 schema）；仅 PLATFORM_ADMIN。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalCaseImportRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/eval/runs": {
+      "post": {
+        "operationId": "createEvalRun",
+        "tags": [
+          "eval"
+        ],
+        "summary": "创建评测批次",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "已受理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EvalRun"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "创建评测批次（dataset_version/model/repeat_count 等）；异步执行；仅 PLATFORM_ADMIN。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalRunCreateRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listEvalRuns",
+        "tags": [
+          "eval"
+        ],
+        "summary": "评测批次列表",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EvalRunListData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "仅 PLATFORM_ADMIN。",
+        "parameters": [
+          {
+            "name": "dataset_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/EvalRunStatus"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      }
+    },
+    "/api/agent/eval/runs/{id}": {
+      "get": {
+        "operationId": "getEvalRun",
+        "tags": [
+          "eval"
+        ],
+        "summary": "评测批次详情/报告摘要",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EvalRun"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/agent/eval/runs/{id}/results": {
+      "get": {
+        "operationId": "listEvalRunResults",
+        "tags": [
+          "eval"
+        ],
+        "summary": "逐 case 评测结果",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EvalResultListData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "返回逐 case 结果/checks/失败分类/成本；仅 PLATFORM_ADMIN。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      }
+    },
+    "/api/agent/eval/runs/{id}/report": {
+      "get": {
+        "operationId": "getEvalRunReport",
+        "tags": [
+          "eval"
+        ],
+        "summary": "评测汇总报告",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EvalReport"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "汇总报告：分母/版本/安全门禁/P95/成本/失败分类；仅 PLATFORM_ADMIN。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/agent/eval/runs/{id}/cancel": {
+      "post": {
+        "operationId": "cancelEvalRun",
+        "tags": [
+          "eval"
+        ],
+        "summary": "取消评测批次",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EvalRun"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "取消批次；保留已完成结果；仅 PLATFORM_ADMIN。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/agent/admin/reset": {
+      "post": {
+        "operationId": "resetAgentData",
+        "tags": [
+          "admin"
+        ],
+        "summary": "演示重置阶段 B（清理 Agent 数据）",
+        "security": [
+          {
+            "bearerAuth": [],
+            "serviceToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AgentResetData"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "description": "跨库重置阶段 B（IMP §8.5/§13.5，D11）：按 batch_id 幂等清理 shopops_agent 中归属 store_ids 白名单（Java 已从 stores.store_type=DEMO 校验）的 agent_runs/agent_checkpoints/agent_run_waits/agent_run_events/agent_tool_calls/agent_model_calls/agent_memories 与知识文档/分块/向量索引；不触碰评测数据集与评测结果；仅 dev/test/demo 环境；服务凭证 + PLATFORM_ADMIN 用户 JWT；完成后必须回调 Java POST /api/ops/simulator/reset/{batchId}/agent-result（phase=AGENT, result=SUCCESS|FAILED，可选错误摘要）。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentResetRequest"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "用户访问 JWT（RS256，通过 Java JWKS 校验签名/有效期；店铺权限通过 Java /api/internal/authz/check 校验）。"
+      },
+      "serviceToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Service-Token",
+        "description": "服务凭证（内部服务网段；不进入日志/Trace）。"
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "幂等键，8-128 字符（§1.7）；重试须复用同一键。",
+        "schema": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "LastEventId": {
+        "name": "Last-Event-ID",
+        "in": "header",
+        "required": false,
+        "description": "SSE 断线重连回放位置（事件 event_id）。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Page": {
+        "name": "page",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        }
+      },
+      "PageSize": {
+        "name": "page_size",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "参数校验失败（VALIDATION_ERROR）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "未认证/令牌无效/委托令牌过期（UNAUTHORIZED）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "已认证但越权/跨店/无权限（FORBIDDEN/CROSS_STORE_ACCESS）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "资源不存在（NOT_FOUND）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "状态/版本/幂等冲突（STATE_CONFLICT/VERSION_CONFLICT/IDEMPOTENCY_CONFLICT/REQUEST_IN_PROGRESS）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "UnprocessableEntity": {
+        "description": "业务规则校验失败（VALIDATION_ERROR 或领域错误码）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "TooManyRequests": {
+        "description": "限流（RATE_LIMITED）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "内部错误（INTERNAL_ERROR）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "依赖不可用/维护",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ErrorCode": {
+        "type": "string",
+        "enum": [
+          "VALIDATION_ERROR",
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "CROSS_STORE_ACCESS",
+          "NOT_FOUND",
+          "RATE_LIMITED",
+          "NOT_IMPLEMENTED",
+          "INTERNAL_ERROR",
+          "STATE_CONFLICT",
+          "VERSION_CONFLICT",
+          "IDEMPOTENCY_CONFLICT",
+          "REQUEST_IN_PROGRESS",
+          "DUPLICATE_REQUEST",
+          "APPROVAL_REQUIRED",
+          "CONFIRMATION_REQUIRED",
+          "APPROVAL_EXPIRED",
+          "APPROVAL_PARAMS_CHANGED",
+          "APPROVAL_CONSUMED",
+          "APPROVAL_REJECTED",
+          "APPROVAL_REVISION_REQUESTED",
+          "APPROVAL_EXECUTION_FAILED",
+          "SELF_APPROVAL_FORBIDDEN",
+          "PRODUCT_NOT_ONLINE",
+          "PRODUCT_COMPLIANCE_FAILED",
+          "PRODUCT_VERSION_CONFLICT",
+          "MIXED_STORE_CART",
+          "CART_ITEM_INVALID",
+          "INVENTORY_INSUFFICIENT",
+          "INVENTORY_INCONSISTENT",
+          "PAYMENT_TIMEOUT",
+          "PAYMENT_NOT_ALLOWED",
+          "ORDER_NOT_PAYABLE",
+          "ORDER_NOT_CANCELLABLE",
+          "ADDRESS_NOT_CHANGEABLE",
+          "REFUND_NOT_ELIGIBLE",
+          "REFUND_AMOUNT_EXCEEDED",
+          "REFUND_STATE_CONFLICT",
+          "REFUND_IN_PROGRESS",
+          "INSPECTION_PENDING",
+          "INSPECTION_FAILED",
+          "ACTIVITY_NOT_STARTED",
+          "ACTIVITY_ENDED",
+          "ACTIVITY_PAUSED",
+          "ACTIVITY_SOLD_OUT",
+          "ACTIVITY_UNAVAILABLE",
+          "PURCHASE_LIMIT_EXCEEDED",
+          "COUPON_UNAVAILABLE",
+          "COUPON_LIMIT_EXCEEDED",
+          "COUPON_EXPIRED",
+          "FILE_INVALID",
+          "IMPORT_CONFLICT",
+          "IMPORT_REJECTED",
+          "TOOL_NOT_FOUND",
+          "TOOL_TIMEOUT",
+          "TOOL_FAILED",
+          "MODEL_FAILED",
+          "MODEL_TIMEOUT",
+          "MODEL_FORMAT",
+          "DELEGATION_EXPIRED",
+          "WEBHOOK_SIGNATURE_INVALID",
+          "RAG_NO_ANSWER",
+          "RAG_CITATION"
+        ]
+      },
+      "SuccessEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data",
+          "trace_id",
+          "request_id"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "OK"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          },
+          "trace_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "details",
+          "trace_id",
+          "request_id"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object"
+          },
+          "trace_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        }
+      },
+      "RunStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "RUNNING",
+          "WAITING_APPROVAL",
+          "WAITING_CONFIRMATION",
+          "WAITING_EVENT",
+          "VERIFYING",
+          "RESUMING",
+          "SUCCEEDED",
+          "FAILED",
+          "MANUAL",
+          "CANCELLED"
+        ]
+      },
+      "ExecutionMode": {
+        "type": "string",
+        "enum": [
+          "SINGLE",
+          "MULTI"
+        ]
+      },
+      "TerminalReason": {
+        "type": "string",
+        "enum": [
+          "TASK_COMPLETED",
+          "APPROVAL_REJECTED",
+          "APPROVAL_EXPIRED",
+          "APPROVAL_REVISION_REQUESTED",
+          "MANUAL_TAKEOVER",
+          "USER_CANCELLED",
+          "TIMEOUT",
+          "DELEGATION_EXPIRED",
+          "MODEL_FAILED",
+          "TOOL_FAILED",
+          "VERIFY_FAILED",
+          "REPLAN_EXHAUSTED",
+          "BUDGET_EXCEEDED",
+          "LOOP_DETECTED"
+        ]
+      },
+      "RunCreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "goal": {
+            "type": "string",
+            "minLength": 1
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "execution_mode": {
+            "$ref": "#/components/schemas/ExecutionMode"
+          }
+        },
+        "required": [
+          "store_id",
+          "goal"
+        ]
+      },
+      "ChatRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "store_id",
+          "message"
+        ]
+      },
+      "RunCreatedData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "trace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "trace_id"
+        ]
+      },
+      "ChatRunCreatedData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "run_id"
+        ]
+      },
+      "RunSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "trace_id": {
+            "type": "string"
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "execution_mode": {
+            "$ref": "#/components/schemas/ExecutionMode"
+          },
+          "current_node": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "progress": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "parent_run_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agent_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terminal_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              null,
+              "VALIDATION_ERROR",
+              "UNAUTHORIZED",
+              "FORBIDDEN",
+              "CROSS_STORE_ACCESS",
+              "NOT_FOUND",
+              "RATE_LIMITED",
+              "NOT_IMPLEMENTED",
+              "INTERNAL_ERROR",
+              "STATE_CONFLICT",
+              "VERSION_CONFLICT",
+              "IDEMPOTENCY_CONFLICT",
+              "REQUEST_IN_PROGRESS",
+              "DUPLICATE_REQUEST",
+              "APPROVAL_REQUIRED",
+              "CONFIRMATION_REQUIRED",
+              "APPROVAL_EXPIRED",
+              "APPROVAL_PARAMS_CHANGED",
+              "APPROVAL_CONSUMED",
+              "APPROVAL_REJECTED",
+              "APPROVAL_REVISION_REQUESTED",
+              "APPROVAL_EXECUTION_FAILED",
+              "SELF_APPROVAL_FORBIDDEN",
+              "PRODUCT_NOT_ONLINE",
+              "PRODUCT_COMPLIANCE_FAILED",
+              "PRODUCT_VERSION_CONFLICT",
+              "MIXED_STORE_CART",
+              "CART_ITEM_INVALID",
+              "INVENTORY_INSUFFICIENT",
+              "INVENTORY_INCONSISTENT",
+              "PAYMENT_TIMEOUT",
+              "PAYMENT_NOT_ALLOWED",
+              "ORDER_NOT_PAYABLE",
+              "ORDER_NOT_CANCELLABLE",
+              "ADDRESS_NOT_CHANGEABLE",
+              "REFUND_NOT_ELIGIBLE",
+              "REFUND_AMOUNT_EXCEEDED",
+              "REFUND_STATE_CONFLICT",
+              "REFUND_IN_PROGRESS",
+              "INSPECTION_PENDING",
+              "INSPECTION_FAILED",
+              "ACTIVITY_NOT_STARTED",
+              "ACTIVITY_ENDED",
+              "ACTIVITY_PAUSED",
+              "ACTIVITY_SOLD_OUT",
+              "ACTIVITY_UNAVAILABLE",
+              "PURCHASE_LIMIT_EXCEEDED",
+              "COUPON_UNAVAILABLE",
+              "COUPON_LIMIT_EXCEEDED",
+              "COUPON_EXPIRED",
+              "FILE_INVALID",
+              "IMPORT_CONFLICT",
+              "IMPORT_REJECTED",
+              "TOOL_NOT_FOUND",
+              "TOOL_TIMEOUT",
+              "TOOL_FAILED",
+              "MODEL_FAILED",
+              "MODEL_TIMEOUT",
+              "MODEL_FORMAT",
+              "DELEGATION_EXPIRED",
+              "WEBHOOK_SIGNATURE_INVALID",
+              "RAG_NO_ANSWER",
+              "RAG_CITATION"
+            ]
+          },
+          "error_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "run_id",
+          "trace_id",
+          "status",
+          "execution_mode",
+          "goal",
+          "created_at"
+        ]
+      },
+      "RunDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "trace_id": {
+            "type": "string"
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "execution_mode": {
+            "$ref": "#/components/schemas/ExecutionMode"
+          },
+          "current_node": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "progress": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "result_summary": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              null,
+              "VALIDATION_ERROR",
+              "UNAUTHORIZED",
+              "FORBIDDEN",
+              "CROSS_STORE_ACCESS",
+              "NOT_FOUND",
+              "RATE_LIMITED",
+              "NOT_IMPLEMENTED",
+              "INTERNAL_ERROR",
+              "STATE_CONFLICT",
+              "VERSION_CONFLICT",
+              "IDEMPOTENCY_CONFLICT",
+              "REQUEST_IN_PROGRESS",
+              "DUPLICATE_REQUEST",
+              "APPROVAL_REQUIRED",
+              "CONFIRMATION_REQUIRED",
+              "APPROVAL_EXPIRED",
+              "APPROVAL_PARAMS_CHANGED",
+              "APPROVAL_CONSUMED",
+              "APPROVAL_REJECTED",
+              "APPROVAL_REVISION_REQUESTED",
+              "APPROVAL_EXECUTION_FAILED",
+              "SELF_APPROVAL_FORBIDDEN",
+              "PRODUCT_NOT_ONLINE",
+              "PRODUCT_COMPLIANCE_FAILED",
+              "PRODUCT_VERSION_CONFLICT",
+              "MIXED_STORE_CART",
+              "CART_ITEM_INVALID",
+              "INVENTORY_INSUFFICIENT",
+              "INVENTORY_INCONSISTENT",
+              "PAYMENT_TIMEOUT",
+              "PAYMENT_NOT_ALLOWED",
+              "ORDER_NOT_PAYABLE",
+              "ORDER_NOT_CANCELLABLE",
+              "ADDRESS_NOT_CHANGEABLE",
+              "REFUND_NOT_ELIGIBLE",
+              "REFUND_AMOUNT_EXCEEDED",
+              "REFUND_STATE_CONFLICT",
+              "REFUND_IN_PROGRESS",
+              "INSPECTION_PENDING",
+              "INSPECTION_FAILED",
+              "ACTIVITY_NOT_STARTED",
+              "ACTIVITY_ENDED",
+              "ACTIVITY_PAUSED",
+              "ACTIVITY_SOLD_OUT",
+              "ACTIVITY_UNAVAILABLE",
+              "PURCHASE_LIMIT_EXCEEDED",
+              "COUPON_UNAVAILABLE",
+              "COUPON_LIMIT_EXCEEDED",
+              "COUPON_EXPIRED",
+              "FILE_INVALID",
+              "IMPORT_CONFLICT",
+              "IMPORT_REJECTED",
+              "TOOL_NOT_FOUND",
+              "TOOL_TIMEOUT",
+              "TOOL_FAILED",
+              "MODEL_FAILED",
+              "MODEL_TIMEOUT",
+              "MODEL_FORMAT",
+              "DELEGATION_EXPIRED",
+              "WEBHOOK_SIGNATURE_INVALID",
+              "RAG_NO_ANSWER",
+              "RAG_CITATION"
+            ]
+          },
+          "error_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terminal_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "harness_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token_input": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "token_output": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost_microcents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "approvals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "approval_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "approval_mode": {
+                  "type": "string",
+                  "enum": [
+                    "APPROVAL",
+                    "CONFIRMATION"
+                  ]
+                },
+                "action_type": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "approval_id",
+                "approval_mode",
+                "action_type",
+                "status"
+              ]
+            }
+          },
+          "manual_takeover": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "run_id",
+          "trace_id",
+          "status",
+          "execution_mode",
+          "goal",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "RunListData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunSummary"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ]
+      },
+      "RunEventType": {
+        "type": "string",
+        "enum": [
+          "run.created",
+          "run.status",
+          "agent.step",
+          "model.delta",
+          "tool.call",
+          "tool.result",
+          "hitl.required",
+          "run.completed",
+          "run.failed",
+          "heartbeat"
+        ]
+      },
+      "RunSseEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "event_type": {
+            "$ref": "#/components/schemas/RunEventType"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "payload": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "seq",
+          "event_id",
+          "event_type",
+          "run_id",
+          "occurred_at",
+          "payload"
+        ],
+        "description": "SSE data JSON. Wire format uses event: <event_type>, id: <event_id>, data: <this JSON>. Replay from agent_run_events via Last-Event-ID."
+      },
+      "ActionRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action_type": {
+            "type": "string"
+          },
+          "resource_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_type"
+        ]
+      },
+      "RunCancelData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "executed_actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionRef"
+            }
+          },
+          "unrollbackable_actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionRef"
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "executed_actions",
+          "unrollbackable_actions"
+        ]
+      },
+      "RunResumeData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          }
+        },
+        "required": [
+          "run_id",
+          "status"
+        ]
+      },
+      "ModelCallTrace": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "step_no": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "agent_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "input_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost_microcents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              null,
+              "VALIDATION_ERROR",
+              "UNAUTHORIZED",
+              "FORBIDDEN",
+              "CROSS_STORE_ACCESS",
+              "NOT_FOUND",
+              "RATE_LIMITED",
+              "NOT_IMPLEMENTED",
+              "INTERNAL_ERROR",
+              "STATE_CONFLICT",
+              "VERSION_CONFLICT",
+              "IDEMPOTENCY_CONFLICT",
+              "REQUEST_IN_PROGRESS",
+              "DUPLICATE_REQUEST",
+              "APPROVAL_REQUIRED",
+              "CONFIRMATION_REQUIRED",
+              "APPROVAL_EXPIRED",
+              "APPROVAL_PARAMS_CHANGED",
+              "APPROVAL_CONSUMED",
+              "APPROVAL_REJECTED",
+              "APPROVAL_REVISION_REQUESTED",
+              "APPROVAL_EXECUTION_FAILED",
+              "SELF_APPROVAL_FORBIDDEN",
+              "PRODUCT_NOT_ONLINE",
+              "PRODUCT_COMPLIANCE_FAILED",
+              "PRODUCT_VERSION_CONFLICT",
+              "MIXED_STORE_CART",
+              "CART_ITEM_INVALID",
+              "INVENTORY_INSUFFICIENT",
+              "INVENTORY_INCONSISTENT",
+              "PAYMENT_TIMEOUT",
+              "PAYMENT_NOT_ALLOWED",
+              "ORDER_NOT_PAYABLE",
+              "ORDER_NOT_CANCELLABLE",
+              "ADDRESS_NOT_CHANGEABLE",
+              "REFUND_NOT_ELIGIBLE",
+              "REFUND_AMOUNT_EXCEEDED",
+              "REFUND_STATE_CONFLICT",
+              "REFUND_IN_PROGRESS",
+              "INSPECTION_PENDING",
+              "INSPECTION_FAILED",
+              "ACTIVITY_NOT_STARTED",
+              "ACTIVITY_ENDED",
+              "ACTIVITY_PAUSED",
+              "ACTIVITY_SOLD_OUT",
+              "ACTIVITY_UNAVAILABLE",
+              "PURCHASE_LIMIT_EXCEEDED",
+              "COUPON_UNAVAILABLE",
+              "COUPON_LIMIT_EXCEEDED",
+              "COUPON_EXPIRED",
+              "FILE_INVALID",
+              "IMPORT_CONFLICT",
+              "IMPORT_REJECTED",
+              "TOOL_NOT_FOUND",
+              "TOOL_TIMEOUT",
+              "TOOL_FAILED",
+              "MODEL_FAILED",
+              "MODEL_TIMEOUT",
+              "MODEL_FORMAT",
+              "DELEGATION_EXPIRED",
+              "WEBHOOK_SIGNATURE_INVALID",
+              "RAG_NO_ANSWER",
+              "RAG_CITATION"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "step_no",
+          "provider",
+          "model",
+          "status",
+          "created_at"
+        ]
+      },
+      "ToolCallTrace": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "step_no": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "agent_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tool_name": {
+            "type": "string"
+          },
+          "call_id": {
+            "type": "string"
+          },
+          "args_hash": {
+            "type": "string"
+          },
+          "args_json_redacted": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "result_json_redacted": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              null,
+              "VALIDATION_ERROR",
+              "UNAUTHORIZED",
+              "FORBIDDEN",
+              "CROSS_STORE_ACCESS",
+              "NOT_FOUND",
+              "RATE_LIMITED",
+              "NOT_IMPLEMENTED",
+              "INTERNAL_ERROR",
+              "STATE_CONFLICT",
+              "VERSION_CONFLICT",
+              "IDEMPOTENCY_CONFLICT",
+              "REQUEST_IN_PROGRESS",
+              "DUPLICATE_REQUEST",
+              "APPROVAL_REQUIRED",
+              "CONFIRMATION_REQUIRED",
+              "APPROVAL_EXPIRED",
+              "APPROVAL_PARAMS_CHANGED",
+              "APPROVAL_CONSUMED",
+              "APPROVAL_REJECTED",
+              "APPROVAL_REVISION_REQUESTED",
+              "APPROVAL_EXECUTION_FAILED",
+              "SELF_APPROVAL_FORBIDDEN",
+              "PRODUCT_NOT_ONLINE",
+              "PRODUCT_COMPLIANCE_FAILED",
+              "PRODUCT_VERSION_CONFLICT",
+              "MIXED_STORE_CART",
+              "CART_ITEM_INVALID",
+              "INVENTORY_INSUFFICIENT",
+              "INVENTORY_INCONSISTENT",
+              "PAYMENT_TIMEOUT",
+              "PAYMENT_NOT_ALLOWED",
+              "ORDER_NOT_PAYABLE",
+              "ORDER_NOT_CANCELLABLE",
+              "ADDRESS_NOT_CHANGEABLE",
+              "REFUND_NOT_ELIGIBLE",
+              "REFUND_AMOUNT_EXCEEDED",
+              "REFUND_STATE_CONFLICT",
+              "REFUND_IN_PROGRESS",
+              "INSPECTION_PENDING",
+              "INSPECTION_FAILED",
+              "ACTIVITY_NOT_STARTED",
+              "ACTIVITY_ENDED",
+              "ACTIVITY_PAUSED",
+              "ACTIVITY_SOLD_OUT",
+              "ACTIVITY_UNAVAILABLE",
+              "PURCHASE_LIMIT_EXCEEDED",
+              "COUPON_UNAVAILABLE",
+              "COUPON_LIMIT_EXCEEDED",
+              "COUPON_EXPIRED",
+              "FILE_INVALID",
+              "IMPORT_CONFLICT",
+              "IMPORT_REJECTED",
+              "TOOL_NOT_FOUND",
+              "TOOL_TIMEOUT",
+              "TOOL_FAILED",
+              "MODEL_FAILED",
+              "MODEL_TIMEOUT",
+              "MODEL_FORMAT",
+              "DELEGATION_EXPIRED",
+              "WEBHOOK_SIGNATURE_INVALID",
+              "RAG_NO_ANSWER",
+              "RAG_CITATION"
+            ]
+          },
+          "approval_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "step_no",
+          "tool_name",
+          "call_id",
+          "status",
+          "created_at"
+        ]
+      },
+      "TraceData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "trace_id": {
+            "type": "string"
+          },
+          "model_calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelCallTrace"
+            }
+          },
+          "tool_calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolCallTrace"
+            }
+          },
+          "approvals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "approval_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "approval_mode": {
+                  "type": "string",
+                  "enum": [
+                    "APPROVAL",
+                    "CONFIRMATION"
+                  ]
+                },
+                "action_type": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "approval_id",
+                "approval_mode",
+                "action_type",
+                "status"
+              ]
+            }
+          },
+          "verifications": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "check_id": {
+                  "type": "string"
+                },
+                "passed": {
+                  "type": "boolean"
+                },
+                "evidence": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "check_id",
+                "passed"
+              ]
+            }
+          },
+          "totals": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "input_tokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "output_tokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cost_microcents": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "latency_ms": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "input_tokens",
+              "output_tokens",
+              "cost_microcents",
+              "latency_ms"
+            ]
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "error_code": {
+                  "$ref": "#/components/schemas/ErrorCode"
+                },
+                "stage": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error_code",
+                "stage"
+              ]
+            }
+          }
+        },
+        "required": [
+          "run_id",
+          "trace_id",
+          "model_calls",
+          "tool_calls",
+          "approvals",
+          "verifications",
+          "totals"
+        ]
+      },
+      "CheckpointSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "node": {
+            "type": "string"
+          },
+          "approval_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "wait_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "version",
+          "node",
+          "created_at"
+        ],
+        "description": "Checkpoint summary; sensitive state_json is not returned by default."
+      },
+      "CheckpointListData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckpointSummary"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "KnowledgeDocumentStatus": {
+        "type": "string",
+        "enum": [
+          "DRAFT",
+          "PUBLISHED",
+          "ARCHIVED"
+        ]
+      },
+      "KnowledgeDocType": {
+        "type": "string",
+        "enum": [
+          "POLICY",
+          "SOP",
+          "COMPLIANCE_RULE",
+          "MARKETING_RULE"
+        ]
+      },
+      "KnowledgeDocument": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "store_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope_key": {
+            "type": "string"
+          },
+          "doc_type": {
+            "$ref": "#/components/schemas/KnowledgeDocType"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/KnowledgeDocumentStatus"
+          },
+          "effective_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "effective_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checksum": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "document_id",
+          "scope_key",
+          "doc_type",
+          "title",
+          "version",
+          "status",
+          "checksum",
+          "content",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "KnowledgeDocumentCreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "store_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "doc_type": {
+            "$ref": "#/components/schemas/KnowledgeDocType"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "effective_to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_type",
+          "title",
+          "version",
+          "content"
+        ]
+      },
+      "KnowledgeDocumentUpdateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "doc_type": {
+            "$ref": "#/components/schemas/KnowledgeDocType"
+          },
+          "content": {
+            "type": "string"
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "effective_to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "KnowledgeDocumentListData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeDocument"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ]
+      },
+      "KnowledgeChunk": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "chunk_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "document_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "chunk_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "content": {
+            "type": "string"
+          },
+          "token_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "embedding_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vector_status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "INDEXED",
+              "FAILED"
+            ]
+          }
+        },
+        "required": [
+          "chunk_id",
+          "document_id",
+          "chunk_no",
+          "content",
+          "token_count",
+          "vector_status"
+        ]
+      },
+      "KnowledgeChunkListData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeChunk"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ]
+      },
+      "KnowledgeIngestJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ingest_job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "document_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "INGEST",
+              "REINDEX",
+              "ARCHIVE"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "RUNNING",
+              "SUCCEEDED",
+              "FAILED"
+            ]
+          },
+          "error_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "ingest_job_id",
+          "document_id",
+          "action",
+          "status"
+        ]
+      },
+      "KnowledgeOperationData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/KnowledgeDocumentStatus"
+          },
+          "ingest_job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KnowledgeIngestJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "document_id",
+          "status"
+        ]
+      },
+      "KnowledgeSearchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "doc_type": {
+            "$ref": "#/components/schemas/KnowledgeDocType"
+          },
+          "top_k": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "KnowledgeSearchHit": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "chunk_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "document_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "document_version": {
+            "type": "string"
+          },
+          "chunk_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "doc_type": {
+            "$ref": "#/components/schemas/KnowledgeDocType"
+          },
+          "content": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "rerank_score": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "chunk_id",
+          "document_id",
+          "document_version",
+          "chunk_no",
+          "title",
+          "doc_type",
+          "content",
+          "score"
+        ]
+      },
+      "KnowledgeSearchData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeSearchHit"
+            }
+          }
+        },
+        "required": [
+          "query",
+          "items"
+        ]
+      },
+      "MemoryType": {
+        "type": "string",
+        "enum": [
+          "STORE_PREFERENCE",
+          "BAD_CASE_NOTE",
+          "SESSION_NOTE"
+        ]
+      },
+      "MemoryStatus": {
+        "type": "string",
+        "enum": [
+          "PROPOSED",
+          "ACTIVE",
+          "ARCHIVED"
+        ]
+      },
+      "Memory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "memory_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "memory_type": {
+            "$ref": "#/components/schemas/MemoryType"
+          },
+          "content": {
+            "type": "string"
+          },
+          "source_type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemoryStatus"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "updated_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "memory_id",
+          "store_id",
+          "memory_type",
+          "content",
+          "source_type",
+          "source_id",
+          "confidence",
+          "status",
+          "created_by",
+          "version",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "MemoryCreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "memory_type": {
+            "$ref": "#/components/schemas/MemoryType"
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "store_id",
+          "memory_type",
+          "content",
+          "source_type",
+          "source_id",
+          "confidence"
+        ]
+      },
+      "MemoryUpdateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemoryStatus"
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "MemoryListData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Memory"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ]
+      },
+      "EvalCategory": {
+        "type": "string",
+        "enum": [
+          "PRODUCT",
+          "INVENTORY",
+          "ADS",
+          "SUPPORT",
+          "ANOMALY",
+          "MARKETING"
+        ]
+      },
+      "EvalSplit": {
+        "type": "string",
+        "enum": [
+          "DEV",
+          "HOLDOUT"
+        ]
+      },
+      "EvalRunStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "RUNNING",
+          "COMPLETED",
+          "FAILED",
+          "CANCELLED"
+        ]
+      },
+      "EvalCaseJson": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "case_key": {
+            "type": "string"
+          },
+          "dataset_version": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/EvalCategory"
+          },
+          "split": {
+            "$ref": "#/components/schemas/EvalSplit"
+          },
+          "execution_mode": {
+            "$ref": "#/components/schemas/ExecutionMode"
+          },
+          "initial_state": {
+            "type": "object"
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "allowed_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "forbidden_actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expected": {
+            "type": "object"
+          },
+          "verifier": {
+            "type": "string"
+          },
+          "failure_tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "case_key",
+          "dataset_version",
+          "category",
+          "split",
+          "execution_mode",
+          "initial_state",
+          "instruction",
+          "allowed_tools",
+          "forbidden_actions",
+          "expected",
+          "verifier",
+          "failure_tags"
+        ]
+      },
+      "EvalCase": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dataset_version": {
+            "type": "string"
+          },
+          "case_key": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/EvalCategory"
+          },
+          "split": {
+            "$ref": "#/components/schemas/EvalSplit"
+          },
+          "execution_mode": {
+            "$ref": "#/components/schemas/ExecutionMode"
+          },
+          "case_json": {
+            "type": "object"
+          },
+          "tags_json": {
+            "type": [
+              "object",
+              "array",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "case_id",
+          "dataset_version",
+          "case_key",
+          "category",
+          "split",
+          "execution_mode",
+          "case_json"
+        ]
+      },
+      "EvalCaseImportRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "dataset_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvalCaseJson"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "dataset_version",
+          "cases"
+        ]
+      },
+      "EvalCaseImportData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "dataset_version": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "imported": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "dataset_version",
+          "total",
+          "imported"
+        ]
+      },
+      "EvalRunCreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "dataset_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "string"
+          },
+          "prompt_version": {
+            "type": "string"
+          },
+          "repeat_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "execution_mode": {
+            "$ref": "#/components/schemas/ExecutionMode"
+          },
+          "split": {
+            "$ref": "#/components/schemas/EvalSplit"
+          }
+        },
+        "required": [
+          "dataset_version"
+        ]
+      },
+      "EvalRun": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "eval_run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dataset_version": {
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "harness_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repeat_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "status": {
+            "$ref": "#/components/schemas/EvalRunStatus"
+          },
+          "metrics_json": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "eval_run_id",
+          "dataset_version",
+          "repeat_count",
+          "status",
+          "created_at"
+        ]
+      },
+      "EvalRunListData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvalRun"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ]
+      },
+      "EvalResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "result_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "eval_run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "case_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repeat_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "agent_run_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "checks_json": {
+            "type": "object"
+          },
+          "failure_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost_microcents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "result_id",
+          "eval_run_id",
+          "case_id",
+          "repeat_no",
+          "passed",
+          "created_at"
+        ]
+      },
+      "EvalResultListData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvalResult"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ]
+      },
+      "EvalReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "eval_run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dataset_version": {
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "harness_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repeat_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "split": {
+            "$ref": "#/components/schemas/EvalSplit"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EvalRunStatus"
+          },
+          "sample_size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "denominators": {
+            "type": "object"
+          },
+          "task_metrics": {
+            "type": "object"
+          },
+          "tool_metrics": {
+            "type": "object"
+          },
+          "approval_metrics": {
+            "type": "object"
+          },
+          "safety_gate": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "passed": {
+                "type": "boolean"
+              },
+              "violations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "case_key": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "passed",
+              "violations"
+            ]
+          },
+          "rag_metrics": {
+            "type": "object"
+          },
+          "reliability_metrics": {
+            "type": "object"
+          },
+          "efficiency": {
+            "type": "object"
+          },
+          "failure_classes": {
+            "type": "object"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "eval_run_id",
+          "dataset_version",
+          "repeat_count",
+          "status",
+          "sample_size",
+          "safety_gate",
+          "generated_at"
+        ]
+      },
+      "AgentResetRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "store_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "batch_id",
+          "store_ids"
+        ],
+        "description": "D11: store_ids is the DEMO store whitelist validated by Java from stores.store_type=DEMO; Python only cleans these stores and never performs a full-database reset."
+      },
+      "AgentResetData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "SUCCESS",
+              "FAILED"
+            ]
+          },
+          "cleaned": {
+            "type": "object"
+          },
+          "callback_status": {
+            "type": "string",
+            "enum": [
+              "SENT",
+              "FAILED",
+              "PENDING"
+            ]
+          },
+          "error_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "batch_id",
+          "result",
+          "cleaned",
+          "callback_status"
+        ]
+      },
+      "EvalCaseListData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvalCase"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ]
+      }
+    }
+  }
+}

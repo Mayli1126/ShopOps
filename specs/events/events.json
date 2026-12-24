@@ -1,0 +1,1351 @@
+{
+  "version": "2.1",
+  "envelope_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "ShopOpsEventEnvelope",
+    "type": "object",
+    "required": [
+      "event_id",
+      "event_type",
+      "occurred_at",
+      "trace_id",
+      "store_id",
+      "aggregate_type",
+      "aggregate_id",
+      "aggregate_version",
+      "payload"
+    ],
+    "properties": {
+      "event_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "event_type": {
+        "type": "string",
+        "description": "事件类型，取值见 events[].event_type"
+      },
+      "occurred_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "trace_id": {
+        "type": "string"
+      },
+      "store_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "aggregate_type": {
+        "type": "string"
+      },
+      "aggregate_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "aggregate_version": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "payload": {
+        "type": "object"
+      }
+    },
+    "additionalProperties": false
+  },
+  "events": [
+    {
+      "event_type": "order.created",
+      "aggregate_type": "ORDER",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_source": {
+            "type": "string",
+            "enum": [
+              "NORMAL",
+              "FLASH_SALE"
+            ]
+          },
+          "payable_cents": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "order_id",
+          "user_id",
+          "order_source",
+          "payable_cents"
+        ]
+      },
+      "producers": [
+        "order"
+      ],
+      "consumers": [
+        "inventory",
+        "promotion",
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "order.paid",
+      "aggregate_type": "ORDER",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payable_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "paid_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "order_id",
+          "user_id",
+          "payable_cents",
+          "paid_at"
+        ]
+      },
+      "producers": [
+        "payment",
+        "order"
+      ],
+      "consumers": [
+        "inventory",
+        "promotion",
+        "anomaly",
+        "ad",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "order.cancelled",
+      "aggregate_type": "ORDER",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cancel_reason": {
+            "type": "string"
+          },
+          "cancelled_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "order_id",
+          "cancel_reason",
+          "cancelled_at"
+        ]
+      },
+      "producers": [
+        "order"
+      ],
+      "consumers": [
+        "inventory",
+        "promotion",
+        "payment",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "order.shipped",
+      "aggregate_type": "ORDER",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "logistics_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "shipped_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "order_id",
+          "logistics_id",
+          "shipped_at"
+        ]
+      },
+      "producers": [
+        "order",
+        "logistics"
+      ],
+      "consumers": [
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "order.delivered",
+      "aggregate_type": "ORDER",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "logistics_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "delivered_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "order_id",
+          "logistics_id",
+          "delivered_at"
+        ]
+      },
+      "producers": [
+        "order",
+        "logistics"
+      ],
+      "consumers": [
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "order.completed",
+      "aggregate_type": "ORDER",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "order_id",
+          "completed_at"
+        ]
+      },
+      "producers": [
+        "order"
+      ],
+      "consumers": [
+        "support",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "payment.callback.processed",
+      "aggregate_type": "PAYMENT",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "callback_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "SUCCEEDED",
+              "FAILED",
+              "TIMEOUT",
+              "CANCELLED"
+            ]
+          }
+        },
+        "required": [
+          "payment_id",
+          "order_id",
+          "callback_id",
+          "status"
+        ]
+      },
+      "producers": [
+        "payment"
+      ],
+      "consumers": [
+        "order",
+        "inventory",
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "refund.requested",
+      "aggregate_type": "REFUND",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "refund_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "refund_type": {
+            "type": "string",
+            "enum": [
+              "REFUND_ONLY",
+              "RETURN_REFUND",
+              "COMPENSATION"
+            ]
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "refund_id",
+          "order_id",
+          "refund_type",
+          "amount_cents"
+        ]
+      },
+      "producers": [
+        "aftersales"
+      ],
+      "consumers": [
+        "approval",
+        "support",
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "refund.approved",
+      "aggregate_type": "REFUND",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "refund_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "approval_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "refund_id",
+          "order_id",
+          "approval_id"
+        ]
+      },
+      "producers": [
+        "approval",
+        "aftersales"
+      ],
+      "consumers": [
+        "payment",
+        "inventory",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "refund.succeeded",
+      "aggregate_type": "REFUND",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "refund_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "refund_id",
+          "order_id",
+          "amount_cents",
+          "completed_at"
+        ]
+      },
+      "producers": [
+        "aftersales",
+        "payment"
+      ],
+      "consumers": [
+        "inventory",
+        "order",
+        "promotion",
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "refund.failed",
+      "aggregate_type": "REFUND",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "refund_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "failure_reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "refund_id",
+          "order_id",
+          "failure_reason"
+        ]
+      },
+      "producers": [
+        "aftersales"
+      ],
+      "consumers": [
+        "support",
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "return.inspection.updated",
+      "aggregate_type": "RETURN_ORDER",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "refund_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "return_order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inspection_result": {
+            "type": "string",
+            "enum": [
+              "PASS",
+              "FAIL"
+            ]
+          }
+        },
+        "required": [
+          "refund_id",
+          "return_order_id",
+          "inspection_result"
+        ]
+      },
+      "producers": [
+        "aftersales"
+      ],
+      "consumers": [
+        "payment",
+        "inventory",
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "inventory.changed",
+      "aggregate_type": "INVENTORY",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "change_type": {
+            "type": "string"
+          },
+          "on_hand": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reserved": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "locked": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "sku_id",
+          "change_type",
+          "on_hand",
+          "reserved",
+          "locked"
+        ]
+      },
+      "producers": [
+        "inventory"
+      ],
+      "consumers": [
+        "ad",
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "inventory.alert.opened",
+      "aggregate_type": "INVENTORY_ALERT",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sku_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "alert_type": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id",
+          "sku_id",
+          "alert_type",
+          "severity"
+        ]
+      },
+      "producers": [
+        "inventory"
+      ],
+      "consumers": [
+        "support",
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "inventory.alert.closed",
+      "aggregate_type": "INVENTORY_ALERT",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sku_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "alert_type": {
+            "type": "string"
+          },
+          "close_reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id",
+          "sku_id",
+          "alert_type",
+          "close_reason"
+        ]
+      },
+      "producers": [
+        "inventory"
+      ],
+      "consumers": [
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "purchase_order.received",
+      "aggregate_type": "PURCHASE_ORDER",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "purchase_order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sku_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "received_quantity": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "purchase_order_id",
+          "sku_id",
+          "quantity",
+          "received_quantity"
+        ]
+      },
+      "producers": [
+        "inventory"
+      ],
+      "consumers": [
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "flash_sale.activity.changed",
+      "aggregate_type": "FLASH_SALE_ACTIVITY",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "activity_id",
+          "status"
+        ]
+      },
+      "producers": [
+        "promotion"
+      ],
+      "consumers": [
+        "inventory",
+        "ad",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "flash_sale.order.requested",
+      "aggregate_type": "FLASH_SALE_RECORD",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "activity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "activity_item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "record_id",
+          "activity_id",
+          "activity_item_id",
+          "user_id",
+          "quantity"
+        ]
+      },
+      "producers": [
+        "promotion"
+      ],
+      "consumers": [
+        "order",
+        "inventory"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "flash_sale.record.updated",
+      "aggregate_type": "FLASH_SALE_RECORD",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "order_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "record_id",
+          "status"
+        ]
+      },
+      "producers": [
+        "promotion"
+      ],
+      "consumers": [
+        "inventory",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "coupon.changed",
+      "aggregate_type": "COUPON",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "coupon_id",
+          "status"
+        ]
+      },
+      "producers": [
+        "promotion"
+      ],
+      "consumers": [
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "coupon.claimed",
+      "aggregate_type": "USER_COUPON",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "coupon_id",
+          "user_coupon_id",
+          "user_id"
+        ]
+      },
+      "producers": [
+        "promotion"
+      ],
+      "consumers": [
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "coupon.used",
+      "aggregate_type": "USER_COUPON",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "coupon_id",
+          "user_coupon_id",
+          "order_id"
+        ]
+      },
+      "producers": [
+        "promotion"
+      ],
+      "consumers": [
+        "order",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "coupon.released",
+      "aggregate_type": "USER_COUPON",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "coupon_id",
+          "user_coupon_id",
+          "order_id"
+        ]
+      },
+      "producers": [
+        "promotion"
+      ],
+      "consumers": [
+        "order",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "approval.decided",
+      "aggregate_type": "APPROVAL",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "approval_mode": {
+            "type": "string",
+            "enum": [
+              "APPROVAL",
+              "CONFIRMATION"
+            ]
+          },
+          "action_type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "approval_mode",
+          "action_type",
+          "status"
+        ]
+      },
+      "producers": [
+        "approval"
+      ],
+      "consumers": [
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "approval.executed",
+      "aggregate_type": "APPROVAL",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action_type": {
+            "type": "string"
+          },
+          "biz_type": {
+            "type": "string"
+          },
+          "biz_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "approval_id",
+          "action_type",
+          "biz_type",
+          "biz_id"
+        ]
+      },
+      "producers": [
+        "approval"
+      ],
+      "consumers": [
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "approval.execution_failed",
+      "aggregate_type": "APPROVAL",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action_type": {
+            "type": "string"
+          },
+          "error_type": {
+            "type": "string"
+          },
+          "error_message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "action_type",
+          "error_type",
+          "error_message"
+        ]
+      },
+      "producers": [
+        "approval"
+      ],
+      "consumers": [
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "approval.expired",
+      "aggregate_type": "APPROVAL",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action_type": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "approval_id",
+          "action_type",
+          "expires_at"
+        ]
+      },
+      "producers": [
+        "approval"
+      ],
+      "consumers": [
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "ad.import.completed",
+      "aggregate_type": "AD_IMPORT_BATCH",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "import_mode": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "applied_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error_rows": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "batch_id",
+          "import_mode",
+          "status"
+        ]
+      },
+      "producers": [
+        "ad"
+      ],
+      "consumers": [
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "ad.anomaly.detected",
+      "aggregate_type": "AD_ANOMALY_FINDING",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "anomaly_type": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "finding_id",
+          "campaign_id",
+          "anomaly_type",
+          "severity"
+        ]
+      },
+      "producers": [
+        "ad"
+      ],
+      "consumers": [
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "ad.campaign.changed",
+      "aggregate_type": "AD_CAMPAIGN",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "budget_cents": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "campaign_id",
+          "status"
+        ]
+      },
+      "producers": [
+        "ad"
+      ],
+      "consumers": [
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "support.ticket.updated",
+      "aggregate_type": "SUPPORT_TICKET",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "status"
+        ]
+      },
+      "producers": [
+        "support"
+      ],
+      "consumers": [
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "support.message.sent",
+      "aggregate_type": "SUPPORT_MESSAGE",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sender_type": {
+            "type": "string",
+            "enum": [
+              "USER",
+              "AGENT",
+              "STAFF",
+              "SYSTEM"
+            ]
+          }
+        },
+        "required": [
+          "ticket_id",
+          "message_id",
+          "sender_type"
+        ]
+      },
+      "producers": [
+        "support"
+      ],
+      "consumers": [
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "anomaly.detected",
+      "aggregate_type": "ANOMALY_TICKET",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "anomaly_ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "anomaly_type": {
+            "type": "string"
+          },
+          "scope_type": {
+            "type": "string"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "risk_level": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "anomaly_ticket_id",
+          "anomaly_type",
+          "scope_type",
+          "scope_id",
+          "risk_level"
+        ]
+      },
+      "producers": [
+        "anomaly"
+      ],
+      "consumers": [
+        "support",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "anomaly.action.executed",
+      "aggregate_type": "ANOMALY_ACTION",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "anomaly_ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action_type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "approval_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "anomaly_ticket_id",
+          "action_type",
+          "status"
+        ]
+      },
+      "producers": [
+        "anomaly",
+        "approval"
+      ],
+      "consumers": [
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    },
+    {
+      "event_type": "logistics.updated",
+      "aggregate_type": "LOGISTICS",
+      "payload_schema": {
+        "type": "object",
+        "properties": {
+          "logistics_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "event_time": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "logistics_id",
+          "order_id",
+          "status",
+          "event_time"
+        ]
+      },
+      "producers": [
+        "logistics"
+      ],
+      "consumers": [
+        "order",
+        "anomaly",
+        "agent-python"
+      ],
+      "schema_status": "draft"
+    }
+  ]
+}

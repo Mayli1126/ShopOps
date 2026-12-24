@@ -1,0 +1,469 @@
+{
+  "version": "2.1",
+  "machines": {
+    "agent_run": {
+      "source_clause": "IMP §4.11",
+      "states": [
+        "PENDING",
+        "RUNNING",
+        "WAITING_APPROVAL",
+        "WAITING_CONFIRMATION",
+        "WAITING_EVENT",
+        "VERIFYING",
+        "RESUMING",
+        "SUCCEEDED",
+        "FAILED",
+        "MANUAL",
+        "CANCELLED"
+      ],
+      "initial": [
+        "PENDING"
+      ],
+      "terminal": [
+        "SUCCEEDED",
+        "FAILED",
+        "MANUAL",
+        "CANCELLED"
+      ],
+      "transitions": [
+        {
+          "id": "pending_to_running",
+          "from": "PENDING",
+          "to": "RUNNING",
+          "trigger": "worker_claim",
+          "guard": "run claimed by worker",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_runs_status_update"
+          ]
+        },
+        {
+          "id": "pending_to_cancelled",
+          "from": "PENDING",
+          "to": "CANCELLED",
+          "trigger": "user_cancel",
+          "guard": "cancel requested by run owner or authorized store member",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints"
+          ]
+        },
+        {
+          "id": "running_to_waiting_approval",
+          "from": "RUNNING",
+          "to": "WAITING_APPROVAL",
+          "trigger": "high_risk_tool_proposal_created",
+          "guard": "tool returns WAITING_HUMAN(APPROVAL)",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_created"
+          ]
+        },
+        {
+          "id": "running_to_waiting_confirmation",
+          "from": "RUNNING",
+          "to": "WAITING_CONFIRMATION",
+          "trigger": "medium_risk_tool_proposal_created",
+          "guard": "tool returns WAITING_HUMAN(CONFIRMATION)",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_created"
+          ]
+        },
+        {
+          "id": "running_to_waiting_event",
+          "from": "RUNNING",
+          "to": "WAITING_EVENT",
+          "trigger": "business_event_or_timer_wait",
+          "guard": "needs business event or scheduled recheck",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_created"
+          ]
+        },
+        {
+          "id": "running_to_verifying",
+          "from": "RUNNING",
+          "to": "VERIFYING",
+          "trigger": "action_or_event_handling_completed",
+          "guard": "deterministic verification start",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints"
+          ]
+        },
+        {
+          "id": "running_to_succeeded",
+          "from": "RUNNING",
+          "to": "SUCCEEDED",
+          "trigger": "run_completed",
+          "guard": "process completed without access/execution error; task success still determined by Verifier",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints"
+          ]
+        },
+        {
+          "id": "running_to_failed",
+          "from": "RUNNING",
+          "to": "FAILED",
+          "trigger": "unrecoverable_failure",
+          "guard": "model/tool unrecoverable failure or budget/timeout/delegation expired",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "terminal_reason_set"
+          ]
+        },
+        {
+          "id": "running_to_manual",
+          "from": "RUNNING",
+          "to": "MANUAL",
+          "trigger": "manual_takeover",
+          "guard": "low confidence/evidence conflict/high risk or explicit takeover",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "terminal_reason_set"
+          ]
+        },
+        {
+          "id": "running_to_cancelled",
+          "from": "RUNNING",
+          "to": "CANCELLED",
+          "trigger": "user_cancel",
+          "guard": "cancel requested; already executed writes are not rolled back",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "terminal_reason_set"
+          ]
+        },
+        {
+          "id": "waiting_approval_to_resuming",
+          "from": "WAITING_APPROVAL",
+          "to": "RESUMING",
+          "trigger": "approval_or_execution_event",
+          "guard": "approval decision/execution event received",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_resolved"
+          ]
+        },
+        {
+          "id": "waiting_approval_to_manual",
+          "from": "WAITING_APPROVAL",
+          "to": "MANUAL",
+          "trigger": "manual_takeover",
+          "guard": "manual takeover while waiting",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_cancelled"
+          ]
+        },
+        {
+          "id": "waiting_approval_to_cancelled",
+          "from": "WAITING_APPROVAL",
+          "to": "CANCELLED",
+          "trigger": "user_cancel",
+          "guard": "cancel requested; pending approval cancelled",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_cancelled"
+          ]
+        },
+        {
+          "id": "waiting_confirmation_to_resuming",
+          "from": "WAITING_CONFIRMATION",
+          "to": "RESUMING",
+          "trigger": "confirmation_or_execution_event",
+          "guard": "confirmation decision/execution event received",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_resolved"
+          ]
+        },
+        {
+          "id": "waiting_confirmation_to_manual",
+          "from": "WAITING_CONFIRMATION",
+          "to": "MANUAL",
+          "trigger": "manual_takeover",
+          "guard": "manual takeover while waiting",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_cancelled"
+          ]
+        },
+        {
+          "id": "waiting_confirmation_to_cancelled",
+          "from": "WAITING_CONFIRMATION",
+          "to": "CANCELLED",
+          "trigger": "user_cancel",
+          "guard": "cancel requested; pending confirmation cancelled",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_cancelled"
+          ]
+        },
+        {
+          "id": "waiting_event_to_resuming",
+          "from": "WAITING_EVENT",
+          "to": "RESUMING",
+          "trigger": "wait_event_or_timer_fired",
+          "guard": "expected event arrives or timer fires",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_resolved"
+          ]
+        },
+        {
+          "id": "waiting_event_to_manual",
+          "from": "WAITING_EVENT",
+          "to": "MANUAL",
+          "trigger": "manual_takeover",
+          "guard": "manual takeover while waiting",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_cancelled"
+          ]
+        },
+        {
+          "id": "waiting_event_to_cancelled",
+          "from": "WAITING_EVENT",
+          "to": "CANCELLED",
+          "trigger": "user_cancel",
+          "guard": "cancel requested",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_cancelled"
+          ]
+        },
+        {
+          "id": "resuming_to_running",
+          "from": "RESUMING",
+          "to": "RUNNING",
+          "trigger": "resume_validation_passed",
+          "guard": "checkpoint/user/store/approval/business version still valid",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints"
+          ]
+        },
+        {
+          "id": "resuming_to_cancelled",
+          "from": "RESUMING",
+          "to": "CANCELLED",
+          "trigger": "user_cancel",
+          "guard": "cancel requested while resuming",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints"
+          ]
+        },
+        {
+          "id": "verifying_to_running",
+          "from": "VERIFYING",
+          "to": "RUNNING",
+          "trigger": "verification_not_reached_and_replan_allowed",
+          "guard": "replan budget and step budget remaining; agent_max_hitl_requests/agent_max_steps not exceeded",
+          "side_effects": [
+            "agent_run_events(REPLAN)",
+            "agent_checkpoints"
+          ]
+        },
+        {
+          "id": "verifying_to_waiting_event",
+          "from": "VERIFYING",
+          "to": "WAITING_EVENT",
+          "trigger": "verification_not_reached_need_recheck",
+          "guard": "wait for business event or scheduled recheck",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "agent_run_waits_created"
+          ]
+        },
+        {
+          "id": "verifying_to_succeeded",
+          "from": "VERIFYING",
+          "to": "SUCCEEDED",
+          "trigger": "verification_passed",
+          "guard": "process completed; business success separately determined by Verifier",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints"
+          ]
+        },
+        {
+          "id": "verifying_to_failed",
+          "from": "VERIFYING",
+          "to": "FAILED",
+          "trigger": "verification_failed",
+          "guard": "verification failed and cannot replan or budget exhausted",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "terminal_reason_set"
+          ]
+        },
+        {
+          "id": "verifying_to_manual",
+          "from": "VERIFYING",
+          "to": "MANUAL",
+          "trigger": "manual_takeover",
+          "guard": "replan/recheck budget exhausted or manual takeover",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "terminal_reason_set"
+          ]
+        },
+        {
+          "id": "verifying_to_cancelled",
+          "from": "VERIFYING",
+          "to": "CANCELLED",
+          "trigger": "user_cancel",
+          "guard": "cancel requested; executed writes remain",
+          "side_effects": [
+            "agent_run_events",
+            "agent_checkpoints",
+            "terminal_reason_set"
+          ]
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT",
+      "side_effects_rule": "Every state transition writes agent_run_events (seq increasing) and agent_checkpoints (version increasing); wait/resume transitions also update agent_run_waits (IMP §4.11)."
+    },
+    "eval_run": {
+      "source_clause": "IMP §4.12",
+      "states": [
+        "PENDING",
+        "RUNNING",
+        "COMPLETED",
+        "FAILED",
+        "CANCELLED"
+      ],
+      "initial": [
+        "PENDING"
+      ],
+      "terminal": [
+        "COMPLETED",
+        "FAILED",
+        "CANCELLED"
+      ],
+      "transitions": [
+        {
+          "id": "eval_pending_to_running",
+          "from": "PENDING",
+          "to": "RUNNING",
+          "trigger": "orchestrator_starts_batch",
+          "guard": "isolated fixture/resources ready",
+          "side_effects": [
+            "eval_runs_status_update"
+          ]
+        },
+        {
+          "id": "eval_pending_to_failed",
+          "from": "PENDING",
+          "to": "FAILED",
+          "trigger": "batch_infrastructure_failure",
+          "guard": "cannot acquire fixture/resources",
+          "side_effects": [
+            "eval_runs_status_update",
+            "keep_completed_results"
+          ]
+        },
+        {
+          "id": "eval_pending_to_cancelled",
+          "from": "PENDING",
+          "to": "CANCELLED",
+          "trigger": "user_cancel",
+          "guard": "cancel requested by PLATFORM_ADMIN",
+          "side_effects": [
+            "eval_runs_status_update",
+            "keep_completed_results"
+          ]
+        },
+        {
+          "id": "eval_running_to_completed",
+          "from": "RUNNING",
+          "to": "COMPLETED",
+          "trigger": "all_cases_finished_and_verifier_results_written",
+          "guard": "all cases completed or terminally recorded",
+          "side_effects": [
+            "eval_runs_status_update",
+            "report_generation"
+          ]
+        },
+        {
+          "id": "eval_running_to_failed",
+          "from": "RUNNING",
+          "to": "FAILED",
+          "trigger": "batch_infrastructure_failure",
+          "guard": "batch-level infra failure",
+          "side_effects": [
+            "eval_runs_status_update",
+            "keep_completed_results"
+          ]
+        },
+        {
+          "id": "eval_running_to_cancelled",
+          "from": "RUNNING",
+          "to": "CANCELLED",
+          "trigger": "user_cancel",
+          "guard": "cancel requested by PLATFORM_ADMIN",
+          "side_effects": [
+            "eval_runs_status_update",
+            "keep_completed_results"
+          ]
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT",
+      "transitions_note": "IMP §4.12 defines states/semantics but no explicit transition table; these 6 transitions are the D14/round-1 agreed draft and remain subject to documentation errata."
+    }
+  },
+  "terminal_reasons": [
+    "TASK_COMPLETED",
+    "APPROVAL_REJECTED",
+    "APPROVAL_EXPIRED",
+    "APPROVAL_REVISION_REQUESTED",
+    "MANUAL_TAKEOVER",
+    "USER_CANCELLED",
+    "TIMEOUT",
+    "DELEGATION_EXPIRED",
+    "MODEL_FAILED",
+    "TOOL_FAILED",
+    "VERIFY_FAILED",
+    "REPLAN_EXHAUSTED",
+    "BUDGET_EXCEEDED",
+    "LOOP_DETECTED"
+  ],
+  "config_refs": [
+    "agent_max_steps",
+    "agent_max_tool_calls",
+    "agent_max_tokens",
+    "agent_max_cost_microcents",
+    "agent_active_timeout_seconds",
+    "agent_max_run_hours",
+    "agent_max_hitl_requests",
+    "agent_loop_detection_threshold",
+    "delegation_ttl_hours",
+    "approval_expiry_hours",
+    "approval_execution_max_retries",
+    "approval_execution_backoff_seconds"
+  ],
+  "config_ref_rule": "All values come from store_configs per IMP §1.11; no numeric thresholds are hard-coded in the state machine or prompts."
+}

@@ -1,0 +1,134 @@
+{
+  "name": "propose_flash_sale_stock_increase",
+  "version": "2.1",
+  "description": "提交活动开始前增加秒杀活动库存的审批提案；不允许减少。",
+  "handler": "JAVA",
+  "access_type": "write",
+  "risk_level": "high",
+  "required_roles": [
+    "OPS"
+  ],
+  "hitl_mode": "APPROVAL",
+  "action_type": "INCREASE_FLASH_SALE_STOCK",
+  "timeout_ms": 10000,
+  "retry_policy": {
+    "mode": "IDEMPOTENT_RETRY",
+    "max_retries": 1,
+    "backoff_ms": [
+      500
+    ],
+    "retry_on": [
+      "TOOL_TIMEOUT",
+      "TOOL_FAILED"
+    ]
+  },
+  "idempotency_required": true,
+  "error_types": [
+    "ACTIVITY_NOT_STARTED",
+    "APPROVAL_REQUIRED",
+    "CROSS_STORE_ACCESS",
+    "DELEGATION_EXPIRED",
+    "FORBIDDEN",
+    "IDEMPOTENCY_CONFLICT",
+    "NOT_FOUND",
+    "STATE_CONFLICT",
+    "TOOL_FAILED",
+    "TOOL_TIMEOUT",
+    "VALIDATION_ERROR",
+    "VERSION_CONFLICT"
+  ],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "activity_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "activity_item_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "delta": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "activity_item_id",
+            "delta"
+          ]
+        },
+        "minItems": 1
+      },
+      "expected_version": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "activity_id",
+      "items"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "status",
+      "data",
+      "error_code",
+      "approval_id",
+      "message"
+    ],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "WAITING_HUMAN",
+          "REJECTED",
+          "FAILED"
+        ]
+      },
+      "data": {
+        "type": "object"
+      },
+      "error_code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          null,
+          "ACTIVITY_NOT_STARTED",
+          "APPROVAL_REQUIRED",
+          "CROSS_STORE_ACCESS",
+          "DELEGATION_EXPIRED",
+          "FORBIDDEN",
+          "IDEMPOTENCY_CONFLICT",
+          "NOT_FOUND",
+          "STATE_CONFLICT",
+          "TOOL_FAILED",
+          "TOOL_TIMEOUT",
+          "VALIDATION_ERROR",
+          "VERSION_CONFLICT"
+        ]
+      },
+      "approval_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": "string"
+      }
+    }
+  }
+}

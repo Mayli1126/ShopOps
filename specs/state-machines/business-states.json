@@ -1,0 +1,1664 @@
+{
+  "version": "2.1",
+  "machines": {
+    "product": {
+      "source_clause": "§4.1",
+      "states": [
+        "DRAFT",
+        "PENDING_REVIEW",
+        "APPROVED",
+        "PUBLISHING",
+        "ONLINE",
+        "PUBLISH_FAILED",
+        "REJECTED",
+        "OFFLINE",
+        "DELETED"
+      ],
+      "initial": [
+        "DRAFT"
+      ],
+      "terminal": [
+        "DELETED"
+      ],
+      "transitions": [
+        {
+          "from": "DRAFT",
+          "to": "PENDING_REVIEW",
+          "trigger": "提交 PUBLISH_PRODUCT 提案",
+          "guard": "合规检查 PASS",
+          "side_effects": [
+            "生成 approval_requests(PENDING)",
+            "固定 version_no"
+          ]
+        },
+        {
+          "from": "PENDING_REVIEW",
+          "to": "APPROVED",
+          "trigger": "审批 APPROVED",
+          "guard": "",
+          "side_effects": [
+            "审批单 APPROVED"
+          ]
+        },
+        {
+          "from": "PENDING_REVIEW",
+          "to": "REJECTED",
+          "trigger": "审批 REJECTED",
+          "guard": "",
+          "side_effects": [
+            "审批单终止",
+            "记录拒绝原因"
+          ]
+        },
+        {
+          "from": "PENDING_REVIEW",
+          "to": "DRAFT",
+          "trigger": "审批 REVISION_REQUESTED、运营撤回或人工编辑内容",
+          "guard": "",
+          "side_effects": [
+            "原审批终止/取消",
+            "版本递增"
+          ]
+        },
+        {
+          "from": "REJECTED",
+          "to": "DRAFT",
+          "trigger": "运营编辑/重新发起",
+          "guard": "",
+          "side_effects": [
+            "版本递增"
+          ]
+        },
+        {
+          "from": "APPROVED",
+          "to": "PUBLISHING",
+          "trigger": "发布 executor 开始",
+          "guard": "校验版本/参数/状态",
+          "side_effects": [
+            "锁定审批执行"
+          ]
+        },
+        {
+          "from": "PUBLISHING",
+          "to": "ONLINE",
+          "trigger": "发布成功",
+          "guard": "",
+          "side_effects": [
+            "审批单 EXECUTED",
+            "写版本/审计"
+          ]
+        },
+        {
+          "from": "PUBLISHING",
+          "to": "PUBLISH_FAILED",
+          "trigger": "发布失败",
+          "guard": "可重试或不可重试失败",
+          "side_effects": [
+            "保留失败原因",
+            "可重试时审批仍 APPROVED"
+          ]
+        },
+        {
+          "from": "PUBLISH_FAILED",
+          "to": "PUBLISHING",
+          "trigger": "同一审批重试或新审批重新发布",
+          "guard": "仅可重试失败同审批重试",
+          "side_effects": [
+            "不重复建商品/版本"
+          ]
+        },
+        {
+          "from": "PUBLISH_FAILED",
+          "to": "PENDING_REVIEW",
+          "trigger": "新审批重新提交",
+          "guard": "",
+          "side_effects": [
+            "旧审批终止"
+          ]
+        },
+        {
+          "from": "PUBLISH_FAILED",
+          "to": "DRAFT",
+          "trigger": "编辑后重新提交",
+          "guard": "",
+          "side_effects": [
+            "旧审批终止",
+            "版本递增"
+          ]
+        },
+        {
+          "from": "APPROVED",
+          "to": "DRAFT",
+          "trigger": "审批过期/取消或内容被修改",
+          "guard": "",
+          "side_effects": [
+            "原审批失效",
+            "需重新提交"
+          ]
+        },
+        {
+          "from": "ONLINE",
+          "to": "OFFLINE",
+          "trigger": "下架审批执行成功",
+          "guard": "",
+          "side_effects": [
+            "审批单 EXECUTED",
+            "线上不可购买"
+          ]
+        },
+        {
+          "from": "OFFLINE",
+          "to": "PENDING_REVIEW",
+          "trigger": "重新提交上架审批",
+          "guard": "合规检查 PASS",
+          "side_effects": [
+            "生成新审批"
+          ]
+        },
+        {
+          "from": "OFFLINE",
+          "to": "DRAFT",
+          "trigger": "编辑内容",
+          "guard": "",
+          "side_effects": [
+            "版本递增"
+          ]
+        },
+        {
+          "from": "DRAFT",
+          "to": "DELETED",
+          "trigger": "软删除",
+          "guard": "",
+          "side_effects": [
+            "DELETED 终态",
+            "不物理删除已引用数据"
+          ]
+        },
+        {
+          "from": "REJECTED",
+          "to": "DELETED",
+          "trigger": "软删除",
+          "guard": "",
+          "side_effects": [
+            "DELETED 终态",
+            "不物理删除已引用数据"
+          ]
+        },
+        {
+          "from": "OFFLINE",
+          "to": "DELETED",
+          "trigger": "软删除",
+          "guard": "",
+          "side_effects": [
+            "DELETED 终态",
+            "不物理删除已引用数据"
+          ]
+        },
+        {
+          "from": "PUBLISH_FAILED",
+          "to": "DELETED",
+          "trigger": "软删除",
+          "guard": "",
+          "side_effects": [
+            "DELETED 终态",
+            "不物理删除已引用数据"
+          ]
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "order": {
+      "source_clause": "§4.2",
+      "states": [
+        "PENDING_PAYMENT",
+        "PAID",
+        "SHIPPED",
+        "DELIVERED",
+        "COMPLETED",
+        "CANCELLED"
+      ],
+      "initial": [
+        "PENDING_PAYMENT"
+      ],
+      "terminal": [
+        "COMPLETED",
+        "CANCELLED"
+      ],
+      "transitions": [
+        {
+          "from": "PENDING_PAYMENT",
+          "to": "PAID",
+          "trigger": "当前支付尝试成功回调",
+          "guard": "订单未过期且支付金额/尝试号匹配",
+          "side_effects": [
+            "支付成功",
+            "库存预留转确认扣减",
+            "写 Outbox"
+          ]
+        },
+        {
+          "from": "PENDING_PAYMENT",
+          "to": "CANCELLED",
+          "trigger": "用户取消或支付超时",
+          "guard": "未支付",
+          "side_effects": [
+            "释放库存预留、优惠券、秒杀名额"
+          ]
+        },
+        {
+          "from": "PAID",
+          "to": "SHIPPED",
+          "trigger": "商家发货",
+          "guard": "无进行中退款单(PENDING_APPROVAL/APPROVED/REFUNDING)",
+          "side_effects": [
+            "生成原始物流单",
+            "通知消费者"
+          ]
+        },
+        {
+          "from": "PAID",
+          "to": "CANCELLED",
+          "trigger": "未发货订单全额退款成功",
+          "guard": "全额退款成功",
+          "side_effects": [
+            "按退款规则处理",
+            "写审计"
+          ]
+        },
+        {
+          "from": "SHIPPED",
+          "to": "DELIVERED",
+          "trigger": "物流签收事件",
+          "guard": "原始物流单签收",
+          "side_effects": [
+            "记录签收时间"
+          ]
+        },
+        {
+          "from": "DELIVERED",
+          "to": "COMPLETED",
+          "trigger": "用户确认收货或自动完成定时器",
+          "guard": "",
+          "side_effects": [
+            "允许评价"
+          ]
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "payment": {
+      "source_clause": "§4.3",
+      "states": [
+        "PENDING",
+        "SUCCEEDED",
+        "FAILED",
+        "TIMEOUT",
+        "CANCELLED"
+      ],
+      "initial": [
+        "PENDING"
+      ],
+      "terminal": [
+        "SUCCEEDED",
+        "CANCELLED"
+      ],
+      "transitions": [
+        {
+          "from": "PENDING",
+          "to": "SUCCEEDED",
+          "trigger": "当前尝试支付成功回调",
+          "guard": "验签、金额、尝试号匹配",
+          "side_effects": [
+            "订单可进入 PAID"
+          ]
+        },
+        {
+          "from": "PENDING",
+          "to": "FAILED",
+          "trigger": "当前尝试失败回调",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING",
+          "to": "TIMEOUT",
+          "trigger": "支付超时/订单取消前超时",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING",
+          "to": "CANCELLED",
+          "trigger": "订单取消且没有成功支付",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "FAILED",
+          "to": "PENDING",
+          "trigger": "订单未过期时重试支付",
+          "guard": "增加 attempt_no",
+          "side_effects": []
+        },
+        {
+          "from": "TIMEOUT",
+          "to": "PENDING",
+          "trigger": "订单未过期时重试支付",
+          "guard": "增加 attempt_no",
+          "side_effects": []
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "refund": {
+      "source_clause": "§4.3; §5.4",
+      "states": [
+        "PENDING_APPROVAL",
+        "APPROVED",
+        "AWAITING_RETURN",
+        "INSPECTING",
+        "REFUNDING",
+        "SUCCEEDED",
+        "FAILED",
+        "REJECTED",
+        "CANCELLED"
+      ],
+      "initial": [
+        "PENDING_APPROVAL"
+      ],
+      "terminal": [
+        "SUCCEEDED",
+        "FAILED",
+        "REJECTED",
+        "CANCELLED"
+      ],
+      "transitions": [
+        {
+          "from": "PENDING_APPROVAL",
+          "to": "APPROVED",
+          "trigger": "审批 APPROVED 决策钩子",
+          "guard": "",
+          "side_effects": [
+            "领域 executor 随后执行"
+          ]
+        },
+        {
+          "from": "PENDING_APPROVAL",
+          "to": "REJECTED",
+          "trigger": "审批 REJECTED",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING_APPROVAL",
+          "to": "CANCELLED",
+          "trigger": "申请人取消",
+          "guard": "审批单取消",
+          "side_effects": []
+        },
+        {
+          "from": "APPROVED",
+          "to": "AWAITING_RETURN",
+          "trigger": "executor 执行 RETURN_REFUND",
+          "guard": "审批 EXECUTED",
+          "side_effects": [
+            "创建退货单"
+          ]
+        },
+        {
+          "from": "APPROVED",
+          "to": "REFUNDING",
+          "trigger": "executor 执行 REFUND_ONLY/COMPENSATION",
+          "guard": "审批 EXECUTED",
+          "side_effects": [
+            "开始支付退款"
+          ]
+        },
+        {
+          "from": "APPROVED",
+          "to": "CANCELLED",
+          "trigger": "审批被取消/过期或 executor 最终失败",
+          "guard": "尚未开始退货/退款",
+          "side_effects": [
+            "写原因"
+          ]
+        },
+        {
+          "from": "AWAITING_RETURN",
+          "to": "CANCELLED",
+          "trigger": "买家在寄回前取消",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "AWAITING_RETURN",
+          "to": "INSPECTING",
+          "trigger": "退货已收到并进入质检",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "INSPECTING",
+          "to": "REFUNDING",
+          "trigger": "质检 PASS",
+          "guard": "",
+          "side_effects": [
+            "写回库计划/流水"
+          ]
+        },
+        {
+          "from": "INSPECTING",
+          "to": "FAILED",
+          "trigger": "质检 FAIL",
+          "guard": "",
+          "side_effects": [
+            "不回库",
+            "记录原因"
+          ]
+        },
+        {
+          "from": "REFUNDING",
+          "to": "SUCCEEDED",
+          "trigger": "支付退款回调成功",
+          "guard": "幂等",
+          "side_effects": []
+        },
+        {
+          "from": "REFUNDING",
+          "to": "FAILED",
+          "trigger": "支付退款失败且重试耗尽/不可重试",
+          "guard": "",
+          "side_effects": [
+            "瞬时失败在 REFUNDING 内重试"
+          ]
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "return_order": {
+      "source_clause": "§4.3; D8",
+      "states": [
+        "CREATED",
+        "IN_TRANSIT",
+        "RECEIVED",
+        "INSPECTING",
+        "PASSED",
+        "FAILED",
+        "CANCELLED"
+      ],
+      "initial": [
+        "CREATED"
+      ],
+      "terminal": [
+        "PASSED",
+        "FAILED",
+        "CANCELLED"
+      ],
+      "transitions": [
+        {
+          "from": "CREATED",
+          "to": "IN_TRANSIT",
+          "trigger": "买家提交退货物流",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "IN_TRANSIT",
+          "to": "RECEIVED",
+          "trigger": "退货商品被仓库收到",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "RECEIVED",
+          "to": "INSPECTING",
+          "trigger": "进入质检",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "INSPECTING",
+          "to": "PASSED",
+          "trigger": "质检 PASS",
+          "guard": "",
+          "side_effects": [
+            "触发退款/回库"
+          ]
+        },
+        {
+          "from": "INSPECTING",
+          "to": "FAILED",
+          "trigger": "质检 FAIL",
+          "guard": "",
+          "side_effects": [
+            "不回库",
+            "记录原因"
+          ]
+        },
+        {
+          "from": "CREATED",
+          "to": "CANCELLED",
+          "trigger": "取消退货",
+          "guard": "",
+          "side_effects": [
+            "写原因"
+          ]
+        },
+        {
+          "from": "IN_TRANSIT",
+          "to": "CANCELLED",
+          "trigger": "取消退货",
+          "guard": "",
+          "side_effects": [
+            "写原因"
+          ]
+        },
+        {
+          "from": "RECEIVED",
+          "to": "CANCELLED",
+          "trigger": "取消退货",
+          "guard": "",
+          "side_effects": [
+            "写原因"
+          ]
+        },
+        {
+          "from": "INSPECTING",
+          "to": "CANCELLED",
+          "trigger": "取消退货",
+          "guard": "",
+          "side_effects": [
+            "写原因"
+          ]
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "logistics": {
+      "source_clause": "§4.4",
+      "states": [
+        "CREATED",
+        "PICKED_UP",
+        "IN_TRANSIT",
+        "OUT_FOR_DELIVERY",
+        "DELIVERED",
+        "STALLED",
+        "EXCEPTION"
+      ],
+      "initial": [
+        "CREATED"
+      ],
+      "terminal": [
+        "DELIVERED"
+      ],
+      "transitions": [
+        {
+          "from": "CREATED",
+          "to": "PICKED_UP",
+          "trigger": "揽收事件",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PICKED_UP",
+          "to": "IN_TRANSIT",
+          "trigger": "运输事件",
+          "guard": "按事件时间顺序",
+          "side_effects": []
+        },
+        {
+          "from": "OUT_FOR_DELIVERY",
+          "to": "IN_TRANSIT",
+          "trigger": "运输事件",
+          "guard": "按事件时间顺序，不倒退已签收状态",
+          "side_effects": []
+        },
+        {
+          "from": "IN_TRANSIT",
+          "to": "OUT_FOR_DELIVERY",
+          "trigger": "派送事件",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "OUT_FOR_DELIVERY",
+          "to": "DELIVERED",
+          "trigger": "签收事件",
+          "guard": "",
+          "side_effects": [
+            "驱动订单 DELIVERED"
+          ]
+        },
+        {
+          "from": "CREATED",
+          "to": "STALLED",
+          "trigger": "超过 logistics_stall_hours 无有效进展",
+          "guard": "扫描触发",
+          "side_effects": []
+        },
+        {
+          "from": "PICKED_UP",
+          "to": "STALLED",
+          "trigger": "超过 logistics_stall_hours 无有效进展",
+          "guard": "扫描触发",
+          "side_effects": []
+        },
+        {
+          "from": "IN_TRANSIT",
+          "to": "STALLED",
+          "trigger": "超过 logistics_stall_hours 无有效进展",
+          "guard": "扫描触发",
+          "side_effects": []
+        },
+        {
+          "from": "OUT_FOR_DELIVERY",
+          "to": "STALLED",
+          "trigger": "超过 logistics_stall_hours 无有效进展",
+          "guard": "扫描触发",
+          "side_effects": []
+        },
+        {
+          "from": "STALLED",
+          "to": "IN_TRANSIT",
+          "trigger": "收到新的有效运输事件",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "CREATED",
+          "to": "EXCEPTION",
+          "trigger": "物流异常事件",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PICKED_UP",
+          "to": "EXCEPTION",
+          "trigger": "物流异常事件",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "IN_TRANSIT",
+          "to": "EXCEPTION",
+          "trigger": "物流异常事件",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "OUT_FOR_DELIVERY",
+          "to": "EXCEPTION",
+          "trigger": "物流异常事件",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "STALLED",
+          "to": "EXCEPTION",
+          "trigger": "物流异常事件",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "EXCEPTION",
+          "to": "IN_TRANSIT",
+          "trigger": "人工处理或补发后的新事件",
+          "guard": "必须有审计",
+          "side_effects": []
+        },
+        {
+          "from": "EXCEPTION",
+          "to": "DELIVERED",
+          "trigger": "人工处理或补发后的签收事件",
+          "guard": "必须有审计",
+          "side_effects": []
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "reshipment": {
+      "source_clause": "§4.4",
+      "states": [
+        "CREATED",
+        "SHIPPED",
+        "CANCELLED"
+      ],
+      "initial": [
+        "CREATED"
+      ],
+      "terminal": [
+        "SHIPPED",
+        "CANCELLED"
+      ],
+      "transitions": [
+        {
+          "from": "CREATED",
+          "to": "SHIPPED",
+          "trigger": "生成 logistics(shipment_type=RESHIP) 并发出揽收/发货事件",
+          "guard": "补发单执行成功",
+          "side_effects": []
+        },
+        {
+          "from": "CREATED",
+          "to": "CANCELLED",
+          "trigger": "尚未发货时取消",
+          "guard": "必须写原因",
+          "side_effects": [
+            "不生成补发物流单",
+            "已扣减库存按 §5.2 冲正并写流水"
+          ]
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "ad_campaign": {
+      "source_clause": "§4.5",
+      "states": [
+        "DRAFT",
+        "ACTIVE",
+        "PAUSED",
+        "ENDED"
+      ],
+      "initial": [
+        "DRAFT"
+      ],
+      "terminal": [
+        "ENDED"
+      ],
+      "transitions": [
+        {
+          "from": "DRAFT",
+          "to": "ACTIVE",
+          "trigger": "到达 start_at 或运营激活",
+          "guard": "需 OPS",
+          "side_effects": []
+        },
+        {
+          "from": "ACTIVE",
+          "to": "PAUSED",
+          "trigger": "PAUSE_AD_CAMPAIGN 审批执行成功",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PAUSED",
+          "to": "ACTIVE",
+          "trigger": "RESUME_AD_CAMPAIGN 确认动作执行成功",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "ACTIVE",
+          "to": "ENDED",
+          "trigger": "到达 end_at 或结束扫描",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PAUSED",
+          "to": "ENDED",
+          "trigger": "到达 end_at 或结束扫描",
+          "guard": "",
+          "side_effects": []
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "ad_anomaly_finding": {
+      "source_clause": "§4.5; D8",
+      "states": [
+        "OPEN",
+        "ACKNOWLEDGED",
+        "CLOSED"
+      ],
+      "initial": [
+        "OPEN"
+      ],
+      "terminal": [
+        "CLOSED"
+      ],
+      "transitions": [
+        {
+          "from": "OPEN",
+          "to": "ACKNOWLEDGED",
+          "trigger": "确认异常发现",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "OPEN",
+          "to": "CLOSED",
+          "trigger": "关闭异常发现",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "ACKNOWLEDGED",
+          "to": "CLOSED",
+          "trigger": "关闭异常发现",
+          "guard": "",
+          "side_effects": []
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "flash_sale_activity": {
+      "source_clause": "§4.6",
+      "states": [
+        "DRAFT",
+        "PENDING_REVIEW",
+        "APPROVED",
+        "REJECTED",
+        "SCHEDULED",
+        "ACTIVE",
+        "PAUSED",
+        "ENDED"
+      ],
+      "initial": [
+        "DRAFT"
+      ],
+      "terminal": [
+        "ENDED"
+      ],
+      "transitions": [
+        {
+          "from": "DRAFT",
+          "to": "PENDING_REVIEW",
+          "trigger": "提交 PUBLISH_FLASH_SALE 提案",
+          "guard": "核心条款冻结",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING_REVIEW",
+          "to": "APPROVED",
+          "trigger": "审批 APPROVED",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING_REVIEW",
+          "to": "REJECTED",
+          "trigger": "审批 REJECTED",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING_REVIEW",
+          "to": "DRAFT",
+          "trigger": "要求修改/撤回编辑",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "REJECTED",
+          "to": "DRAFT",
+          "trigger": "运营编辑/重新创建",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "APPROVED",
+          "to": "SCHEDULED",
+          "trigger": "发布 executor 成功",
+          "guard": "锁定库存、校验时间/价格/活动商品",
+          "side_effects": [
+            "设置 remaining_stock",
+            "写 FLASH_LOCK 流水"
+          ]
+        },
+        {
+          "from": "APPROVED",
+          "to": "DRAFT",
+          "trigger": "审批过期/取消或编辑",
+          "guard": "",
+          "side_effects": [
+            "原审批失效"
+          ]
+        },
+        {
+          "from": "SCHEDULED",
+          "to": "ACTIVE",
+          "trigger": "到达 start_at",
+          "guard": "定时器/幂等任务",
+          "side_effects": []
+        },
+        {
+          "from": "ACTIVE",
+          "to": "PAUSED",
+          "trigger": "PAUSE_FLASH_SALE 确认动作执行",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PAUSED",
+          "to": "ACTIVE",
+          "trigger": "RESUME_FLASH_SALE 确认动作执行",
+          "guard": "end_at 前",
+          "side_effects": []
+        },
+        {
+          "from": "SCHEDULED",
+          "to": "ENDED",
+          "trigger": "到达 end_at 或 END_FLASH_SALE 执行",
+          "guard": "",
+          "side_effects": [
+            "释放未分配活动库存"
+          ]
+        },
+        {
+          "from": "ACTIVE",
+          "to": "ENDED",
+          "trigger": "到达 end_at 或 END_FLASH_SALE 执行",
+          "guard": "",
+          "side_effects": [
+            "释放未分配活动库存"
+          ]
+        },
+        {
+          "from": "PAUSED",
+          "to": "ENDED",
+          "trigger": "到达 end_at 或 END_FLASH_SALE 执行",
+          "guard": "",
+          "side_effects": [
+            "释放未分配活动库存"
+          ]
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "flash_sale_record": {
+      "source_clause": "§4.6; §5.5.1",
+      "states": [
+        "PENDING_ORDER",
+        "ORDER_CREATED",
+        "PAID",
+        "FAILED",
+        "EXPIRED",
+        "CANCELLED"
+      ],
+      "initial": [
+        "PENDING_ORDER"
+      ],
+      "terminal": [
+        "PAID",
+        "FAILED",
+        "EXPIRED",
+        "CANCELLED"
+      ],
+      "transitions": [
+        {
+          "from": "PENDING_ORDER",
+          "to": "ORDER_CREATED",
+          "trigger": "异步建单 worker 成功创建订单并锁定库存预占",
+          "guard": "",
+          "side_effects": [
+            "写 order_id",
+            "发 flash_sale.record.updated"
+          ]
+        },
+        {
+          "from": "PENDING_ORDER",
+          "to": "FAILED",
+          "trigger": "建单失败",
+          "guard": "库存/状态/超时/异常",
+          "side_effects": [
+            "归还 remaining_stock 与限购名额",
+            "按 §5.5.1 写流水"
+          ]
+        },
+        {
+          "from": "ORDER_CREATED",
+          "to": "PAID",
+          "trigger": "订单支付成功",
+          "guard": "",
+          "side_effects": [
+            "限购名额正式占用"
+          ]
+        },
+        {
+          "from": "ORDER_CREATED",
+          "to": "EXPIRED",
+          "trigger": "支付超时扫描",
+          "guard": "",
+          "side_effects": [
+            "归还活动库存、真实预占、限购名额与优惠券锁",
+            "订单 CANCELLED"
+          ]
+        },
+        {
+          "from": "ORDER_CREATED",
+          "to": "CANCELLED",
+          "trigger": "用户取消未支付订单",
+          "guard": "",
+          "side_effects": [
+            "同 EXPIRED 归还规则"
+          ]
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "coupon": {
+      "source_clause": "§4.7; §5.5.2",
+      "states": [
+        "DRAFT",
+        "PENDING_REVIEW",
+        "APPROVED",
+        "REJECTED",
+        "ACTIVE",
+        "PAUSED",
+        "ENDED"
+      ],
+      "initial": [
+        "DRAFT"
+      ],
+      "terminal": [
+        "ENDED"
+      ],
+      "transitions": [
+        {
+          "from": "DRAFT",
+          "to": "PENDING_REVIEW",
+          "trigger": "提交 PUBLISH_COUPON 提案",
+          "guard": "核心条款冻结",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING_REVIEW",
+          "to": "APPROVED",
+          "trigger": "审批 APPROVED",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING_REVIEW",
+          "to": "REJECTED",
+          "trigger": "审批 REJECTED",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING_REVIEW",
+          "to": "DRAFT",
+          "trigger": "要求修改/撤回编辑",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "REJECTED",
+          "to": "DRAFT",
+          "trigger": "运营编辑/重新创建",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "APPROVED",
+          "to": "ACTIVE",
+          "trigger": "发布 executor 成功",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "APPROVED",
+          "to": "DRAFT",
+          "trigger": "过期/取消/编辑",
+          "guard": "",
+          "side_effects": [
+            "原审批失效"
+          ]
+        },
+        {
+          "from": "ACTIVE",
+          "to": "PAUSED",
+          "trigger": "PAUSE_COUPON 确认动作执行",
+          "guard": "",
+          "side_effects": [
+            "停止新领取"
+          ]
+        },
+        {
+          "from": "PAUSED",
+          "to": "ACTIVE",
+          "trigger": "RESUME_COUPON 确认动作执行",
+          "guard": "使用结束前",
+          "side_effects": []
+        },
+        {
+          "from": "ACTIVE",
+          "to": "ENDED",
+          "trigger": "到达使用结束/END_COUPON 执行",
+          "guard": "",
+          "side_effects": [
+            "停止新领取"
+          ]
+        },
+        {
+          "from": "PAUSED",
+          "to": "ENDED",
+          "trigger": "到达使用结束/END_COUPON 执行",
+          "guard": "",
+          "side_effects": [
+            "停止新领取"
+          ]
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "user_coupon": {
+      "source_clause": "§4.7; §5.5.2",
+      "states": [
+        "UNUSED",
+        "LOCKED",
+        "USED",
+        "EXPIRED"
+      ],
+      "initial": [
+        "UNUSED"
+      ],
+      "terminal": [
+        "EXPIRED"
+      ],
+      "transitions": [
+        {
+          "from": "UNUSED",
+          "to": "LOCKED",
+          "trigger": "下单时锁定",
+          "guard": "订单未支付",
+          "side_effects": []
+        },
+        {
+          "from": "LOCKED",
+          "to": "USED",
+          "trigger": "支付成功核销",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "LOCKED",
+          "to": "UNUSED",
+          "trigger": "订单取消/支付超时释放",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "UNUSED",
+          "to": "EXPIRED",
+          "trigger": "超过 use_end_at",
+          "guard": "扫描/惰性判断",
+          "side_effects": []
+        },
+        {
+          "from": "LOCKED",
+          "to": "EXPIRED",
+          "trigger": "锁定期间过期的释放处理",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "USED",
+          "to": "UNUSED",
+          "trigger": "全额退款且仍在有效期内退回",
+          "guard": "仅全额退款",
+          "side_effects": []
+        },
+        {
+          "from": "USED",
+          "to": "EXPIRED",
+          "trigger": "全额退款时已过期",
+          "guard": "",
+          "side_effects": []
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "support_ticket": {
+      "source_clause": "§4.8",
+      "states": [
+        "OPEN",
+        "PROCESSING",
+        "WAITING_USER",
+        "MANUAL",
+        "RESOLVED",
+        "CLOSED"
+      ],
+      "initial": [
+        "OPEN"
+      ],
+      "terminal": [
+        "CLOSED"
+      ],
+      "transitions": [
+        {
+          "from": "OPEN",
+          "to": "PROCESSING",
+          "trigger": "客服/Agent 接单",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PROCESSING",
+          "to": "WAITING_USER",
+          "trigger": "回复发送（确认后）",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "WAITING_USER",
+          "to": "PROCESSING",
+          "trigger": "用户回复/客服接管",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "OPEN",
+          "to": "MANUAL",
+          "trigger": "转人工/接管",
+          "guard": "",
+          "side_effects": [
+            "写审计"
+          ]
+        },
+        {
+          "from": "PROCESSING",
+          "to": "MANUAL",
+          "trigger": "转人工/接管",
+          "guard": "",
+          "side_effects": [
+            "写审计"
+          ]
+        },
+        {
+          "from": "WAITING_USER",
+          "to": "MANUAL",
+          "trigger": "转人工/接管",
+          "guard": "",
+          "side_effects": [
+            "写审计"
+          ]
+        },
+        {
+          "from": "MANUAL",
+          "to": "PROCESSING",
+          "trigger": "人工处理中",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PROCESSING",
+          "to": "RESOLVED",
+          "trigger": "处理完成",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "WAITING_USER",
+          "to": "RESOLVED",
+          "trigger": "处理完成",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "MANUAL",
+          "to": "RESOLVED",
+          "trigger": "处理完成",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "RESOLVED",
+          "to": "CLOSED",
+          "trigger": "用户确认或自动关闭",
+          "guard": "24h 可配置",
+          "side_effects": []
+        },
+        {
+          "from": "RESOLVED",
+          "to": "PROCESSING",
+          "trigger": "用户重新打开/反馈未解决",
+          "guard": "",
+          "side_effects": []
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "anomaly_ticket": {
+      "source_clause": "§4.9",
+      "states": [
+        "OPEN",
+        "ANALYZING",
+        "PENDING_APPROVAL",
+        "PENDING_CONFIRMATION",
+        "EXECUTING",
+        "VERIFYING",
+        "CLOSED",
+        "REJECTED",
+        "FAILED",
+        "REPLAN",
+        "MANUAL"
+      ],
+      "initial": [
+        "OPEN"
+      ],
+      "terminal": [
+        "CLOSED"
+      ],
+      "transitions": [
+        {
+          "from": "OPEN",
+          "to": "ANALYZING",
+          "trigger": "运营/Agent 接单分析",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "ANALYZING",
+          "to": "PENDING_APPROVAL",
+          "trigger": "生成含至少一个 APPROVAL 动作的计划",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "ANALYZING",
+          "to": "PENDING_CONFIRMATION",
+          "trigger": "生成只含 CONFIRMATION 动作的计划",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "ANALYZING",
+          "to": "CLOSED",
+          "trigger": "扫描确认异常已消失（自动/人工）",
+          "guard": "写原因",
+          "side_effects": [
+            "CLOSED 终态"
+          ]
+        },
+        {
+          "from": "PENDING_APPROVAL",
+          "to": "REJECTED",
+          "trigger": "全部/关键审批被拒绝、过期或要求修改",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING_APPROVAL",
+          "to": "PENDING_CONFIRMATION",
+          "trigger": "所有审批通过，仍有确认动作未完成",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING_APPROVAL",
+          "to": "EXECUTING",
+          "trigger": "所有审批通过且无需确认",
+          "guard": "执行器开始",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING_CONFIRMATION",
+          "to": "REJECTED",
+          "trigger": "确认被拒绝/过期/要求修改",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING_CONFIRMATION",
+          "to": "EXECUTING",
+          "trigger": "所有确认通过",
+          "guard": "执行器开始",
+          "side_effects": []
+        },
+        {
+          "from": "EXECUTING",
+          "to": "VERIFYING",
+          "trigger": "动作执行完成，等待复检",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "EXECUTING",
+          "to": "FAILED",
+          "trigger": "执行失败",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "VERIFYING",
+          "to": "CLOSED",
+          "trigger": "复检达到期望状态",
+          "guard": "写原因",
+          "side_effects": [
+            "CLOSED 终态"
+          ]
+        },
+        {
+          "from": "VERIFYING",
+          "to": "FAILED",
+          "trigger": "复检失败",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "FAILED",
+          "to": "REPLAN",
+          "trigger": "允许重新规划",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "REPLAN",
+          "to": "ANALYZING",
+          "trigger": "开始重分析",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "MANUAL",
+          "to": "ANALYZING",
+          "trigger": "人工重新分析",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "MANUAL",
+          "to": "CLOSED",
+          "trigger": "人工关闭",
+          "guard": "必须写原因",
+          "side_effects": []
+        },
+        {
+          "from": "REJECTED",
+          "to": "ANALYZING",
+          "trigger": "重新分析并提交新审批/确认",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "REJECTED",
+          "to": "CLOSED",
+          "trigger": "人工决定不处理",
+          "guard": "写原因",
+          "side_effects": []
+        },
+        {
+          "from": "OPEN",
+          "to": "MANUAL",
+          "trigger": "转人工",
+          "guard": "任意非终态可转人工",
+          "side_effects": [
+            "保留上下文和已执行动作"
+          ]
+        },
+        {
+          "from": "ANALYZING",
+          "to": "MANUAL",
+          "trigger": "转人工",
+          "guard": "任意非终态可转人工",
+          "side_effects": [
+            "保留上下文和已执行动作"
+          ]
+        },
+        {
+          "from": "PENDING_APPROVAL",
+          "to": "MANUAL",
+          "trigger": "转人工",
+          "guard": "任意非终态可转人工",
+          "side_effects": [
+            "保留上下文和已执行动作"
+          ]
+        },
+        {
+          "from": "PENDING_CONFIRMATION",
+          "to": "MANUAL",
+          "trigger": "转人工",
+          "guard": "任意非终态可转人工",
+          "side_effects": [
+            "保留上下文和已执行动作"
+          ]
+        },
+        {
+          "from": "EXECUTING",
+          "to": "MANUAL",
+          "trigger": "转人工",
+          "guard": "任意非终态可转人工",
+          "side_effects": [
+            "保留上下文和已执行动作"
+          ]
+        },
+        {
+          "from": "VERIFYING",
+          "to": "MANUAL",
+          "trigger": "转人工",
+          "guard": "任意非终态可转人工",
+          "side_effects": [
+            "保留上下文和已执行动作"
+          ]
+        },
+        {
+          "from": "FAILED",
+          "to": "MANUAL",
+          "trigger": "转人工",
+          "guard": "任意非终态可转人工",
+          "side_effects": [
+            "保留上下文和已执行动作"
+          ]
+        },
+        {
+          "from": "REPLAN",
+          "to": "MANUAL",
+          "trigger": "转人工",
+          "guard": "任意非终态可转人工",
+          "side_effects": [
+            "保留上下文和已执行动作"
+          ]
+        },
+        {
+          "from": "REJECTED",
+          "to": "MANUAL",
+          "trigger": "转人工",
+          "guard": "任意非终态可转人工",
+          "side_effects": [
+            "保留上下文和已执行动作"
+          ]
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    },
+    "approval": {
+      "source_clause": "§4.10; §6.2",
+      "states": [
+        "PENDING",
+        "APPROVED",
+        "REJECTED",
+        "REVISION_REQUESTED",
+        "CANCELLED",
+        "EXPIRED",
+        "EXECUTED",
+        "EXECUTION_FAILED"
+      ],
+      "initial": [
+        "PENDING"
+      ],
+      "terminal": [
+        "EXECUTED",
+        "EXECUTION_FAILED",
+        "REJECTED",
+        "REVISION_REQUESTED",
+        "EXPIRED",
+        "CANCELLED"
+      ],
+      "transitions": [
+        {
+          "from": "PENDING",
+          "to": "APPROVED",
+          "trigger": "审批人批准（APPROVAL 不能自审）或申请人确认（CONFIRMATION）",
+          "guard": "参数哈希/版本/过期校验通过",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING",
+          "to": "REJECTED",
+          "trigger": "审批人拒绝",
+          "guard": "写原因",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING",
+          "to": "REVISION_REQUESTED",
+          "trigger": "审批人要求修改",
+          "guard": "写原因",
+          "side_effects": [
+            "终止当前审批"
+          ]
+        },
+        {
+          "from": "PENDING",
+          "to": "CANCELLED",
+          "trigger": "申请人/系统在未执行前取消",
+          "guard": "",
+          "side_effects": []
+        },
+        {
+          "from": "PENDING",
+          "to": "EXPIRED",
+          "trigger": "超过 expires_at",
+          "guard": "定时/惰性判定",
+          "side_effects": []
+        },
+        {
+          "from": "APPROVED",
+          "to": "EXECUTED",
+          "trigger": "领域 executor 成功执行并消费审批",
+          "guard": "一次性；阶段一业务事务提交",
+          "side_effects": [
+            "写 consumed_at"
+          ]
+        },
+        {
+          "from": "APPROVED",
+          "to": "EXECUTION_FAILED",
+          "trigger": "非重试业务失败或瞬时失败重试耗尽",
+          "guard": "阶段二独立事务",
+          "side_effects": [
+            "写 approval_events/审计/Outbox",
+            "pending 对象回写"
+          ]
+        },
+        {
+          "from": "APPROVED",
+          "to": "CANCELLED",
+          "trigger": "尚未开始执行且被取消",
+          "guard": "执行已开始则拒绝取消",
+          "side_effects": []
+        },
+        {
+          "from": "APPROVED",
+          "to": "EXPIRED",
+          "trigger": "超过 expires_at 仍未执行/仍在可重试窗口外",
+          "guard": "",
+          "side_effects": []
+        }
+      ],
+      "illegal_transition_error": "STATE_CONFLICT"
+    }
+  }
+}

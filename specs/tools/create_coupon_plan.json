@@ -1,0 +1,173 @@
+{
+  "name": "create_coupon_plan",
+  "version": "2.1",
+  "description": "创建优惠券 DRAFT 计划；不发布。",
+  "handler": "JAVA",
+  "access_type": "write",
+  "risk_level": "low",
+  "required_roles": [
+    "OPS"
+  ],
+  "hitl_mode": "NONE",
+  "action_type": null,
+  "timeout_ms": 10000,
+  "retry_policy": {
+    "mode": "IDEMPOTENT_RETRY",
+    "max_retries": 1,
+    "backoff_ms": [
+      500
+    ],
+    "retry_on": [
+      "TOOL_TIMEOUT",
+      "TOOL_FAILED"
+    ]
+  },
+  "idempotency_required": true,
+  "error_types": [
+    "CROSS_STORE_ACCESS",
+    "DELEGATION_EXPIRED",
+    "FORBIDDEN",
+    "IDEMPOTENCY_CONFLICT",
+    "NOT_FOUND",
+    "STATE_CONFLICT",
+    "TOOL_FAILED",
+    "TOOL_TIMEOUT",
+    "VALIDATION_ERROR",
+    "VERSION_CONFLICT"
+  ],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "coupon_type": {
+        "type": "string",
+        "enum": [
+          "AMOUNT_OFF",
+          "PERCENT_OFF"
+        ]
+      },
+      "threshold_cents": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "discount_amount_cents": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "discount_rate_bps": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000
+      },
+      "max_discount_cents": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "scope_type": {
+        "type": "string",
+        "enum": [
+          "ALL_STORE_PRODUCTS",
+          "PRODUCT_LIST"
+        ]
+      },
+      "scope_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "total_quantity": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "per_user_limit": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "claim_start_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "claim_end_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "use_start_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "use_end_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "name",
+      "coupon_type",
+      "threshold_cents",
+      "total_quantity",
+      "per_user_limit",
+      "claim_start_at",
+      "claim_end_at",
+      "use_start_at",
+      "use_end_at"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "status",
+      "data",
+      "error_code",
+      "approval_id",
+      "message"
+    ],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "WAITING_HUMAN",
+          "REJECTED",
+          "FAILED"
+        ]
+      },
+      "data": {
+        "type": "object"
+      },
+      "error_code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          null,
+          "CROSS_STORE_ACCESS",
+          "DELEGATION_EXPIRED",
+          "FORBIDDEN",
+          "IDEMPOTENCY_CONFLICT",
+          "NOT_FOUND",
+          "STATE_CONFLICT",
+          "TOOL_FAILED",
+          "TOOL_TIMEOUT",
+          "VALIDATION_ERROR",
+          "VERSION_CONFLICT"
+        ]
+      },
+      "approval_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": "string"
+      }
+    }
+  }
+}

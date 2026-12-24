@@ -1,0 +1,2781 @@
+{
+  "version": "2.1",
+  "actions": [
+    {
+      "action_type": "PUBLISH_PRODUCT",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "product",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "product_id",
+          "version_no",
+          "expected_version"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "description": "商品发布；version_no/expected_version 由 Java 预钩子按当前商品版本注入，模型不应伪造"
+      },
+      "bindings": [
+        "products.version",
+        "products.current_version_no",
+        "product_skus.version",
+        "product_compliance_checks.status"
+      ],
+      "prehook_injected_fields": [
+        "version_no",
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "PENDING_REVIEW->APPROVED",
+        "on_reject": "PENDING_REVIEW->REJECTED",
+        "on_revision_requested": "PENDING_REVIEW->DRAFT",
+        "on_expire": "PENDING_REVIEW->DRAFT",
+        "on_cancel": "PENDING_REVIEW->DRAFT"
+      },
+      "executor": {
+        "domain": "catalog",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验审批 APPROVED/未过期/params_hash/version_no/current_version_no；PENDING_REVIEW->APPROVED->PUBLISHING->ONLINE，写 product_versions/审计/Outbox，置审批 EXECUTED 并写 consumed_at",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "PRODUCT_COMPLIANCE_FAILED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + approval_requests.version CAS + products.store_id+spu_code UNIQUE + consumed_at IS NOT NULL AND status='EXECUTED'",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": "PENDING_REVIEW",
+        "on_approve": "APPROVED",
+        "on_reject": "REJECTED",
+        "on_revision_requested": "DRAFT",
+        "on_expire": "DRAFT",
+        "on_cancel": "DRAFT",
+        "on_execution_failed": "PUBLISH_FAILED"
+      }
+    },
+    {
+      "action_type": "UPDATE_PRODUCT_PRICE",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "product",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "product_id",
+          "sku_prices",
+          "expected_version",
+          "version_no"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sku_prices": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minProperties": 1
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "version_no": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "bindings": [
+        "products.version",
+        "products.current_version_no",
+        "product_skus.version",
+        "product_skus.price_cents"
+      ],
+      "prehook_injected_fields": [
+        "expected_version",
+        "version_no"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "catalog",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验商品 ONLINE、版本与 SKU 映射，更新 product_skus.price_cents、递增 product_versions.version_no、写审计/Outbox",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + approval_requests.version CAS + product_skus.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "OFFLINE_PRODUCT",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "product",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "product_id",
+          "expected_version"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "products.version",
+        "products.status"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "catalog",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验商品 ONLINE 与商品版本，置 ONLINE->OFFLINE，写审计/Outbox",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + approval_requests.version CAS + products.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "ROLLBACK_PRODUCT_VERSION",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "product",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "product_id",
+          "target_version_no",
+          "expected_version",
+          "version_no"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_version_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "version_no": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "bindings": [
+        "products.version",
+        "products.current_version_no",
+        "product_versions.version_no"
+      ],
+      "prehook_injected_fields": [
+        "expected_version",
+        "version_no"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "catalog",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 ONLINE/OFFLINE、目标快照与合规，创建 source=ROLLBACK 的新版本，不覆盖历史，写审计/Outbox",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "PRODUCT_VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + approval_requests.version CAS + product_versions(product_id,version_no) UNIQUE",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "CREATE_PURCHASE_ORDER",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "sku",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sku_id",
+          "quantity",
+          "supplier",
+          "expected_at",
+          "expected_sku_version",
+          "expected_product_version_no"
+        ],
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "supplier": {
+            "type": "string"
+          },
+          "expected_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expected_sku_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_product_version_no": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "bindings": [
+        "product_skus.version",
+        "products.current_version_no"
+      ],
+      "prehook_injected_fields": [
+        "expected_sku_version",
+        "expected_product_version_no"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "inventory",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 SKU/商品版本与数量，成功才创建 purchase_orders(status=ORDERED)，写审计/Outbox；失败不创建",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "VALIDATION_ERROR",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + purchase_orders.approval_id UNIQUE",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "ADJUST_INVENTORY",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "inventory",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sku_id",
+          "delta",
+          "reason",
+          "expected_inventory_version"
+        ],
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "delta": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "expected_inventory_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "inventory.version",
+        "inventory.on_hand",
+        "inventory.reserved",
+        "inventory.locked"
+      ],
+      "prehook_injected_fields": [
+        "expected_inventory_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "inventory",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验调整后 on_hand>=0 且 available>=0，更新 on_hand、写 ADJUSTMENT 流水/审计/Outbox",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "INVENTORY_INCONSISTENT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + approval_requests.version CAS + inventory.version CAS + inventory_logs 业务唯一依据",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "RESHIP_ORDER",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "order",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "order_id",
+          "items",
+          "reason",
+          "expected_order_version"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "order_item_id",
+                "quantity"
+              ],
+              "properties": {
+                "order_item_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "quantity": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "reason": {
+            "type": "string"
+          },
+          "expected_order_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "orders.version",
+        "orders.status",
+        "order_items.id"
+      ],
+      "prehook_injected_fields": [
+        "expected_order_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "aftersales",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验库存/数量非负，扣减 on_hand、写 RESHIP_DEDUCT 流水、创建 reshipment/reshipment_items 与新物流单(RESHIP)，不改原订单履约状态",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "INVENTORY_INSUFFICIENT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + reshipments.approval_id UNIQUE + reshipments.order_id",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "PAUSE_AD_CAMPAIGN",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "ad_campaign",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "campaign_id",
+          "expected_version"
+        ],
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "ad_campaigns.version",
+        "ad_campaigns.status"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "ad",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 ACTIVE 与版本，置 ACTIVE->PAUSED，写审计/Outbox",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + approval_requests.version CAS + ad_campaigns.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "UPDATE_AD_CAMPAIGN_BUDGET",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "ad_campaign",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "campaign_id",
+          "new_budget_cents",
+          "expected_version"
+        ],
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "new_budget_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "ad_campaigns.version",
+        "ad_campaigns.status",
+        "ad_campaigns.budget_cents"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "ad",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验预算非负、状态 ACTIVE/PAUSED 与版本，更新 budget_cents，不改投放状态，写审计/Outbox",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + approval_requests.version CAS + ad_campaigns.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "CREATE_REFUND",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "CS",
+        "OPS"
+      ],
+      "biz_type": "order",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "refund_id",
+          "order_id",
+          "refund_type",
+          "items",
+          "amount_cents",
+          "item_refund_cents",
+          "freight_refund_cents",
+          "reason_code",
+          "expected_order_version"
+        ],
+        "properties": {
+          "refund_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "refund_type": {
+            "type": "string",
+            "enum": [
+              "REFUND_ONLY",
+              "RETURN_REFUND"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "order_item_id"
+              ],
+              "properties": {
+                "order_item_id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            }
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "item_refund_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "freight_refund_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason_code": {
+            "type": "string",
+            "enum": [
+              "BUYER_REMORSE",
+              "QUALITY_ISSUE",
+              "WRONG_ITEM",
+              "LATE_DELIVERY",
+              "MERCHANT_FAULT",
+              "OTHER"
+            ]
+          },
+          "expected_order_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "orders.version",
+        "orders.status",
+        "orders.payable_cents",
+        "order_items.paid_amount_cents"
+      ],
+      "prehook_injected_fields": [
+        "refund_id",
+        "amount_cents",
+        "item_refund_cents",
+        "freight_refund_cents",
+        "expected_order_version"
+      ],
+      "decision_hook": {
+        "on_approve": "PENDING_APPROVAL->APPROVED",
+        "on_reject": "PENDING_APPROVAL->REJECTED",
+        "on_revision_requested": "终止当前申请",
+        "on_expire": "PENDING_APPROVAL->CANCELLED",
+        "on_cancel": "PENDING_APPROVAL->CANCELLED"
+      },
+      "executor": {
+        "domain": "aftersales",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验退款资格/金额/版本后：REFUND_ONLY->REFUNDING，RETURN_REFUND->AWAITING_RETURN 并创建退货单；审批 EXECUTED，后续退款/质检由退款域继续",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "REFUND_NOT_ELIGIBLE",
+        "REFUND_AMOUNT_EXCEEDED",
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + refunds.idempotency_key UNIQUE + refunds.approval_id UNIQUE",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": "PENDING_APPROVAL",
+        "on_approve": "APPROVED",
+        "on_reject": "REJECTED",
+        "on_revision_requested": null,
+        "on_expire": "CANCELLED",
+        "on_cancel": "CANCELLED",
+        "on_execution_failed": "CANCELLED"
+      }
+    },
+    {
+      "action_type": "CREATE_COMPENSATION",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "CS",
+        "OPS"
+      ],
+      "biz_type": "order",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "refund_id",
+          "order_id",
+          "amount_cents",
+          "reason_code",
+          "expected_order_version"
+        ],
+        "properties": {
+          "refund_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "expected_order_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "orders.version",
+        "orders.status",
+        "orders.payable_cents",
+        "orders.refunded_cents"
+      ],
+      "prehook_injected_fields": [
+        "refund_id",
+        "expected_order_version"
+      ],
+      "decision_hook": {
+        "on_approve": "PENDING_APPROVAL->APPROVED",
+        "on_reject": "PENDING_APPROVAL->REJECTED",
+        "on_revision_requested": "终止当前申请",
+        "on_expire": "PENDING_APPROVAL->CANCELLED",
+        "on_cancel": "PENDING_APPROVAL->CANCELLED"
+      },
+      "executor": {
+        "domain": "aftersales",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验补偿金额 <= compensation_max_cents、订单已支付与版本，置 APPROVED->REFUNDING；不回库、不改订单履约状态",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "REFUND_NOT_ELIGIBLE",
+        "REFUND_AMOUNT_EXCEEDED",
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + refunds.idempotency_key UNIQUE + refunds.approval_id UNIQUE",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": "PENDING_APPROVAL",
+        "on_approve": "APPROVED",
+        "on_reject": "REJECTED",
+        "on_revision_requested": null,
+        "on_expire": "CANCELLED",
+        "on_cancel": "CANCELLED",
+        "on_execution_failed": "CANCELLED"
+      }
+    },
+    {
+      "action_type": "PUBLISH_FLASH_SALE",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "flash_sale_activity",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "activity_id",
+          "expected_version",
+          "terms_snapshot"
+        ],
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "terms_snapshot": {
+            "type": "object",
+            "description": "活动商品/价格/库存/时间/限购/叠加快照，由预钩子读取当前活动条款生成"
+          }
+        }
+      },
+      "bindings": [
+        "flash_sale_activities.version",
+        "flash_sale_activities.status",
+        "flash_sale_items.version",
+        "flash_sale_items.activity_stock"
+      ],
+      "prehook_injected_fields": [
+        "expected_version",
+        "terms_snapshot"
+      ],
+      "decision_hook": {
+        "on_approve": "PENDING_REVIEW->APPROVED",
+        "on_reject": "PENDING_REVIEW->REJECTED",
+        "on_revision_requested": "PENDING_REVIEW->DRAFT",
+        "on_expire": "PENDING_REVIEW->DRAFT",
+        "on_cancel": "PENDING_REVIEW->DRAFT"
+      },
+      "executor": {
+        "domain": "promotion",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "再过校验 start_at>now、end_at>start_at、SKU/价格/限购/库存，逐项 inventory.locked += activity_stock、写 FLASH_LOCK 流水、设置 remaining_stock、APPROVED->SCHEDULED，审批 EXECUTED",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "INVENTORY_INSUFFICIENT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + approval_requests.version CAS + flash_sale_activities.approval_id + flash_sale_activities.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": "PENDING_REVIEW",
+        "on_approve": "APPROVED",
+        "on_reject": "REJECTED",
+        "on_revision_requested": "DRAFT",
+        "on_expire": "DRAFT",
+        "on_cancel": "DRAFT",
+        "on_execution_failed": "DRAFT"
+      }
+    },
+    {
+      "action_type": "INCREASE_FLASH_SALE_STOCK",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "flash_sale_activity",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "activity_id",
+          "items",
+          "expected_version"
+        ],
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "activity_item_id",
+                "delta"
+              ],
+              "properties": {
+                "activity_item_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "delta": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "flash_sale_activities.version",
+        "flash_sale_activities.status",
+        "flash_sale_items.version",
+        "flash_sale_items.activity_stock",
+        "inventory.version"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "promotion",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "仅 SCHEDULED 且 start_at 未到；校验库存后增加 activity_stock/remaining_stock 并锁额外 inventory.locked；不允许减少",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "INVENTORY_INSUFFICIENT",
+        "ACTIVITY_ENDED",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + flash_sale_items.version CAS + flash_sale_items(activity_id,sku_id) UNIQUE",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "PUBLISH_COUPON",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "coupon",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "coupon_id",
+          "expected_version",
+          "terms_snapshot"
+        ],
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "terms_snapshot": {
+            "type": "object",
+            "description": "优惠券核心条款快照，由预钩子读取当前优惠券生成"
+          }
+        }
+      },
+      "bindings": [
+        "coupons.version",
+        "coupons.status",
+        "coupons.total_quantity",
+        "coupons.per_user_limit"
+      ],
+      "prehook_injected_fields": [
+        "expected_version",
+        "terms_snapshot"
+      ],
+      "decision_hook": {
+        "on_approve": "PENDING_REVIEW->APPROVED",
+        "on_reject": "PENDING_REVIEW->REJECTED",
+        "on_revision_requested": "PENDING_REVIEW->DRAFT",
+        "on_expire": "PENDING_REVIEW->DRAFT",
+        "on_cancel": "PENDING_REVIEW->DRAFT"
+      },
+      "executor": {
+        "domain": "promotion",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验条款与版本，APPROVED->ACTIVE，写审计/Outbox，审批 EXECUTED",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + approval_requests.version CAS + coupons.approval_id + coupons.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": "PENDING_REVIEW",
+        "on_approve": "APPROVED",
+        "on_reject": "REJECTED",
+        "on_revision_requested": "DRAFT",
+        "on_expire": "DRAFT",
+        "on_cancel": "DRAFT",
+        "on_execution_failed": "DRAFT"
+      }
+    },
+    {
+      "action_type": "INCREASE_COUPON_QUANTITY",
+      "mode": "APPROVAL",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "coupon",
+      "human_direct_allowed": false,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "coupon_id",
+          "delta",
+          "expected_version"
+        ],
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "delta": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "coupons.version",
+        "coupons.total_quantity",
+        "coupons.claimed_quantity"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "promotion",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 ACTIVE/PAUSED、delta>0 且增加后 total_quantity >= claimed_quantity，只增加 total_quantity，不改其他条款",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "APPROVAL_EXECUTION_FAILED"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + coupons.version CAS + coupons.claimed_quantity <= total_quantity",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "CREATE_PRODUCT_DRAFT",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "product",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "spu_code",
+          "category_id",
+          "title",
+          "brand",
+          "description",
+          "skus"
+        ],
+        "properties": {
+          "spu_code": {
+            "type": "string"
+          },
+          "category_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "brand": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "selling_points": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skus": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sku_code",
+                "spec",
+                "price_cents",
+                "cost_cents"
+              ],
+              "properties": {
+                "sku_code": {
+                  "type": "string"
+                },
+                "spec": {
+                  "type": "object"
+                },
+                "price_cents": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cost_cents": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      },
+      "bindings": [
+        "products.store_id+spu_code",
+        "product_skus.store_id+sku_code"
+      ],
+      "prehook_injected_fields": [],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "catalog",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "创建 DRAFT 商品及 SKU、product_versions(version_no=1)、合规检查草稿；不发布、不生成审批；人类直接 POST /api/ops/products 时视为确认",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "VALIDATION_ERROR",
+        "IDEMPOTENCY_CONFLICT",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "products(store_id,spu_code) UNIQUE + product_skus(store_id,sku_code) UNIQUE + idempotency_records(scope,key)",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "UPDATE_PRODUCT_DRAFT",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "product",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "product_id",
+          "expected_version",
+          "change_summary"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "content": {
+            "type": "object"
+          },
+          "skus": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "change_summary": {
+            "type": "string"
+          }
+        }
+      },
+      "bindings": [
+        "products.version",
+        "products.current_version_no",
+        "product_skus.version"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "catalog",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "写入草稿并递增 version_no；原状态 OFFLINE/PUBLISH_FAILED 时置 DRAFT；不允许直接改 ONLINE 商品",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "PRODUCT_VERSION_CONFLICT",
+        "VALIDATION_ERROR",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + products.version CAS + product_versions(product_id,version_no) UNIQUE",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "SEND_CUSTOMER_REPLY",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "CS",
+        "OPS"
+      ],
+      "biz_type": "support_ticket",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ticket_id",
+          "message_id",
+          "content_hash",
+          "expected_ticket_version"
+        ],
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expected_ticket_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "support_messages.content_hash",
+        "support_messages.status",
+        "support_tickets.version"
+      ],
+      "prehook_injected_fields": [
+        "content_hash",
+        "expected_ticket_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "support",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验草稿消息与 content_hash，消息置 SENT，工单进入 WAITING_USER，写审计/Outbox；拒绝/过期时草稿保持 DRAFT",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + support_messages.id + content_hash + support_tickets.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "IMPORT_ADS_CSV",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "ad_import_batch",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "batch_id",
+          "import_mode",
+          "file_sha256"
+        ],
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "import_mode": {
+            "type": "string",
+            "enum": [
+              "REJECT_DUPLICATE",
+              "OVERWRITE",
+              "APPEND_NEW_ONLY"
+            ]
+          },
+          "file_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "bindings": [
+        "ad_import_batches.file_sha256",
+        "ad_import_batches.import_mode",
+        "ad_import_batches.status"
+      ],
+      "prehook_injected_fields": [
+        "file_sha256"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "ad",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 READY 批次、文件哈希与模式，按模式整批校验/写入 ad_metrics_daily，写错误行/审计；成功 APPLIED，失败整批拒绝",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "FILE_INVALID",
+        "IMPORT_CONFLICT",
+        "IMPORT_REJECTED",
+        "STATE_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "ad_import_batches(store_id,file_sha256,import_mode) UNIQUE + approval_requests.request_key UNIQUE",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "PAUSE_FLASH_SALE",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "flash_sale_activity",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "activity_id",
+          "expected_version"
+        ],
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "flash_sale_activities.version",
+        "flash_sale_activities.status"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "promotion",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 ACTIVE 与版本，ACTIVE->PAUSED；停止新抢购，已存在记录继续，写审计/Outbox",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "ACTIVITY_ENDED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + flash_sale_activities.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "RESUME_FLASH_SALE",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "flash_sale_activity",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "activity_id",
+          "expected_version"
+        ],
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "flash_sale_activities.version",
+        "flash_sale_activities.status"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "promotion",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 PAUSED、end_at 前与版本，PAUSED->ACTIVE，写审计/Outbox",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "ACTIVITY_ENDED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + flash_sale_activities.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "END_FLASH_SALE",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "flash_sale_activity",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "activity_id",
+          "expected_version"
+        ],
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "flash_sale_activities.version",
+        "flash_sale_activities.status"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "promotion",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 SCHEDULED/ACTIVE/PAUSED 与版本，置 ENDED，释放未分配库存并写 FLASH_UNLOCK 流水，已支付义务继续",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "ACTIVITY_ENDED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + flash_sale_activities.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "PAUSE_COUPON",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "coupon",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "coupon_id",
+          "expected_version"
+        ],
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "coupons.version",
+        "coupons.status"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "promotion",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 ACTIVE 与版本，ACTIVE->PAUSED；停止新领取，已领取券有效期内仍可用",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "COUPON_EXPIRED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + coupons.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "RESUME_COUPON",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "coupon",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "coupon_id",
+          "expected_version"
+        ],
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "coupons.version",
+        "coupons.status"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "promotion",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 PAUSED、使用结束前与版本，PAUSED->ACTIVE",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "COUPON_EXPIRED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + coupons.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "END_COUPON",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "coupon",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "coupon_id",
+          "expected_version"
+        ],
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "coupons.version",
+        "coupons.status"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "promotion",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 ACTIVE/PAUSED 与版本，置 ENDED；停止新领取，已领取券按有效期使用，不再增加发行量",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "COUPON_EXPIRED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + coupons.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "RESUME_AD_CAMPAIGN",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "ad_campaign",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "campaign_id",
+          "expected_version"
+        ],
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "ad_campaigns.version",
+        "ad_campaigns.status"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "ad",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验 PAUSED 与版本，PAUSED->ACTIVE，不自动增加预算，写审计/Outbox",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + ad_campaigns.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "EXPEDITE_WAREHOUSE",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "order",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "order_id",
+          "reason",
+          "expected_order_version"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "anomaly_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "expected_order_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_anomaly_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "anomaly_id"
+              ],
+              "properties": {
+                "anomaly_id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "expected_anomaly_version"
+              ]
+            }
+          }
+        ]
+      },
+      "bindings": [
+        "orders.version",
+        "orders.status",
+        "anomaly_tickets.version"
+      ],
+      "prehook_injected_fields": [
+        "expected_order_version",
+        "expected_anomaly_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "anomaly",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "创建内部催仓通知/notifications 记录并写审计；不直接改订单/物流状态",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + notifications 业务唯一依据 + idempotency_records(scope,key)",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "CONTACT_CUSTOMER",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "order",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "order_id",
+          "channel",
+          "content",
+          "content_hash",
+          "expected_order_version"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "anomaly_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expected_order_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_anomaly_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "anomaly_id"
+              ],
+              "properties": {
+                "anomaly_id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "expected_anomaly_version"
+              ]
+            }
+          }
+        ]
+      },
+      "bindings": [
+        "orders.version",
+        "orders.status",
+        "anomaly_tickets.version",
+        "support_messages.content_hash"
+      ],
+      "prehook_injected_fields": [
+        "content_hash",
+        "expected_order_version",
+        "expected_anomaly_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "anomaly",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "创建消费者通知记录(notifications)，写审计；不伪装已送达/已解决",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + notifications 业务唯一依据 + content_hash",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    },
+    {
+      "action_type": "MARK_ORDER_RISK",
+      "mode": "CONFIRMATION",
+      "required_roles": [
+        "OPS"
+      ],
+      "biz_type": "order",
+      "human_direct_allowed": true,
+      "params_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "order_id",
+          "risk_level",
+          "reason",
+          "expected_version"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "risk_level": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "bindings": [
+        "orders.version",
+        "orders.risk_level"
+      ],
+      "prehook_injected_fields": [
+        "expected_version"
+      ],
+      "decision_hook": {
+        "on_approve": "none",
+        "on_reject": "none",
+        "on_revision_requested": "none",
+        "on_expire": "none",
+        "on_cancel": "none"
+      },
+      "executor": {
+        "domain": "order",
+        "two_phase_persistence": true,
+        "phase1_business_tx": "校验版本，更新 orders.risk_level 并写审计；不替代退款/补货审批",
+        "phase2_on_failure": "独立事务：按 approval_execution_max_retries/approval_execution_backoff_seconds 写重试计数或置 EXECUTION_FAILED，写 approval_events、审计；终态失败写 approval.execution_failed Outbox 并按 pending_object_state 回写；重试只写 approval_events(EXECUTION_RETRY_SCHEDULED)，不新增 Outbox 事件",
+        "retry_config_keys": [
+          "approval_execution_max_retries",
+          "approval_execution_backoff_seconds"
+        ],
+        "success_status": "EXECUTED"
+      },
+      "failure_types": [
+        "STATE_CONFLICT",
+        "VERSION_CONFLICT",
+        "APPROVAL_PARAMS_CHANGED",
+        "TOOL_TIMEOUT"
+      ],
+      "idempotency_basis": "approval_requests.request_key UNIQUE + orders.version CAS",
+      "expiry_config_key": "approval_expiry_hours",
+      "pending_object_state": {
+        "prepose": null,
+        "on_approve": null,
+        "on_reject": null,
+        "on_revision_requested": null,
+        "on_expire": null,
+        "on_cancel": null,
+        "on_execution_failed": null
+      }
+    }
+  ],
+  "direct_actions": [
+    {
+      "id": "generate_listing",
+      "kind": "tool",
+      "description": "生成/优化 Listing 建议，只计算结果，不落业务内容",
+      "required_roles": [
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §7.5.2"
+    },
+    {
+      "id": "listOpsProducts",
+      "kind": "operation",
+      "description": "运营端商品列表查询",
+      "required_roles": [
+        "STORE_ADMIN",
+        "OPS",
+        "CS",
+        "APPROVER"
+      ],
+      "source_clause": "§6.4.3; §8.4.1"
+    },
+    {
+      "id": "getOpsProduct",
+      "kind": "operation",
+      "description": "运营端商品详情/版本/合规查询",
+      "required_roles": [
+        "STORE_ADMIN",
+        "OPS",
+        "CS",
+        "APPROVER"
+      ],
+      "source_clause": "§6.4.3; §8.4.1"
+    },
+    {
+      "id": "createOpsProduct",
+      "kind": "operation",
+      "description": "人类直接创建商品草稿（视为确认）",
+      "required_roles": [
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §6.4.2; §8.4.1"
+    },
+    {
+      "id": "updateOpsProduct",
+      "kind": "operation",
+      "description": "人类直接编辑商品草稿/撤回重编辑",
+      "required_roles": [
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §6.4.2; §8.4.1"
+    },
+    {
+      "id": "getOpsInventory",
+      "kind": "operation",
+      "description": "查询 SKU 库存、预留、锁定、可用",
+      "required_roles": [
+        "STORE_ADMIN",
+        "OPS",
+        "CS",
+        "APPROVER"
+      ],
+      "source_clause": "§6.4.3; §8.4.2"
+    },
+    {
+      "id": "listOpsInventoryAlerts",
+      "kind": "operation",
+      "description": "查询库存预警及证据",
+      "required_roles": [
+        "STORE_ADMIN",
+        "OPS",
+        "CS",
+        "APPROVER"
+      ],
+      "source_clause": "§6.4.3; §8.4.2"
+    },
+    {
+      "id": "listOpsPurchaseOrders",
+      "kind": "operation",
+      "description": "查询采购单列表",
+      "required_roles": [
+        "STORE_ADMIN",
+        "OPS",
+        "CS",
+        "APPROVER"
+      ],
+      "source_clause": "§6.4.3; §8.4.2"
+    },
+    {
+      "id": "uploadOpsAdImport",
+      "kind": "operation",
+      "description": "上传并校验广告 CSV（只上传校验，不应用；应用走 IMPORT_ADS_CSV）",
+      "required_roles": [
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §8.4.4"
+    },
+    {
+      "id": "createMallSupportTicket",
+      "kind": "operation",
+      "description": "消费者创建客服工单",
+      "required_roles": [
+        "CONSUMER"
+      ],
+      "source_clause": "§6.4.3; §8.3.3"
+    },
+    {
+      "id": "appendMallSupportTicketMessage",
+      "kind": "operation",
+      "description": "消费者追加客服工单消息",
+      "required_roles": [
+        "CONSUMER"
+      ],
+      "source_clause": "§6.4.3; §8.3.3"
+    },
+    {
+      "id": "draft_customer_reply",
+      "kind": "tool",
+      "description": "写客服回复草稿（DRAFT，不发送）",
+      "required_roles": [
+        "CS",
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §7.5.2"
+    },
+    {
+      "id": "transfer_to_human",
+      "kind": "tool",
+      "description": "客服/Agent 工单转人工",
+      "required_roles": [
+        "CS",
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §7.5.2"
+    },
+    {
+      "id": "scan_order_anomalies",
+      "kind": "tool",
+      "description": "触发订单异常扫描（幂等）",
+      "required_roles": [
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §7.5.2"
+    },
+    {
+      "id": "save_anomaly_plan",
+      "kind": "tool",
+      "description": "保存异常处理计划，只记录建议不执行动作",
+      "required_roles": [
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §7.5.2"
+    },
+    {
+      "id": "listOpsOrderAnomalies",
+      "kind": "operation",
+      "description": "查询订单异常工单列表",
+      "required_roles": [
+        "OPS",
+        "APPROVER"
+      ],
+      "source_clause": "§6.4.3; §8.4.6"
+    },
+    {
+      "id": "getOpsOrderAnomaly",
+      "kind": "operation",
+      "description": "查询订单异常工单详情/证据/计划/动作",
+      "required_roles": [
+        "OPS",
+        "APPROVER"
+      ],
+      "source_clause": "§6.4.3; §8.4.6"
+    },
+    {
+      "id": "close_anomaly",
+      "kind": "tool",
+      "description": "关闭异常工单；必须已有确定性验证结果或人工原因",
+      "required_roles": [
+        "OPS",
+        "APPROVER"
+      ],
+      "source_clause": "§6.4.3; §6.4.2; §7.5.2"
+    },
+    {
+      "id": "create_flash_sale_plan",
+      "kind": "tool",
+      "description": "创建秒杀活动草稿计划（只写 DRAFT）",
+      "required_roles": [
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §7.5.2"
+    },
+    {
+      "id": "create_coupon_plan",
+      "kind": "tool",
+      "description": "创建优惠券草稿计划（只写 DRAFT）",
+      "required_roles": [
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §7.5.2"
+    },
+    {
+      "id": "ackOpsInventoryAlert",
+      "kind": "operation",
+      "description": "确认库存预警（不改资金/库存）",
+      "required_roles": [
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §8.4.2"
+    },
+    {
+      "id": "closeOpsInventoryAlert",
+      "kind": "operation",
+      "description": "关闭库存预警（人工关闭不一致类，必须原因并写审计）",
+      "required_roles": [
+        "OPS"
+      ],
+      "source_clause": "§6.4.3; §8.4.2"
+    },
+    {
+      "id": "createMallAddress",
+      "kind": "operation",
+      "description": "消费者维护本人地址",
+      "required_roles": [
+        "CONSUMER"
+      ],
+      "source_clause": "§6.4.3; §8.3.1"
+    },
+    {
+      "id": "updateMallAddress",
+      "kind": "operation",
+      "description": "消费者修改本人地址",
+      "required_roles": [
+        "CONSUMER"
+      ],
+      "source_clause": "§6.4.3; §8.3.1"
+    },
+    {
+      "id": "deleteMallAddress",
+      "kind": "operation",
+      "description": "消费者软删除本人地址",
+      "required_roles": [
+        "CONSUMER"
+      ],
+      "source_clause": "§6.4.3; §8.3.1"
+    },
+    {
+      "id": "cancelMallOrder",
+      "kind": "operation",
+      "description": "消费者取消未支付订单",
+      "required_roles": [
+        "CONSUMER"
+      ],
+      "source_clause": "§6.4.3; §8.3.2"
+    },
+    {
+      "id": "createMallOrderReview",
+      "kind": "operation",
+      "description": "消费者对已完成订单明细评价",
+      "required_roles": [
+        "CONSUMER"
+      ],
+      "source_clause": "§6.4.3; §8.3.2"
+    },
+    {
+      "id": "createMallOrderRefundRequest",
+      "kind": "operation",
+      "description": "消费者提交退款/退货申请（申请本身创建审批，不等于退款执行）",
+      "required_roles": [
+        "CONSUMER"
+      ],
+      "source_clause": "§6.4.3; §6.5; §8.3.2"
+    },
+    {
+      "id": "createInternalEvalStore",
+      "kind": "operation",
+      "description": "评测编排创建隔离评测店铺（内部服务接口）",
+      "required_roles": [
+        "PLATFORM_ADMIN"
+      ],
+      "source_clause": "§6.4.3; §8.5"
+    },
+    {
+      "id": "prepareInternalEvalFixture",
+      "kind": "operation",
+      "description": "评测 fixture 服务构造/重置隔离评测数据（内部服务接口）",
+      "required_roles": [
+        "PLATFORM_ADMIN"
+      ],
+      "source_clause": "§6.4.3; §8.5"
+    },
+    {
+      "id": "verifyInternalEval",
+      "kind": "operation",
+      "description": "评测 Verifier 读取业务状态并校验（内部服务接口）",
+      "required_roles": [
+        "PLATFORM_ADMIN"
+      ],
+      "source_clause": "§6.4.3; §8.5"
+    },
+    {
+      "id": "listOpsInventory",
+      "kind": "operation",
+      "description": "查询本店库存列表",
+      "required_roles": [
+        "STORE_ADMIN",
+        "OPS",
+        "CS",
+        "APPROVER"
+      ],
+      "source_clause": "§6.4.3; §8.4.2"
+    },
+    {
+      "id": "setDefaultMallAddress",
+      "kind": "operation",
+      "description": "消费者设为默认地址",
+      "required_roles": [
+        "CONSUMER"
+      ],
+      "source_clause": "§6.4.3; §8.3.1"
+    },
+    {
+      "id": "listOpsAdAnomalies",
+      "kind": "operation",
+      "description": "查询确定性广告异常发现（只读）",
+      "required_roles": [
+        "STORE_ADMIN",
+        "OPS",
+        "CS",
+        "APPROVER"
+      ],
+      "source_clause": "§6.4.3; §8.4.4"
+    }
+  ]
+}

@@ -1,0 +1,805 @@
+{
+  "version": "2.1",
+  "keys": [
+    {
+      "key": "payment_timeout_minutes",
+      "default": 30,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ORDER",
+      "description": "订单未支付超时时间（分钟）",
+      "source_clause": "§1.11",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "order_auto_complete_days",
+      "default": 7,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ORDER",
+      "description": "自 delivered_at 起算的自动完成天数（确认收货可提前）",
+      "source_clause": "§1.11",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "return_window_days",
+      "default": 7,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "REFUND",
+      "description": "签收/完成后售后期天数",
+      "source_clause": "§1.11",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "late_shipment_hours",
+      "default": 48,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "超时未发货判定阈值（小时）",
+      "source_clause": "§1.11; §5.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "logistics_stall_hours",
+      "default": 72,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "物流停滞判定阈值（小时）",
+      "source_clause": "§1.11; §5.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "approval_expiry_hours",
+      "default": 24,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "APPROVAL",
+      "description": "默认审批/确认有效期（小时）",
+      "source_clause": "§1.11; §6.2",
+      "constraints": {
+        "minimum": 1,
+        "maximum": 168
+      }
+    },
+    {
+      "key": "delegation_ttl_hours",
+      "default": 48,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AGENT",
+      "description": "运行级委托令牌有效期（小时）",
+      "source_clause": "§1.11; §2.3.4",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "agent_max_steps",
+      "default": 25,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AGENT",
+      "description": "单 Run 最大模型步数",
+      "source_clause": "§1.11; §7.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "agent_max_tool_calls",
+      "default": 40,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AGENT",
+      "description": "单 Run 最大工具调用数",
+      "source_clause": "§1.11; §7.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "agent_active_timeout_seconds",
+      "default": 1800,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AGENT",
+      "description": "单次活跃执行超时（秒，等待审批/事件不计）",
+      "source_clause": "§1.11; §7.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "agent_max_run_hours",
+      "default": 48,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AGENT",
+      "description": "单 Run 最长生命周期（小时）",
+      "source_clause": "§1.11; §7.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "inventory_safety_stock",
+      "default": 10,
+      "type": "integer",
+      "storage": "store_configs+inventory_policies",
+      "config_type": "INVENTORY",
+      "description": "默认安全库存，可由 SKU 级 inventory_policies 覆盖",
+      "source_clause": "§1.11; §3.2.3",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "inventory_lead_time_days",
+      "default": 7,
+      "type": "integer",
+      "storage": "store_configs+inventory_policies",
+      "config_type": "INVENTORY",
+      "description": "默认采购提前期（天），可由 SKU 级 inventory_policies 覆盖",
+      "source_clause": "§1.11; §3.2.3",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "inventory_safety_cover_days",
+      "default": 3,
+      "type": "integer",
+      "storage": "store_configs+inventory_policies",
+      "config_type": "INVENTORY",
+      "description": "默认安全覆盖天数，可由 SKU 级 inventory_policies 覆盖",
+      "source_clause": "§1.11; §3.2.3",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "inventory_near_stockout_days",
+      "default": 3,
+      "type": "integer",
+      "storage": "store_configs+inventory_policies",
+      "config_type": "INVENTORY",
+      "description": "即将缺货天数，可由 SKU 级 inventory_policies 覆盖",
+      "source_clause": "§1.11; §3.2.3",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "inventory_slow_moving_days",
+      "default": 30,
+      "type": "integer",
+      "storage": "store_configs+inventory_policies",
+      "config_type": "INVENTORY",
+      "description": "滞销观察天数，可由 SKU 级 inventory_policies 覆盖",
+      "source_clause": "§1.11; §3.2.3",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "inventory_slow_moving_min_available",
+      "default": 20,
+      "type": "integer",
+      "storage": "store_configs+inventory_policies",
+      "config_type": "INVENTORY",
+      "description": "滞销最低可用库存，可由 SKU 级 inventory_policies 覆盖",
+      "source_clause": "§1.11; §3.2.3",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "freight_flat_cents",
+      "default": 1000,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ORDER",
+      "description": "未达免运门槛时的固定运费（分）",
+      "source_clause": "§1.11; §5.3",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "free_shipping_threshold_cents",
+      "default": 9900,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ORDER",
+      "description": "免运费商品金额门槛（分）",
+      "source_clause": "§1.11; §5.3",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "compensation_max_cents",
+      "default": 10000,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "REFUND",
+      "description": "单次服务补偿上限（分，仍须审批）",
+      "source_clause": "§1.11; §5.4",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "ticket_auto_close_hours",
+      "default": 24,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "SUPPORT",
+      "description": "已解决工单自动关闭时间（小时）",
+      "source_clause": "§1.11; §4.8",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "product_title_max_chars",
+      "default": 60,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "PRODUCT_COMPLIANCE",
+      "description": "商品标题最大长度（字符）",
+      "source_clause": "§1.11; §5.1",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "import_max_bytes",
+      "default": 10485760,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "IMPORT",
+      "description": "单次 CSV 上传最大字节数",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "import_max_rows",
+      "default": 100000,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "IMPORT",
+      "description": "单次 CSV 最大行数",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "agent_max_hitl_requests",
+      "default": 5,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AGENT",
+      "description": "单 Run 最多审批/确认提案数，超出转人工",
+      "source_clause": "§1.11; §4.11",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "ad_no_conversion_spend_cents",
+      "default": 50000,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AD",
+      "description": "高花费无转化规则的花费阈值（分）",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "ad_no_conversion_days",
+      "default": 3,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AD",
+      "description": "高花费无转化规则连续天数",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "ad_default_target_roas",
+      "default": 2.0,
+      "type": "number",
+      "storage": "store_configs",
+      "config_type": "AD",
+      "description": "活动未配置时默认目标 ROAS",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "ad_ctr_drop_ratio",
+      "default": 0.5,
+      "type": "number",
+      "storage": "store_configs",
+      "config_type": "AD",
+      "description": "CTR 下降比例阈值",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 0,
+        "maximum": 1
+      }
+    },
+    {
+      "key": "ad_ctr_baseline_days",
+      "default": 7,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AD",
+      "description": "CTR 基线天数",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "ad_ctr_min_impressions",
+      "default": 1000,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AD",
+      "description": "CTR 最小曝光样本",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "ad_cpc_spike_ratio",
+      "default": 1.5,
+      "type": "number",
+      "storage": "store_configs",
+      "config_type": "AD",
+      "description": "CPC 上涨比例阈值",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "ad_cpc_baseline_days",
+      "default": 7,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AD",
+      "description": "CPC 基线天数",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "ad_cpc_min_clicks",
+      "default": 50,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AD",
+      "description": "CPC 最小点击样本",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "refund_surge_window_hours",
+      "default": 24,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "退款激增统计窗口（小时）",
+      "source_clause": "§1.11; §5.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "refund_surge_min_paid_orders",
+      "default": 5,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "退款率最小支付订单样本",
+      "source_clause": "§1.11; §5.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "refund_surge_rate",
+      "default": 0.2,
+      "type": "number",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "退款率阈值",
+      "source_clause": "§1.11; §5.7",
+      "constraints": {
+        "minimum": 0,
+        "maximum": 1
+      }
+    },
+    {
+      "key": "refund_surge_ratio",
+      "default": 2.0,
+      "type": "number",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "相对基线倍数阈值",
+      "source_clause": "§1.11; §5.7",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "refund_surge_baseline_days",
+      "default": 7,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "退款率基线天数",
+      "source_clause": "§1.11; §5.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "refund_surge_baseline_min_rate",
+      "default": 0.05,
+      "type": "number",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "基线最低退款率",
+      "source_clause": "§1.11; §5.7",
+      "constraints": {
+        "minimum": 0,
+        "maximum": 1
+      }
+    },
+    {
+      "key": "anomaly_scan_interval_minutes",
+      "default": 5,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "异常扫描间隔（分钟）",
+      "source_clause": "§1.11; §5.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "rag_chunk_tokens",
+      "default": 600,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "RAG",
+      "description": "知识分块目标 token 数",
+      "source_clause": "§1.11; §7.8",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "rag_chunk_overlap",
+      "default": 80,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "RAG",
+      "description": "知识分块重叠 token 数",
+      "source_clause": "§1.11; §7.8",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "rag_top_k",
+      "default": 8,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "RAG",
+      "description": "混合检索候选数",
+      "source_clause": "§1.11; §7.8",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "rag_rerank_top_n",
+      "default": 5,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "RAG",
+      "description": "精排保留数",
+      "source_clause": "§1.11; §7.8",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "rag_rrf_k",
+      "default": 60,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "RAG",
+      "description": "RRF 融合常数",
+      "source_clause": "§1.11; §7.8",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "eval_release_repeats",
+      "default": 3,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "EVAL",
+      "description": "发布验收重复次数",
+      "source_clause": "§1.11; §12.5",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "log_retention_days",
+      "default": 30,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "OBSERVABILITY",
+      "description": "业务日志保留天数",
+      "source_clause": "§1.11; §11.1",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "trace_retention_days",
+      "default": 30,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "OBSERVABILITY",
+      "description": "Agent Trace 保留天数",
+      "source_clause": "§1.11; §11.1",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "audit_retention_days",
+      "default": 180,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "OBSERVABILITY",
+      "description": "审计保留天数",
+      "source_clause": "§1.11; §11.1",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "ad_low_roas_days",
+      "default": 3,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AD",
+      "description": "ROAS 连续低于目标判定天数",
+      "source_clause": "§1.11; §5.6",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "approval_execution_max_retries",
+      "default": 3,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "APPROVAL",
+      "description": "审批执行可重试失败的最大重试次数",
+      "source_clause": "§1.11; §6.2",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "approval_execution_backoff_seconds",
+      "default": [
+        5,
+        30,
+        120
+      ],
+      "type": "integer_array",
+      "storage": "store_configs",
+      "config_type": "APPROVAL",
+      "description": "审批执行重试退避序列（秒）",
+      "source_clause": "§1.11; §6.2",
+      "constraints": {
+        "items_minimum": 0
+      }
+    },
+    {
+      "key": "payment_callback_window_minutes",
+      "default": 5,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ORDER",
+      "description": "支付回调时间戳允许窗口（分钟）",
+      "source_clause": "§1.11; §2.5.1",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "payment_pending_stuck_hours",
+      "default": 24,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ORDER",
+      "description": "支付长期卡在 PENDING 的判定阈值（小时）",
+      "source_clause": "§1.11; §5.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "product_price_anomaly_max_ratio",
+      "default": 100,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "PRODUCT_COMPLIANCE",
+      "description": "价格异常上界系数：价格 > 成本 × 系数",
+      "source_clause": "§1.11; §5.1",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "product_price_anomaly_min_ratio",
+      "default": 0.1,
+      "type": "number",
+      "storage": "store_configs",
+      "config_type": "PRODUCT_COMPLIANCE",
+      "description": "价格异常下界系数：价格 < 成本 × 系数",
+      "source_clause": "§1.11; §5.1",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "agent_max_tokens",
+      "default": 200000,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AGENT",
+      "description": "单 Run Token 预算上限",
+      "source_clause": "§1.11; §7.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "agent_max_cost_microcents",
+      "default": 5000000,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AGENT",
+      "description": "单 Run 成本预算上限（微元）",
+      "source_clause": "§1.11; §7.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "agent_loop_detection_threshold",
+      "default": 3,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "AGENT",
+      "description": "相同工具名 + 相同规范化参数连续重复调用次数阈值",
+      "source_clause": "§1.11; §7.7",
+      "constraints": {
+        "minimum": 1
+      }
+    },
+    {
+      "key": "anomaly_high_amount_cents",
+      "default": 500000,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "异常定级 HIGH 的涉及金额阈值（分）",
+      "source_clause": "§1.11",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "anomaly_high_order_count",
+      "default": 20,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "异常定级 HIGH 的影响订单数阈值",
+      "source_clause": "§1.11",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "anomaly_high_duration_hours",
+      "default": 48,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "异常定级 HIGH 的持续时长阈值（小时）",
+      "source_clause": "§1.11",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "anomaly_medium_amount_cents",
+      "default": 100000,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "异常定级 MEDIUM 的涉及金额阈值（分）",
+      "source_clause": "§1.11",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "anomaly_medium_order_count",
+      "default": 10,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "异常定级 MEDIUM 的影响订单数阈值",
+      "source_clause": "§1.11",
+      "constraints": {
+        "minimum": 0
+      }
+    },
+    {
+      "key": "anomaly_medium_duration_hours",
+      "default": 24,
+      "type": "integer",
+      "storage": "store_configs",
+      "config_type": "ANOMALY",
+      "description": "异常定级 MEDIUM 的持续时长阈值（小时）",
+      "source_clause": "§1.11",
+      "constraints": {
+        "minimum": 0
+      }
+    }
+  ]
+}
