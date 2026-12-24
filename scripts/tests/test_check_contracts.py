@@ -226,6 +226,16 @@ class Fixture:
                 "terminal": [f"M{i}_B"],
                 "transitions": [{"from": f"M{i}_A", "to": f"M{i}_B", "trigger": "t"}],
             }
+        # Spec-only mode expects the 16 business machines defined by v2.1; extra
+        # fixture machines reuse §4.1's source clause so default mode stays valid.
+        for i in range(1, 7):
+            biz_machines[f"extra_{i}"] = {
+                "source_clause": "§4.1",
+                "states": [f"EX{i}_A", f"EX{i}_B"],
+                "initial": [f"EX{i}_A"],
+                "terminal": [f"EX{i}_B"],
+                "transitions": [{"from": f"EX{i}_A", "to": f"EX{i}_B", "trigger": "t"}],
+            }
         self.write_json("state-machines/business-states.json", {"version": "2.1", "machines": biz_machines})
         self.write_json("state-machines/agent-states.json", {
             "version": "2.1",
@@ -301,12 +311,32 @@ class Fixture:
             )
 
 
-def run_checker(root):
+def run_checker(root, *extra_args, docs_dir=None):
+    docs = pathlib.Path(docs_dir) if docs_dir is not None else pathlib.Path(root)
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--spec-dir", str(pathlib.Path(root) / "specs"),
-         "--docs-dir", str(root)],
+         "--docs-dir", str(docs), *extra_args],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
     )
+
+
+def _ddl_table(name):
+    return (
+        f"CREATE TABLE `{name}` (\n"
+        "  `id` CHAR(36) NOT NULL,\n"
+        "  `created_at` DATETIME(3) NOT NULL,\n"
+        "  `updated_at` DATETIME(3) NOT NULL,\n"
+        "  PRIMARY KEY (`id`)\n"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n"
+    )
+
+
+def expand_spec_only_ddl(fx):
+    """Give the synthetic fixture the frozen 53/15 DDL table counts."""
+    shop = "".join(_ddl_table(f"biz_table_{i:02d}") for i in range(1, 54))
+    agent = "".join(_ddl_table(f"agent_table_{i:02d}") for i in range(1, 16))
+    (fx.spec / "db" / "shopops.draft.sql").write_text(shop, encoding="utf-8")
+    (fx.spec / "db" / "shopops_agent.draft.sql").write_text(agent, encoding="utf-8")
 
 
 class CheckContractsGoldenTest(unittest.TestCase):
@@ -628,6 +658,97 @@ class CheckContractsGoldenTest(unittest.TestCase):
         self.assertIn("[FAIL] j.1", proc.stdout)
         self.assertIn("[FAIL] k.1", proc.stdout)
         self.assertIn("missing", proc.stdout)
+
+
+class CheckContractsSpecOnlyTest(unittest.TestCase):
+    """Public CI mode: no internal PRD/IMP documents required."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.fx = Fixture(self.root)
+        expand_spec_only_ddl(self.fx)
+        self.empty_docs = self.root / "empty_docs"
+        self.empty_docs.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def load_json(self, rel):
+        return json.loads((self.fx.spec / rel).read_text(encoding="utf-8"))
+
+    def save_json(self, rel, obj):
+        p = self.fx.spec / rel
+        p.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def run_spec_only(self, docs_dir=None):
+        return run_checker(
+            self.root,
+            "--spec-only",
+            docs_dir=docs_dir if docs_dir is not None else self.empty_docs,
+        )
+
+    def assert_spec_fails(self, cid, docs_dir=None):
+        proc = self.run_spec_only(docs_dir)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(f"[FAIL] {cid}", proc.stdout, proc.stdout)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertNotIn("Traceback", proc.stdout)
+        return proc
+
+    def test_spec_only_passes_without_prd_imp_documents(self):
+        proc = self.run_spec_only(self.empty_docs)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("RESULT: PASS", proc.stdout)
+        self.assertNotIn("[FAIL]", proc.stdout)
+        self.assertNotIn("missing document", proc.stdout)
+        self.assertIn("[PASS] k.1 ADR 编号唯一且 0001–0016 齐全（16 篇）", proc.stdout)
+
+    def test_spec_only_tool_system_field_fails(self):
+        d = self.load_json(f"tools/{TOOLS[0]}.json")
+        d["input_schema"]["properties"]["store_id"] = {"type": "string"}
+        self.save_json(f"tools/{TOOLS[0]}.json", d)
+        self.assert_spec_fails("f.4")
+
+    def test_spec_only_action_mode_mismatch_fails(self):
+        d = self.load_json("actions/action-registry.json")
+        for a in d["actions"]:
+            if a["mode"] == "APPROVAL":
+                a["mode"] = "CONFIRMATION"
+                a["human_direct_allowed"] = True
+                break
+        self.save_json("actions/action-registry.json", d)
+        self.assert_spec_fails("e.2")
+
+    def test_spec_only_ddl_cross_database_table_fails(self):
+        p = self.fx.spec / "db" / "shopops_agent.draft.sql"
+        text = p.read_text(encoding="utf-8").replace("agent_table_01", "biz_table_01", 1)
+        p.write_text(text, encoding="utf-8")
+        proc = self.assert_spec_fails("h.3")
+        self.assertIn("[PASS] h.1", proc.stdout)
+        self.assertIn("[PASS] h.2", proc.stdout)
+
+    def test_spec_only_ddl_missing_updated_at_fails(self):
+        p = self.fx.spec / "db" / "shopops.draft.sql"
+        text = p.read_text(encoding="utf-8").replace("  `updated_at` DATETIME(3) NOT NULL,\n", "", 1)
+        p.write_text(text, encoding="utf-8")
+        self.assert_spec_fails("h.1")
+
+    def test_spec_only_matrix_duplicate_fails(self):
+        p = self.fx.spec / "acceptance-matrix" / "global.csv"
+        with p.open("a", encoding="utf-8", newline="") as f:
+            f.write("G-01,PRD §6.1,IMP §7,table_a,POST /api/ops/test,N/A,Test,T24,dup\n")
+        self.assert_spec_fails("j.3")
+
+    def test_spec_only_missing_adr_fails_with_fixture_docs(self):
+        (self.fx.docs_adr / "0016-fixture.md").unlink()
+        self.assert_spec_fails("k.1", docs_dir=self.root)
+
+    def test_spec_only_config_duplicate_key_fails(self):
+        d = self.load_json("config/config-defaults.json")
+        d["keys"].append({"key": "cfg_a", "default": 2, "source_clause": "§1.11"})
+        self.save_json("config/config-defaults.json", d)
+        self.assert_spec_fails("i.1")
 
 
 if __name__ == "__main__":

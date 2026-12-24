@@ -17,8 +17,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Validate contract baseline (T00)
-        run: python scripts/check-contracts
+      - name: Validate contract baseline (spec-only for public CI)
+        run: python scripts/check-contracts --spec-only
       - name: Validate Nginx /api/internal isolation
         run: python scripts/check-nginx-isolation
       - name: Prepare placeholder env for compose config
