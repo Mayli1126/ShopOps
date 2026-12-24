@@ -221,3 +221,71 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ===== ShopOps project additions =====
+
+# Local tool metadata
+.workbuddy/
+
+# Environment and secrets (keep .env.example only)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+secrets/
+secret/
+application-local.yml
+application-local.yaml
+application-prod.yml
+application-prod.yaml
+
+# Local runtime data, uploads, model cache
+data/
+uploads/
+logs/
+*.log
+*.db
+*.sqlite
+*.sqlite3
+.model_cache/
+models_cache/
+huggingface/
+qdrant_storage/
+
+# Java / Maven / Gradle
+backend-java/target/
+target/
+*.class
+*.jar
+*.war
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+.pnpm-store/
+*.tsbuildinfo
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Coverage / test artifacts
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+
+# Internal project documents (kept local only, not published)
+/ShopOps*.md
+/_archive/
