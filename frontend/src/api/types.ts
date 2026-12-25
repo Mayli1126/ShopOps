@@ -1,0 +1,20 @@
+import type { components as AgentComponents } from './generated/agent';
+import type { components as JavaComponents } from './generated/java';
+
+export type AuthTokens = JavaComponents['schemas']['AuthTokens'];
+export type MeResult = JavaComponents['schemas']['MeResult'];
+export type Store = JavaComponents['schemas']['Store'];
+export type StoreMember = JavaComponents['schemas']['StoreMember'];
+export type PageData<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
+export type RunStatus = AgentComponents['schemas']['RunStatus'];
+export type RunEventType = AgentComponents['schemas']['RunEventType'];
+export type RunDetail = AgentComponents['schemas']['RunDetail'];
+export type RunSseEvent = Omit<AgentComponents['schemas']['RunSseEvent'], 'payload'> & {
+  payload: Record<string, unknown>;
+};

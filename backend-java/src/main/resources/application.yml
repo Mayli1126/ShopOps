@@ -56,6 +56,15 @@ springdoc:
 shopops:
   cors:
     allowed-origins: ${CORS_ALLOW_ORIGINS:http://localhost}
+  seed:
+    version: ${SHOPOPS_SEED_VERSION:t05-base-v1}
+    random-seed: ${SHOPOPS_SEED_RANDOM_SEED:20261225}
+    store-count: ${SHOPOPS_SEED_STORE_COUNT:3}
+    products-per-store: ${SHOPOPS_SEED_PRODUCTS_PER_STORE:100}
+    min-skus-per-product: ${SHOPOPS_SEED_MIN_SKUS_PER_PRODUCT:1}
+    max-skus-per-product: ${SHOPOPS_SEED_MAX_SKUS_PER_PRODUCT:5}
+    bcrypt-cost: ${SHOPOPS_SEED_BCRYPT_COST:12}
+    password: ${SHOPOPS_SEED_PASSWORD:}
 
 logging:
   level:

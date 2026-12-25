@@ -1,0 +1,97 @@
+import { useState } from 'react';
+import { Alert, Button, Form, Input, Typography } from 'antd';
+import { LockOutlined, UserOutlined } from '@ant-design/icons';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { isApiError, type ApiError } from '@/api/errors';
+import { useAuthStore } from '@/auth/authStore';
+import { safeNextPath } from '@/components/guards/RequireAuth';
+
+interface LoginFormValues {
+  username: string;
+  password: string;
+}
+
+function loginErrorMessage(error: ApiError): string {
+  if (error.code === 'UNAUTHORIZED') return '用户名或密码错误，请检查后重试';
+  return error.userMessage;
+}
+
+export function LoginPage() {
+  const login = useAuthStore((state) => state.login);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const params = new URLSearchParams(location.search);
+  const next = safeNextPath(params.get('next'));
+  const initialUsername = params.get('username') ?? '';
+
+  const handleFinish = async (values: LoginFormValues) => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      await login(values.username.trim(), values.password);
+      navigate(next, { replace: true });
+    } catch (caught) {
+      if (isApiError(caught)) {
+        setError(caught);
+      } else {
+        setError(null);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div>
+      <Typography.Title level={3}>登录</Typography.Title>
+      <Typography.Paragraph type="secondary">
+        T06 接入认证接口前，本页仅完成真实表单与错误态验证，不伪造登录成功。
+      </Typography.Paragraph>
+      {error ? (
+        <Alert
+          type="error"
+          showIcon
+          data-testid="login-error"
+          message="登录失败"
+          description={loginErrorMessage(error)}
+          style={{ marginBottom: 16 }}
+        />
+      ) : null}
+      <Form<LoginFormValues>
+        layout="vertical"
+        initialValues={{ username: initialUsername }}
+        onFinish={handleFinish}
+        disabled={submitting}
+        requiredMark={false}
+      >
+        <Form.Item
+          label="用户名"
+          name="username"
+          rules={[
+            { required: true, message: '请输入用户名' },
+            { whitespace: true, message: '用户名不能只有空格' },
+          ]}
+        >
+          <Input prefix={<UserOutlined />} autoComplete="username" placeholder="请输入用户名" />
+        </Form.Item>
+        <Form.Item
+          label="密码"
+          name="password"
+          rules={[{ required: true, message: '请输入密码' }]}
+        >
+          <Input.Password prefix={<LockOutlined />} autoComplete="current-password" placeholder="请输入密码" />
+        </Form.Item>
+        <Form.Item>
+          <Button type="primary" htmlType="submit" loading={submitting} disabled={submitting} block>
+            登录
+          </Button>
+        </Form.Item>
+      </Form>
+      <Typography.Text type="secondary">
+        还没有账号？<Link to="/register">去注册</Link>
+      </Typography.Text>
+    </div>
+  );
+}

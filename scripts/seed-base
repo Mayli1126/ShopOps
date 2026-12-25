@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# T05: run deterministic base seed inside the Compose environment.
+# Usage (from repository root):
+#   SHOPOPS_SEED_PASSWORD='<local secret>' scripts/seed-base
+# The password is passed via the host environment and never written to logs/files.
+# Prerequisite: core services built/started (docker compose --profile core up -d --build).
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if [ -z "${SHOPOPS_SEED_PASSWORD:-}" ]; then
+  echo "ERROR: SHOPOPS_SEED_PASSWORD is required. Export it in your shell (never commit it)." >&2
+  exit 1
+fi
+
+PASSWORD_LOWER="$(printf '%s' "${SHOPOPS_SEED_PASSWORD}" | tr '[:upper:]' '[:lower:]')"
+case "${PASSWORD_LOWER}" in
+  change-me*|replace-me*)
+    echo "ERROR: SHOPOPS_SEED_PASSWORD is still a placeholder value; set a local non-placeholder password." >&2
+    exit 1
+    ;;
+esac
+
+ENV_ARGS=(-e SHOPOPS_SEED_PASSWORD)
+for var in SHOPOPS_ENV \
+  SHOPOPS_SEED_VERSION \
+  SHOPOPS_SEED_RANDOM_SEED \
+  SHOPOPS_SEED_STORE_COUNT \
+  SHOPOPS_SEED_PRODUCTS_PER_STORE \
+  SHOPOPS_SEED_MIN_SKUS_PER_PRODUCT \
+  SHOPOPS_SEED_MAX_SKUS_PER_PRODUCT \
+  SHOPOPS_SEED_BCRYPT_COST; do
+  if [ -n "${!var:-}" ]; then
+    ENV_ARGS+=(-e "${var}")
+  fi
+done
+
+if ! docker compose --profile core ps --status running --services 2>/dev/null | grep -qx "mysql"; then
+  echo "INFO: mysql service is not running; docker compose run will start required dependencies." >&2
+fi
+
+exec docker compose --profile core run --rm -T "${ENV_ARGS[@]}" backend-java --seed

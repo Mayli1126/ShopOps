@@ -1,0 +1,135 @@
+import type { RouteAccess, StoreRole } from '@/types';
+
+export type RouteGroup = 'auth' | 'mall' | 'consumer' | 'ops';
+
+export interface RouteSpec {
+  path: string;
+  title: string;
+  description: string;
+  group: RouteGroup;
+  access: RouteAccess;
+  nav?: boolean;
+  navGroup?: string;
+}
+
+const ALL_STORE_ROLES: StoreRole[] = ['STORE_ADMIN', 'OPS', 'CS', 'APPROVER'];
+const OPS_READ_ROLES: StoreRole[] = ['STORE_ADMIN', 'OPS', 'APPROVER'];
+const AUDIT_ROLES: StoreRole[] = ['STORE_ADMIN', 'OPS', 'APPROVER'];
+const STORE_ACCESS: RouteAccess = { kind: 'store', roles: ALL_STORE_ROLES };
+const OPS_READ_ACCESS: RouteAccess = { kind: 'store', roles: OPS_READ_ROLES };
+const AUDIT_ACCESS: RouteAccess = { kind: 'store', roles: AUDIT_ROLES };
+const STORE_OR_PLATFORM_ACCESS: RouteAccess = {
+  kind: 'storeOrPlatform',
+  storeRoles: ALL_STORE_ROLES,
+};
+const PLATFORM_ACCESS: RouteAccess = { kind: 'platform' };
+
+function authRoute(path: string, title: string, description: string): RouteSpec {
+  return { path, title, description, group: 'auth', access: { kind: 'public' } };
+}
+
+function mallRoute(path: string, title: string, description: string): RouteSpec {
+  return { path, title, description, group: 'mall', access: { kind: 'public' }, nav: true, navGroup: '商城' };
+}
+
+function consumerRoute(path: string, title: string, description: string): RouteSpec {
+  return {
+    path,
+    title,
+    description,
+    group: 'consumer',
+    access: { kind: 'authenticated' },
+    nav: false,
+  };
+}
+
+function opsRoute(
+  path: string,
+  title: string,
+  description: string,
+  access: RouteAccess,
+  nav = false,
+  navGroup?: string,
+): RouteSpec {
+  return { path, title, description, group: 'ops', access, nav, navGroup };
+}
+
+export const routeSpecs: RouteSpec[] = [
+  // Public auth
+  authRoute('/login', '登录', '使用 ShopOps 账号登录，支持登录失败与限流提示以及登录后回跳。'),
+  authRoute('/register', '注册', '注册消费者账号；注册成功后返回登录页，不自动伪造登录态。'),
+
+  // Public mall
+  mallRoute('/', 'ShopOps 商城', '商城首页骨架，展示入口与后续已上架商品接入位置。'),
+  mallRoute('/category/:categoryId', '商品分类', '分类商品浏览页骨架，待接入分类与已上架商品接口。'),
+  mallRoute('/search', '商品搜索', '商品搜索页骨架，待接入搜索与筛选接口。'),
+  mallRoute('/products/:id', '商品详情', '商品详情页骨架，待接入价格、库存、版本与上下架状态。'),
+  mallRoute('/flash-sales', '秒杀活动', '秒杀活动列表骨架，待接入活动状态、剩余与时间。'),
+  mallRoute('/flash-sales/:activityId', '秒杀详情', '秒杀活动详情与抢购入口骨架，待接入限购与库存状态。'),
+  mallRoute('/coupons', '优惠券', '优惠券中心骨架，待接入券门槛、有效期与领取状态。'),
+
+  // Consumer
+  consumerRoute('/cart', '购物车', '购物车骨架，待接入单店铺购物车与失效商品提示。'),
+  consumerRoute('/checkout', '结算', '结算页骨架，金额、优惠与运费以后端响应为准。'),
+  consumerRoute('/addresses', '收货地址', '收货地址管理骨架，待接入地址接口。'),
+  consumerRoute('/orders', '我的订单', '消费者订单列表骨架，待接入本人订单数据。'),
+  consumerRoute('/orders/:id', '订单详情', '订单详情骨架，待接入支付、物流、退款与评价状态。'),
+  consumerRoute('/my-coupons', '我的优惠券', '我的优惠券骨架，待接入领取与核销状态。'),
+  consumerRoute('/notifications', '消息通知', '消费者通知列表骨架，待接入通知接口。'),
+  consumerRoute('/support', '客服支持', '客服工单列表骨架，待接入工单与消息。'),
+  consumerRoute('/support/:ticketId', '客服工单', '客服工单详情骨架，待接入消息、引用与转人工状态。'),
+
+  // Ops overview and product/inventory
+  opsRoute('/ops', '运营概览', '运营端工作台骨架，展示当前店铺上下文，不展示伪造指标。', STORE_ACCESS, true, '概览'),
+  opsRoute('/ops/products', '商品管理', '商品列表骨架，待接入版本、合规与审批状态。', OPS_READ_ACCESS, true, '商品与库存'),
+  opsRoute('/ops/products/:id', '商品详情', '商品详情与版本/合规骨架，待接入商品接口。', OPS_READ_ACCESS, false, '商品与库存'),
+  opsRoute('/ops/inventory', '库存管理', '库存与流水骨架，待接入库存接口。', OPS_READ_ACCESS, true, '商品与库存'),
+  opsRoute('/ops/inventory/alerts', '库存预警', '库存预警列表骨架，待接入预警规则数据。', OPS_READ_ACCESS, true, '商品与库存'),
+  opsRoute('/ops/purchase-orders', '采购单', '采购单与到货骨架，待接入采购接口。', OPS_READ_ACCESS, true, '商品与库存'),
+
+  // Ops orders/refunds/support
+  opsRoute('/ops/orders', '订单管理', '运营订单列表骨架，待接入订单、支付与物流信息。', STORE_ACCESS, true, '订单与售后'),
+  opsRoute('/ops/orders/:id', '订单详情', '运营订单详情骨架，待接入发货与售后操作。', STORE_ACCESS, false, '订单与售后'),
+  opsRoute('/ops/refunds', '退款与退货', '退款/退货列表骨架，待接入审批、物流与质检状态。', STORE_ACCESS, true, '订单与售后'),
+  opsRoute('/ops/refunds/:id', '退款详情', '退款/退货详情骨架，禁止将审批中误显示为已退款。', STORE_ACCESS, false, '订单与售后'),
+  opsRoute('/ops/support', '客服工单', '运营客服工单列表骨架，待接入工单接口。', STORE_ACCESS, true, '订单与售后'),
+  opsRoute('/ops/support/:ticketId', '客服工单详情', '运营工单详情骨架，待接入回复、引用与转人工。', STORE_ACCESS, false, '订单与售后'),
+
+  // Ops ads/anomalies/marketing
+  opsRoute('/ops/ads', '广告分析', '广告活动与指标骨架，页面需注明模拟数据口径。', OPS_READ_ACCESS, true, '营销与异常'),
+  opsRoute('/ops/ads/imports', '广告导入', '广告 CSV 导入与校验错误骨架，待接入导入任务。', OPS_READ_ACCESS, true, '营销与异常'),
+  opsRoute('/ops/anomalies', '订单异常', '异常工单列表骨架，待接入异常与证据数据。', OPS_READ_ACCESS, true, '营销与异常'),
+  opsRoute('/ops/anomalies/:id', '异常详情', '异常详情计划/审批/验证骨架，待接入真实接口。', OPS_READ_ACCESS, false, '营销与异常'),
+  opsRoute('/ops/flash-sales', '秒杀管理', '秒杀活动管理骨架，待接入草稿、审批与统计数据。', OPS_READ_ACCESS, true, '营销与异常'),
+  opsRoute('/ops/flash-sales/:id', '秒杀详情', '秒杀活动详情骨架，待接入活动状态与审批操作。', OPS_READ_ACCESS, false, '营销与异常'),
+  opsRoute('/ops/coupons', '优惠券管理', '优惠券管理骨架，待接入券模板与发行状态。', OPS_READ_ACCESS, true, '营销与异常'),
+  opsRoute('/ops/coupons/:id', '优惠券详情', '优惠券详情骨架，待接入券规则与审批操作。', OPS_READ_ACCESS, false, '营销与异常'),
+
+  // Ops approvals/audit/notifications
+  opsRoute('/ops/approvals', '审批与确认', '审批/确认列表骨架，仅展示入口，不伪造审批结果。', STORE_ACCESS, true, '审批与审计'),
+  opsRoute('/ops/approvals/:id', '审批详情', '审批/确认卡片骨架；STORE_ADMIN 与 APPROVER 可审批（均排除申请人自审），平台管理员不显示业务审批操作。', STORE_ACCESS, false, '审批与审计'),
+  opsRoute('/ops/audit-logs', '审计日志', '审计查询骨架，待接入审计接口。', AUDIT_ACCESS, true, '审批与审计'),
+  opsRoute('/ops/notifications', '内部通知', '店铺内部通知骨架，待接入通知接口。', STORE_ACCESS, true, '审批与审计'),
+
+  // Ops agent/observability/eval
+  opsRoute('/ops/agent', 'Agent 任务', 'Agent 任务创建与列表骨架，待接入 Run/SSE 流程。', STORE_ACCESS, true, 'Agent 与观测'),
+  opsRoute('/ops/agent/runs/:runId', 'Agent 任务详情', 'Agent Run 详情骨架，SSE 客户端已就绪，待接入真实事件流。', STORE_ACCESS, false, 'Agent 与观测'),
+  opsRoute('/ops/traces', 'Trace 查询', 'Trace 查询骨架，平台管理员与店铺成员按权限范围查看。', STORE_OR_PLATFORM_ACCESS, true, 'Agent 与观测'),
+  opsRoute('/ops/traces/:traceId', 'Trace 详情', 'Trace 详情骨架，待接入脱敏后的模型/工具/审批轨迹。', STORE_OR_PLATFORM_ACCESS, false, 'Agent 与观测'),
+  opsRoute('/ops/eval', '评测', '评测批次与报告骨架，仅 PLATFORM_ADMIN 可访问。', PLATFORM_ACCESS, true, 'Agent 与观测'),
+
+  // Ops knowledge/memory/store/member
+  opsRoute('/ops/knowledge', '知识库', '知识文档版本与发布/重建骨架，待接入知识接口。', STORE_OR_PLATFORM_ACCESS, true, '知识与管理'),
+  opsRoute('/ops/memories', '长期记忆', '长期记忆查看/修改/删除骨架，待接入记忆接口。', STORE_ACCESS, true, '知识与管理'),
+  opsRoute('/ops/stores', '店铺管理', '店铺信息与管理骨架；STORE_ADMIN 拥有全部管理权限，其余店铺角色只读，平台管理员不进入店铺管理。', STORE_ACCESS, true, '知识与管理'),
+  opsRoute('/ops/members', '成员管理', '店铺成员与角色骨架；成员/配置管理仅 STORE_ADMIN 可执行，其余店铺角色只读，平台管理员不进入店铺管理。', STORE_ACCESS, true, '知识与管理'),
+];
+
+export const MALL_ROUTE_SPECS = routeSpecs.filter((spec) => spec.group === 'mall');
+export const CONSUMER_ROUTE_SPECS = routeSpecs.filter((spec) => spec.group === 'consumer');
+export const OPS_ROUTE_SPECS = routeSpecs.filter((spec) => spec.group === 'ops');
+export const AUTH_ROUTE_SPECS = routeSpecs.filter((spec) => spec.group === 'auth');
+
+export function findRouteSpec(path: string): RouteSpec | undefined {
+  return routeSpecs.find((spec) => spec.path === path);
+}

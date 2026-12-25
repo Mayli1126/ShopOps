@@ -1,0 +1,79 @@
+import type { ReactNode } from 'react';
+import type { RouteObject } from 'react-router-dom';
+import { AUTH_ROUTE_SPECS, CONSUMER_ROUTE_SPECS, MALL_ROUTE_SPECS, OPS_ROUTE_SPECS, type RouteSpec } from './routeConfig';
+import { AppShell } from '@/layouts/AppShell';
+import { AuthLayout } from '@/layouts/AuthLayout';
+import { MallLayout } from '@/layouts/MallLayout';
+import { LoginPage } from '@/pages/auth/LoginPage';
+import { RegisterPage } from '@/pages/auth/RegisterPage';
+import { NotFoundPage } from '@/pages/common/NotFoundPage';
+import { PlaceholderPage } from '@/pages/common/PlaceholderPage';
+import { MallHomePage } from '@/pages/mall/MallHomePage';
+import { AgentRunPlaceholderPage } from '@/pages/ops/AgentRunPlaceholderPage';
+import { OpsDashboardPage } from '@/pages/ops/OpsDashboardPage';
+import { PublicOnly } from '@/components/guards/PublicOnly';
+import { RequireAccess } from '@/components/guards/RequireAccess';
+import { RequireAuth } from '@/components/guards/RequireAuth';
+
+function pageForSpec(spec: RouteSpec): ReactNode {
+  if (spec.path === '/') return <MallHomePage />;
+  if (spec.path === '/ops') return <OpsDashboardPage />;
+  if (spec.path === '/ops/agent/runs/:runId') return <AgentRunPlaceholderPage />;
+  return <PlaceholderPage route={spec} />;
+}
+
+const mallChildren: RouteObject[] = [
+  ...MALL_ROUTE_SPECS.map((spec): RouteObject =>
+    spec.path === '/'
+      ? { index: true, element: pageForSpec(spec) }
+      : { path: spec.path.replace(/^\//, ''), element: pageForSpec(spec) },
+  ),
+  ...CONSUMER_ROUTE_SPECS.map((spec): RouteObject => ({
+    path: spec.path.replace(/^\//, ''),
+    element: <RequireAuth>{pageForSpec(spec)}</RequireAuth>,
+  })),
+  { path: '*', element: <NotFoundPage /> },
+];
+
+const opsChildren: RouteObject[] = [
+  ...OPS_ROUTE_SPECS.map((spec): RouteObject => {
+    const relative = spec.path === '/ops' ? '' : spec.path.replace(/^\/ops\//, '');
+    const element = (
+      <RequireAccess access={spec.access}>{pageForSpec(spec)}</RequireAccess>
+    );
+    return spec.path === '/ops'
+      ? { index: true, element }
+      : { path: relative, element };
+  }),
+  { path: '*', element: <NotFoundPage /> },
+];
+
+const authElements: Record<string, ReactNode> = {
+  '/login': <LoginPage />,
+  '/register': <RegisterPage />,
+};
+
+export const routeObjects: RouteObject[] = [
+  ...AUTH_ROUTE_SPECS.map((spec): RouteObject => ({
+    path: spec.path,
+    element: (
+      <PublicOnly>
+        <AuthLayout>{authElements[spec.path]}</AuthLayout>
+      </PublicOnly>
+    ),
+  })),
+  {
+    element: <MallLayout />,
+    children: mallChildren,
+  },
+  {
+    path: '/ops',
+    element: (
+      <RequireAuth>
+        <AppShell />
+      </RequireAuth>
+    ),
+    children: opsChildren,
+  },
+  { path: '*', element: <NotFoundPage /> },
+];

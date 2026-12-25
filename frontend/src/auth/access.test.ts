@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest';
+import { routeSpecs } from '@/app/routeConfig';
+import {
+  canAccess,
+  canDecideApproval,
+  canManageStoreMembers,
+  canWriteStoreBusiness,
+  type AccessContext,
+} from './access';
+
+const storeAdminContext: AccessContext = {
+  authenticated: true,
+  platformRole: 'NONE',
+  stores: [{ storeId: 'store-1', name: '演示店铺', role: 'STORE_ADMIN' }],
+  selectedStoreId: 'store-1',
+};
+
+const platformAdminContext: AccessContext = {
+  authenticated: true,
+  platformRole: 'PLATFORM_ADMIN',
+  stores: [],
+  selectedStoreId: null,
+};
+
+describe('D16 store owner permissions', () => {
+  it('allows STORE_ADMIN to access every store ops route except platform-only eval', () => {
+    const opsRoutes = routeSpecs.filter((spec) => spec.group === 'ops');
+    for (const spec of opsRoutes) {
+      const allowed = canAccess(spec.access, storeAdminContext);
+      if (spec.path === '/ops/eval') {
+        expect(allowed, spec.path).toBe(false);
+      } else {
+        expect(allowed, spec.path).toBe(true);
+      }
+    }
+  });
+
+  it('keeps platform admin away from store ops pages and approvals', () => {
+    expect(canAccess({ kind: 'platform' }, platformAdminContext)).toBe(true);
+    for (const path of ['/ops', '/ops/products', '/ops/approvals', '/ops/support', '/ops/stores', '/ops/members']) {
+      const spec = routeSpecs.find((item) => item.path === path);
+      expect(spec, path).toBeDefined();
+      expect(canAccess(spec!.access, platformAdminContext), path).toBe(false);
+    }
+    const traces = routeSpecs.find((item) => item.path === '/ops/traces');
+    expect(canAccess(traces!.access, platformAdminContext)).toBe(true);
+  });
+
+  it('allows STORE_ADMIN or APPROVER to approve only when not the requester', () => {
+    expect(
+      canDecideApproval({
+        mode: 'APPROVAL',
+        storeRole: 'STORE_ADMIN',
+        platformRole: 'NONE',
+        requesterUserId: 'requester-1',
+        currentUserId: 'owner-1',
+      }),
+    ).toBe(true);
+    expect(
+      canDecideApproval({
+        mode: 'APPROVAL',
+        storeRole: 'STORE_ADMIN',
+        platformRole: 'NONE',
+        requesterUserId: 'same-user',
+        currentUserId: 'same-user',
+      }),
+    ).toBe(false);
+    expect(
+      canDecideApproval({
+        mode: 'APPROVAL',
+        storeRole: 'APPROVER',
+        platformRole: 'NONE',
+        requesterUserId: 'requester-1',
+        currentUserId: 'approver-1',
+      }),
+    ).toBe(true);
+    expect(
+      canDecideApproval({
+        mode: 'APPROVAL',
+        storeRole: 'APPROVER',
+        platformRole: 'NONE',
+        requesterUserId: 'same-user',
+        currentUserId: 'same-user',
+      }),
+    ).toBe(false);
+    expect(
+      canDecideApproval({
+        mode: 'APPROVAL',
+        storeRole: 'OPS',
+        platformRole: 'NONE',
+        requesterUserId: 'requester-1',
+        currentUserId: 'ops-1',
+      }),
+    ).toBe(false);
+  });
+
+  it('never allows platform admin business approval even with a store role', () => {
+    expect(
+      canDecideApproval({
+        mode: 'APPROVAL',
+        storeRole: 'STORE_ADMIN',
+        platformRole: 'PLATFORM_ADMIN',
+        requesterUserId: 'requester-1',
+        currentUserId: 'admin-1',
+      }),
+    ).toBe(false);
+    expect(
+      canDecideApproval({
+        mode: 'CONFIRMATION',
+        storeRole: 'STORE_ADMIN',
+        platformRole: 'PLATFORM_ADMIN',
+        requesterUserId: 'requester-1',
+        currentUserId: 'admin-1',
+      }),
+    ).toBe(false);
+  });
+
+  it('handles CONFIRMATION for STORE_ADMIN, requester and action-specific roles', () => {
+    expect(
+      canDecideApproval({ mode: 'CONFIRMATION', storeRole: 'STORE_ADMIN' }),
+    ).toBe(true);
+    expect(
+      canDecideApproval({
+        mode: 'CONFIRMATION',
+        storeRole: 'OPS',
+        requesterUserId: 'ops-1',
+        currentUserId: 'ops-1',
+      }),
+    ).toBe(true);
+    expect(
+      canDecideApproval({
+        mode: 'CONFIRMATION',
+        storeRole: 'OPS',
+        requesterUserId: 'agent-user',
+        currentUserId: 'ops-1',
+      }),
+    ).toBe(false);
+    expect(
+      canDecideApproval({
+        mode: 'CONFIRMATION',
+        storeRole: 'OPS',
+        requesterUserId: 'agent-user',
+        currentUserId: 'ops-1',
+        allowedRoles: ['OPS'],
+      }),
+    ).toBe(true);
+  });
+
+  it('restricts member management and store business writes to STORE_ADMIN when no job role is allowed', () => {
+    expect(canManageStoreMembers('STORE_ADMIN', 'NONE')).toBe(true);
+    expect(canManageStoreMembers('OPS', 'NONE')).toBe(false);
+    expect(canManageStoreMembers('STORE_ADMIN', 'PLATFORM_ADMIN')).toBe(false);
+    expect(canWriteStoreBusiness('STORE_ADMIN', 'NONE')).toBe(true);
+    expect(canWriteStoreBusiness('OPS', 'NONE')).toBe(false);
+    expect(canWriteStoreBusiness('OPS', 'NONE', ['OPS'])).toBe(true);
+    expect(canWriteStoreBusiness('STORE_ADMIN', 'PLATFORM_ADMIN')).toBe(false);
+  });
+});

@@ -1,0 +1,41 @@
+{
+  "catalog_version": "t05-cat-v1",
+  "description": "ShopOps T05 synthetic platform category taxonomy (6 roots, 24 leaves). Authoritative generator reference; persisted to categories table.",
+  "categories": [
+    {"key": "DIGITAL", "name": "数码电器", "parent_key": null, "sort_no": 10},
+    {"key": "DIGITAL_PHONE", "name": "手机通讯", "parent_key": "DIGITAL", "sort_no": 11},
+    {"key": "DIGITAL_COMPUTER", "name": "电脑办公", "parent_key": "DIGITAL", "sort_no": 12},
+    {"key": "DIGITAL_AUDIO", "name": "影音智能", "parent_key": "DIGITAL", "sort_no": 13},
+    {"key": "DIGITAL_APPLIANCE", "name": "生活电器", "parent_key": "DIGITAL", "sort_no": 14},
+
+    {"key": "HOME", "name": "家居生活", "parent_key": null, "sort_no": 20},
+    {"key": "HOME_FURNITURE", "name": "家具家装", "parent_key": "HOME", "sort_no": 21},
+    {"key": "HOME_KITCHEN", "name": "厨房餐饮", "parent_key": "HOME", "sort_no": 22},
+    {"key": "HOME_CLEANING", "name": "收纳清洁", "parent_key": "HOME", "sort_no": 23},
+    {"key": "HOME_TEXTILE", "name": "家纺照明", "parent_key": "HOME", "sort_no": 24},
+
+    {"key": "FASHION", "name": "服饰鞋包", "parent_key": null, "sort_no": 30},
+    {"key": "FASHION_MENSWEAR", "name": "男装", "parent_key": "FASHION", "sort_no": 31},
+    {"key": "FASHION_WOMENSWEAR", "name": "女装", "parent_key": "FASHION", "sort_no": 32},
+    {"key": "FASHION_SHOES", "name": "鞋靴", "parent_key": "FASHION", "sort_no": 33},
+    {"key": "FASHION_BAGS", "name": "箱包配饰", "parent_key": "FASHION", "sort_no": 34},
+
+    {"key": "BEAUTY", "name": "美妆个护", "parent_key": null, "sort_no": 40},
+    {"key": "BEAUTY_SKINCARE", "name": "护肤", "parent_key": "BEAUTY", "sort_no": 41},
+    {"key": "BEAUTY_MAKEUP", "name": "彩妆", "parent_key": "BEAUTY", "sort_no": 42},
+    {"key": "BEAUTY_FRAGRANCE", "name": "香氛", "parent_key": "BEAUTY", "sort_no": 43},
+    {"key": "BEAUTY_PERSONAL_CARE", "name": "洗护", "parent_key": "BEAUTY", "sort_no": 44},
+
+    {"key": "FOOD", "name": "食品饮料", "parent_key": null, "sort_no": 50},
+    {"key": "FOOD_SNACKS", "name": "休闲零食", "parent_key": "FOOD", "sort_no": 51},
+    {"key": "FOOD_DRINKS", "name": "饮料冲调", "parent_key": "FOOD", "sort_no": 52},
+    {"key": "FOOD_GROCERY", "name": "粮油调味", "parent_key": "FOOD", "sort_no": 53},
+    {"key": "FOOD_FRESH", "name": "生鲜果蔬", "parent_key": "FOOD", "sort_no": 54},
+
+    {"key": "SPORTS", "name": "运动户外", "parent_key": null, "sort_no": 60},
+    {"key": "SPORTS_APPAREL", "name": "运动服饰", "parent_key": "SPORTS", "sort_no": 61},
+    {"key": "SPORTS_FITNESS", "name": "健身器材", "parent_key": "SPORTS", "sort_no": 62},
+    {"key": "SPORTS_OUTDOOR", "name": "户外装备", "parent_key": "SPORTS", "sort_no": 63},
+    {"key": "SPORTS_CYCLING", "name": "骑行配件", "parent_key": "SPORTS", "sort_no": 64}
+  ]
+}
