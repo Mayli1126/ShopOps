@@ -188,8 +188,8 @@
         "tags": [
           "auth"
         ],
-        "summary": "登录并获取 access/refresh token",
-        "description": "登录并获取 access/refresh token",
+        "summary": "登录并获取 access token（refresh token 通过 HttpOnly Cookie 下发）",
+        "description": "登录成功后响应体只返回 access_token/token_type/expires_in；refresh token 由 Set-Cookie 写入 HttpOnly、SameSite=Lax、Path=/api/auth 的 Cookie（生产 Secure），响应体不返回 refresh_token。",
         "security": [],
         "parameters": [],
         "responses": {
@@ -211,6 +211,14 @@
                       }
                     }
                   ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "Refresh token cookie: HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=604800; Secure in production. The refresh token is never returned in the response body.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -297,9 +305,13 @@
         "tags": [
           "auth"
         ],
-        "summary": "轮换刷新令牌",
-        "description": "轮换刷新令牌",
-        "security": [],
+        "summary": "轮换刷新令牌（依赖 HttpOnly Cookie）",
+        "description": "从 HttpOnly Cookie `shopops_refresh_token` 读取 refresh token 并轮换；成功后 Set-Cookie 下发新 refresh token，响应体只返回新的 access_token/token_type/expires_in；旧 refresh token 立即失效。无效/撤销/过期/缺失 Cookie 返回 UNAUTHORIZED。校验同源 Origin/Referer 防 CSRF。",
+        "security": [
+          {
+            "refreshCookie": []
+          }
+        ],
         "parameters": [],
         "responses": {
           "200": {
@@ -320,6 +332,14 @@
                       }
                     }
                   ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "Refresh token cookie: HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=604800; Secure in production. The refresh token is never returned in the response body.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -374,26 +394,7 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": false,
-        "x-sort-whitelist": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "refresh_token": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "refresh_token"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        }
+        "x-sort-whitelist": []
       }
     },
     "/api/auth/logout": {
@@ -402,8 +403,8 @@
         "tags": [
           "auth"
         ],
-        "summary": "撤销当前会话",
-        "description": "撤销当前会话",
+        "summary": "撤销当前会话并清理 refresh Cookie",
+        "description": "携带 Bearer access token 撤销当前会话的 refresh token（若 Cookie 存在则一并撤销并清除 Cookie）；响应 Set-Cookie Max-Age=0 清除 refresh cookie；access token 短 TTL 自然过期。",
         "security": [
           {
             "bearerAuth": []
@@ -429,6 +430,14 @@
                       }
                     }
                   ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "Clears refresh token cookie (Max-Age=0).",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -21644,9 +21653,6 @@
           "access_token": {
             "type": "string"
           },
-          "refresh_token": {
-            "type": "string"
-          },
           "token_type": {
             "type": "string"
           },
@@ -21656,10 +21662,10 @@
         },
         "required": [
           "access_token",
-          "refresh_token",
           "token_type",
           "expires_in"
-        ]
+        ],
+        "description": "响应体只包含 access token 元数据；refresh token 仅通过 HttpOnly Cookie 传输，不在 body 返回。"
       },
       "MeResult": {
         "type": "object",
@@ -24150,6 +24156,12 @@
         "type": "apiKey",
         "in": "header",
         "name": "X-Service-Token"
+      },
+      "refreshCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "shopops_refresh_token",
+        "description": "HttpOnly refresh token cookie set by /api/auth/login and rotated by /api/auth/refresh; not readable by frontend JS."
       }
     }
   },
