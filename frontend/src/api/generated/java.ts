@@ -565,7 +565,7 @@ export interface paths {
         };
         /**
          * 订单物流单和轨迹
-         * @description 订单物流单和轨迹
+         * @description 订单本人查询物流单与轨迹（D23）：无物流单/未发货/他人订单一律 404 NOT_FOUND；events 按 event_time ASC, id ASC；不暴露 external_event_id；mock_logistics 仅在 dev/test mock 可用时返回
          */
         get: operations["getMallOrderLogistics"];
         put?: never;
@@ -587,7 +587,7 @@ export interface paths {
         put?: never;
         /**
          * 确认收货
-         * @description 确认收货
+         * @description 确认收货（D23）：仅订单本人；仅 SHIPPED 或 DELIVERED 可确认；SHIPPED 在同一事务先补 delivered_at=now/写 order.delivered，再转 COMPLETED/写 order.completed；DELIVERED 直接转 COMPLETED；订单已 COMPLETED 且不同幂等键返回 200 当前订单；其他状态 409 STATE_CONFLICT；不改物流状态；Logistics 状态后续由物流回调推进
          */
         post: operations["confirmMallOrderReceipt"];
         delete?: never;
@@ -607,7 +607,7 @@ export interface paths {
         put?: never;
         /**
          * 评价已完成订单的商品明细
-         * @description 评价已完成订单的商品明细
+         * @description 创建商品评价（D23）：仅订单本人；仅 COMPLETED 订单；同一 order_item_id 唯一；同 Idempotency-Key 重放返回首次 201 Review；不同 key 重复评价 409 STATE_CONFLICT；order_item_id 不属于该订单 404 NOT_FOUND；rating 1..5；content 可选 ≤2000；images 可选最多 9 个字符串各≤1024；写入 product_reviews + 审计
          */
         post: operations["createMallOrderReview"];
         delete?: never;
@@ -971,7 +971,7 @@ export interface paths {
         put?: never;
         /**
          * 物流轨迹/签收/异常回调（验签、事件 ID 幂等、event_time 顺序、tracking_no 归属）
-         * @description 物流轨迹/签收/异常回调（验签、事件 ID 幂等、event_time 顺序、tracking_no 归属）
+         * @description 物流轨迹/签收/异常回调（D23）：无用户 JWT；D5 HMAC-SHA256 原始 body 验签（X-Callback-Id/X-Callback-Timestamp/X-Callback-Signature，签名原文 {timestamp}.{callback_id}.{raw_body}）；时间窗复用 payment_callback_window_minutes（store_configs ORDER 回退 SeedCatalog）；event_type=logistics.picked_up/in_transit/out_for_delivery/delivered/exception；payload tracking_no+event_time(+description)；callback_id 用 logistics_events.external_event_id 幂等；乱序只记录事件+审计不倒退；DELIVERED 后无效事件 IGNORED；签收驱动 SHIPPED→DELIVERED；跨物流复用 callback_id/未知 tracking_no/未知事件 400 VALIDATION_ERROR；签名/时间窗失败 401 WEBHOOK_SIGNATURE_INVALID；EXCEPTION 状态仅审计不新增 anomaly_type
          */
         post: operations["handleLogisticsCallback"];
         delete?: never;
@@ -1317,7 +1317,7 @@ export interface paths {
         };
         /**
          * 本店订单、支付、物流、退款摘要
-         * @description 本店订单、支付、物流、退款摘要
+         * @description 本店订单列表（D23）：支持 from/to/status/risk_level 筛选与 page/page_size/sort（排序白名单仅 created_at，默认 -created_at）；返回摘要含 latest_payment 与 has_active_refund；不含 items/payments/refunds/reviews
          */
         get: operations["listOpsOrders"];
         put?: never;
@@ -1337,7 +1337,7 @@ export interface paths {
         };
         /**
          * 订单详情
-         * @description 订单详情
+         * @description 本店订单详情（D23）：返回 Order；详情含 items/payments/refunds/reviews、has_active_refund、latest_payment、shipping_address_json；物流通过 GET /api/ops/orders/{id}/logistics 获取
          */
         get: operations["getOpsOrder"];
         put?: never;
@@ -1359,7 +1359,7 @@ export interface paths {
         put?: never;
         /**
          * 商家发货：创建物流单；有进行中退款时 REFUND_IN_PROGRESS
-         * @description 商家发货：创建物流单；有进行中退款时 REFUND_IN_PROGRESS
+         * @description 商家发货（D23）：STORE_ADMIN/OPS；仅 PAID 且 has_active_refund=false（存在 PENDING_APPROVAL/APPROVED/REFUNDING 退款返回 409 REFUND_IN_PROGRESS）；一次原始物流单；body carrier 可选，缺省 MOCK，trim 后≤64；同 Idempotency-Key 重放首次 Logistics；不同 key 非 PAID 返回 409 STATE_CONFLICT；成功写订单 PAID→SHIPPED、物流单+初始 CREATED 事件、通知（CREATED）、审计与 Outbox order.shipped/logistics.updated
          */
         post: operations["shipOpsOrder"];
         delete?: never;
@@ -2740,6 +2740,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/orders/{id}/logistics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 运营查询本店订单物流单与轨迹
+         * @description 当前店铺 active 成员只读；返回 Logistics（events 按 event_time ASC, id ASC；mock_logistics 能力字段）；无物流单 404 NOT_FOUND；跨店 403 CROSS_STORE_ACCESS+审计
+         */
+        get: operations["getOpsOrderLogistics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/orders/{id}/logistics/mock-event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * dev/test-only 模拟物流事件触发
+         * @description 仅 STORE_ADMIN/OPS、仅 mock adapter + mock-trigger-enabled + env dev/test/demo 时可用（否则 404 NOT_FOUND）；内部构造 D5 签名回调并调用真实 LogisticsCallbackProcessor（验签/时间窗/幂等/event_time 顺序/状态机/Outbox/审计）；同步返回；不返回 secret/签名/raw body
+         */
+        post: operations["triggerMockLogisticsEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3104,6 +3144,7 @@ export interface components {
             items?: components["schemas"]["OrderItem"][];
             /** @description 完整支付记录（一订单一条；仅订单详情返回，列表摘要不含 payments） */
             payments?: components["schemas"]["Payment"][];
+            /** @description 退款记录（仅订单详情返回；列表摘要不含 refunds） */
             refunds?: components["schemas"]["Refund"][];
             /** Format: date-time */
             created_at?: string;
@@ -3111,6 +3152,10 @@ export interface components {
             updated_at?: string;
             /** @description 最近支付摘要；订单列表与详情均返回（无支付记录时为 null/缺失） */
             latest_payment?: components["schemas"]["PaymentSummary"] | null;
+            /** @description 是否存在进行中退款（PENDING_APPROVAL/APPROVED/REFUNDING）；订单列表与详情均返回 */
+            has_active_refund?: boolean;
+            /** @description 订单评价（仅订单详情返回；列表摘要不含 reviews） */
+            reviews?: components["schemas"]["Review"][];
         };
         OrderItem: {
             /** Format: uuid */
@@ -3162,6 +3207,7 @@ export interface components {
             /** @description dev/test Mock 支付信息；dev/test 可据此展示模拟支付按钮，生产为 null/缺失 */
             mock_payment?: components["schemas"]["MockPaymentInfo"] | null;
         };
+        /** @description 物流单与轨迹（D23）；一订单一个 ORIGINAL 原始物流单；事件按 event_time ASC, id ASC；不暴露 external_event_id */
         Logistics: {
             /** Format: uuid */
             id: string;
@@ -3169,17 +3215,25 @@ export interface components {
             store_id?: string;
             /** Format: uuid */
             order_id: string;
-            shipment_type?: string;
+            /** @enum {string} */
+            shipment_type?: "ORIGINAL" | "RESHIP";
             /** Format: uuid */
-            reshipment_id?: string;
+            reshipment_id?: string | null;
             tracking_no: string;
-            carrier?: string;
-            status: string;
+            carrier?: string | null;
+            status: components["schemas"]["LogisticsStatus"];
             /** Format: date-time */
-            shipped_at?: string;
+            shipped_at?: string | null;
             /** Format: date-time */
-            delivered_at?: string;
-            events?: Record<string, never>[];
+            delivered_at?: string | null;
+            /** @description 按 event_time ASC, id ASC 返回的轨迹事件 */
+            events?: components["schemas"]["LogisticsEvent"][];
+            /** Format: date-time */
+            created_at?: string | null;
+            /** Format: date-time */
+            updated_at?: string | null;
+            /** @description dev/test Mock 物流事件能力；生产为 null/缺失 */
+            mock_logistics?: components["schemas"]["MockLogisticsInfo"] | null;
         };
         Refund: {
             /** Format: uuid */
@@ -3232,6 +3286,7 @@ export interface components {
             inspected_at?: string;
             notes?: string;
         };
+        /** @description 商品评价；仅 COMPLETED 订单可创建，同一 order_item_id 唯一；content/images_json 为纯文本/URL 列表，不执行 HTML（D23） */
         Review: {
             /** Format: uuid */
             id: string;
@@ -3244,9 +3299,18 @@ export interface components {
             /** Format: uuid */
             user_id?: string;
             rating: number;
-            content?: string;
-            images_json?: string[];
-            status?: string;
+            content?: string | null;
+            images_json?: string[] | null;
+            /** @enum {string} */
+            status?: "PUBLISHED" | "HIDDEN";
+            /** Format: uuid */
+            order_id?: string;
+            /** Format: uuid */
+            store_id?: string;
+            /** Format: date-time */
+            created_at?: string | null;
+            /** Format: date-time */
+            updated_at?: string | null;
         };
         FlashSaleActivity: {
             /** Format: uuid */
@@ -3910,6 +3974,87 @@ export interface components {
             order_status: "PENDING_PAYMENT" | "PAID" | "SHIPPED" | "DELIVERED" | "COMPLETED" | "CANCELLED";
             /** @enum {string} */
             outcome: "PROCESSED" | "PAYMENT_EXCEPTION";
+            reason?: string | null;
+        };
+        /** @enum {string} */
+        OrderStatus: "PENDING_PAYMENT" | "PAID" | "SHIPPED" | "DELIVERED" | "COMPLETED" | "CANCELLED";
+        /** @enum {string} */
+        LogisticsStatus: "CREATED" | "PICKED_UP" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "STALLED" | "EXCEPTION";
+        /** @description 物流轨迹事件；按 event_time ASC, id ASC 返回；不暴露 external_event_id/签名 */
+        LogisticsEvent: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            logistics_id?: string;
+            /** @enum {string} */
+            event_code: "CREATED" | "PICKED_UP" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "STALLED" | "EXCEPTION";
+            /** @description 已脱敏事件描述；不含手机号/邮箱等 PII */
+            description?: string | null;
+            /** Format: date-time */
+            event_time: string;
+            /** Format: date-time */
+            created_at?: string | null;
+        };
+        /** @description dev/test Mock 物流事件能力；仅 Mock Adapter 且开关+环境允许时 available=true；不含 secret/签名 */
+        MockLogisticsInfo: {
+            available: boolean;
+            provider: string;
+            event_codes: ("PICKED_UP" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "EXCEPTION")[];
+        };
+        /** @description 物流回调 payload；description 由后端脱敏后返回 */
+        LogisticsCallbackPayload: {
+            tracking_no: string;
+            /** Format: date-time */
+            event_time: string;
+            description?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description T10 物流回调信封；X-Callback-Id 权威幂等键；body event_id 必填非空；provider 若提供须与路径一致 */
+        LogisticsCallbackEnvelope: components["schemas"]["CallbackEnvelope"] & {
+            /** @enum {string} */
+            event_type?: "logistics.picked_up" | "logistics.in_transit" | "logistics.out_for_delivery" | "logistics.delivered" | "logistics.exception";
+            payload?: components["schemas"]["LogisticsCallbackPayload"];
+        };
+        /** @description 物流回调 ack（SuccessEnvelope.data）；重复 callback_id 同物流 DUPLICATE；乱序 OUT_OF_ORDER；DELIVERED 后无效推进/不可用事件 IGNORED；跨物流复用 event ID 返回 400 VALIDATION_ERROR */
+        LogisticsCallbackAck: {
+            received: boolean;
+            duplicate: boolean;
+            /** @enum {string} */
+            outcome: "PROCESSED" | "DUPLICATE" | "OUT_OF_ORDER" | "IGNORED";
+            callback_id: string;
+            tracking_no: string;
+            /** Format: uuid */
+            logistics_id?: string | null;
+            /** Format: uuid */
+            order_id?: string | null;
+            logistics_status?: components["schemas"]["LogisticsStatus"] | null;
+            /** @enum {string|null} */
+            order_status?: "PENDING_PAYMENT" | "PAID" | "SHIPPED" | "DELIVERED" | "COMPLETED" | "CANCELLED" | null;
+            /** Format: date-time */
+            event_time?: string | null;
+            reason?: string | null;
+        };
+        MockLogisticsEventRequest: {
+            /** @enum {string} */
+            event_code: "PICKED_UP" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "EXCEPTION";
+            description?: string | null;
+        };
+        MockLogisticsEventResponse: {
+            callback_id: string;
+            /** Format: uuid */
+            order_id: string;
+            /** Format: uuid */
+            logistics_id: string;
+            tracking_no: string;
+            /** @enum {string} */
+            event_code: "PICKED_UP" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "EXCEPTION";
+            /** Format: date-time */
+            event_time: string;
+            logistics_status: components["schemas"]["LogisticsStatus"];
+            order_status: components["schemas"]["OrderStatus"];
+            /** @enum {string} */
+            outcome: "PROCESSED" | "DUPLICATE" | "OUT_OF_ORDER" | "IGNORED";
             reason?: string | null;
         };
     };
@@ -6900,8 +7045,8 @@ export interface operations {
                     /** Format: uuid */
                     order_item_id: string;
                     rating: number;
-                    content?: string;
-                    images?: string[];
+                    content?: string | null;
+                    images?: string[] | null;
                 };
             };
         };
@@ -8477,13 +8622,14 @@ export interface operations {
                 "X-Callback-Signature": components["parameters"]["CallbackSignatureHeader"];
             };
             path: {
+                /** @description 物流适配器标识；v1 仅 mock；未知 provider 返回 400 VALIDATION_ERROR */
                 provider: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CallbackEnvelope"];
+                "application/json": components["schemas"]["LogisticsCallbackEnvelope"];
             };
         };
         responses: {
@@ -8494,7 +8640,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuccessEnvelope"] & {
-                        data?: components["schemas"]["GenericObject"];
+                        data?: components["schemas"]["LogisticsCallbackAck"];
                     };
                 };
             };
@@ -10184,8 +10330,14 @@ export interface operations {
                 from?: components["parameters"]["From"];
                 /** @description 日期范围止（ISO 8601，闭区间；最长 366 天） */
                 to?: components["parameters"]["To"];
-                status?: string;
-                risk_level?: string;
+                status?: "PENDING_PAYMENT" | "PAID" | "SHIPPED" | "DELIVERED" | "COMPLETED" | "CANCELLED";
+                risk_level?: "LOW" | "MEDIUM" | "HIGH";
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -10363,7 +10515,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    carrier?: string;
+                    /** @description 承运商；省略/空白由后端默认 MOCK，trim 后≤64 */
+                    carrier?: string | null;
                 };
             };
         };
@@ -17046,6 +17199,183 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SuccessEnvelope"] & {
                         data?: components["schemas"]["MockPaymentCallbackResponse"];
+                    };
+                };
+            };
+            /** @description 错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getOpsOrderLogistics: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 店铺上下文；服务端实时校验成员关系 */
+                "X-Store-Id": components["parameters"]["StoreIdHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessEnvelope"] & {
+                        data?: components["schemas"]["Logistics"];
+                    };
+                };
+            };
+            /** @description 错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    triggerMockLogisticsEvent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 店铺上下文；服务端实时校验成员关系 */
+                "X-Store-Id": components["parameters"]["StoreIdHeader"];
+                /** @description 幂等键：8-128 字符；作用域=端点+认证主体 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MockLogisticsEventRequest"];
+            };
+        };
+        responses: {
+            /** @description 模拟物流事件已处理 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessEnvelope"] & {
+                        data?: components["schemas"]["MockLogisticsEventResponse"];
                     };
                 };
             };

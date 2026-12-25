@@ -1,6 +1,6 @@
-# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易 + T09-F 支付模拟 + T11-F 审批中心）
+# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易 + T09-F 支付模拟 + T10-F 物流/评价/发货 + T11-F 审批中心）
 
-React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录、消费者购物车/地址/结算/订单页面（含商品详情真实加购）、消费者支付/模拟支付交互，以及运营端审批/确认中心；退款、物流、秒杀、优惠券等后续业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
+React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录、消费者购物车/地址/结算/订单、支付/模拟支付、物流轨迹/确认收货/评价，以及运营端订单管理/发货/模拟物流事件与审批中心；退款、售后、秒杀、优惠券等后续业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
 
 ## 环境与命令
 
@@ -87,6 +87,17 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - 购物车角标：`cartStore` 统计当前 URL/最近操作店铺的**有效条目数量合计**（`valid !== false` 的 `quantity` 求和）；无店铺上下文不请求/不显示，加购/购物车操作/订单成功后刷新；消费接口 `storeScoped: false`、按契约传 `store_id`，不发送 `X-Store-Id`。
 - 支付、退款、物流、售后等 T09+ 真实操作未实现；不伪造支付/退款成功。
 
+## 物流/确认收货/评价/发货（T10-F / D23）
+
+- API：`src/api/logistics.ts`（消费者 `GET /orders/{id}/logistics`、`POST /orders/{id}/confirm-receipt`、`POST /orders/{id}/reviews`，均 `storeScoped:false`）与 `src/api/opsOrders.ts`（运营 `GET /ops/orders`、详情、`POST /ops/orders/{id}/ship`、`GET /ops/orders/{id}/logistics`、`POST /ops/orders/{id}/logistics/mock-event`，均 `storeScoped:true`/`X-Store-Id`）；写操作使用显式 UUIDv7 `Idempotency-Key`。
+- 消费者订单详情：
+  - 仅 `SHIPPED/DELIVERED/COMPLETED` 请求物流；`PAID` 显示“待商家发货”，`PENDING_PAYMENT/CANCELLED` 不拉取物流；404 显示“暂无物流信息”；展示 `tracking_no/carrier/status/shipped_at/delivered_at` 及按 `event_time ASC, id ASC` 排序的轨迹时间线；消费者端不显示 mock 物流按钮。
+  - `SHIPPED/DELIVERED` 显示“确认收货”（二次确认、`useIdempotentAction`、成功后重新 GET 订单/物流/评价，`COMPLETED` 不显示按钮）；`STATE_CONFLICT` 等错误走 errorCatalog。
+  - `COMPLETED` 显示评价入口；`Order.reviews` 展示已有评价并按 `order_item_id` 禁用已评价明细；评价表单 `order_item_id/rating 1..5/content≤2000/images≤9 个安全 URL≤1024`；同一明细重复/未完成评价由后端 `STATE_CONFLICT` 等返回并展示；不伪造评价。
+- 运营端 `/ops/orders` 与 `/ops/orders/:id`：真实列表/详情（`X-Store-Id`，URL 状态 `status/risk_level/page/page_size/sort`，排序仅 `created_at`）；展示支付/退款/评价/物流摘要，手机号 UI 掩码；仅 `STORE_ADMIN/OPS` 可发货（`canWriteStoreBusiness(role, platformRole, ['OPS'])`），CS/APPROVER 只读，平台管理员不进入；`PAID` 且无 `has_active_refund` 显示发货弹窗（`carrier` 可选 trim≤64，空发送 `{}`），`REFUND_IN_PROGRESS`/`STATE_CONFLICT` 错误展示并刷新；发货成功后重新 GET 订单/物流/列表。
+- 模拟物流：仅当运营端物流 `mock_logistics.available === true` 且当前角色可发货时显示后端声明的 `event_codes` 按钮（`PICKED_UP/IN_TRANSIT/OUT_FOR_DELIVERY/DELIVERED/EXCEPTION`），仅调用 typed `/api/ops/orders/{id}/logistics/mock-event`，绝不直接调用 `/api/callbacks/logistics/{provider}`、不构造签名、不展示 secret/签名/raw body；同步触发后刷新订单/物流。
+- 安全展示：不展示 `external_event_id`/`callback_id`/签名/secret；评价内容纯文本渲染、不执行 HTML、图片仅安全 URL（拒绝 `javascript:`/`data:` 等）；不写 localStorage/sessionStorage。
+
 ## 支付与模拟支付（T09-F / D22）
 
 - API：`src/api/payments.ts` 封装 `POST /api/mall/orders/{id}/pay`（body 为空 `{}`，后端默认 `MOCK` 渠道，显式 `Idempotency-Key`、无 `X-Store-Id`）与 `POST /api/mall/orders/{id}/pay/mock-callback`（body `{outcome: "SUCCESS" | "FAILED"}`，显式 `Idempotency-Key`）；前端绝不直接调用 `/api/callbacks/payments/{provider}`，不构造签名、不读取/保存/展示任何 secret/签名/回调头。
@@ -145,5 +156,5 @@ scripts/healthcheck core
 ## 明确不包含（当前边界）
 
 - 不伪造登录成功或业务数据；认证/店铺/成员接口失败时展示真实接口错误与可恢复状态。
-- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；T09-F 实现消费者支付/模拟支付交互（不接真实第三方支付、不持有签名 secret）；T11-F 实现审批/确认中心页面与 D16/D21 决策交互（不实现后端业务执行）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现物流/退款/秒杀/优惠券等 T10/T12/T15/T18 业务逻辑。
+- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；T09-F 实现消费者支付/模拟支付交互（不接真实第三方支付、不持有签名 secret）；T10-F 实现消费者物流/确认收货/评价与运营订单/发货/模拟物流事件（不实现 T12 退款/退货/质检/补发、真实物流承运商）；T11-F 实现审批/确认中心页面与 D16/D21 决策交互（不实现后端业务执行）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现秒杀/优惠券等 T15/T18 业务逻辑。
 - 不接真实 Run/SSE 后端（T21/T24），不引入 Playwright E2E（T29 负责）。

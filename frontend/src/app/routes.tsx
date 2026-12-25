@@ -23,6 +23,8 @@ import { StoresPage } from '@/pages/ops/StoresPage';
 import { MembersPage } from '@/pages/ops/MembersPage';
 import { ApprovalsPage } from '@/pages/ops/ApprovalsPage';
 import { ApprovalDetailPage } from '@/pages/ops/ApprovalDetailPage';
+import { OpsOrdersPage } from '@/pages/ops/OpsOrdersPage';
+import { OpsOrderDetailPage } from '@/pages/ops/OpsOrderDetailPage';
 import { PublicOnly } from '@/components/guards/PublicOnly';
 import { RequireAccess } from '@/components/guards/RequireAccess';
 import { RequireAuth } from '@/components/guards/RequireAuth';
@@ -43,6 +45,8 @@ function pageForSpec(spec: RouteSpec): ReactNode {
   if (spec.path === '/ops/members') return <MembersPage />;
   if (spec.path === '/ops/approvals') return <ApprovalsPage />;
   if (spec.path === '/ops/approvals/:id') return <ApprovalDetailPage />;
+  if (spec.path === '/ops/orders') return <OpsOrdersPage />;
+  if (spec.path === '/ops/orders/:id') return <OpsOrderDetailPage />;
   return <PlaceholderPage route={spec} />;
 }
 

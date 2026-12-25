@@ -196,11 +196,101 @@ public class OrderRepository {
                 ts(now), ts(now), orderId, expectedVersion);
     }
 
+    public int markShipped(String orderId, long expectedVersion, LocalDateTime shippedAt,
+                           LocalDateTime now) {
+        return jdbcTemplate.update(
+                "UPDATE orders SET status = 'SHIPPED', shipped_at = ?, version = version + 1, "
+                        + "updated_at = ? WHERE id = ? AND status = 'PAID' AND version = ?",
+                ts(shippedAt), ts(now), orderId, expectedVersion);
+    }
+
+    public int markDelivered(String orderId, long expectedVersion, LocalDateTime deliveredAt,
+                             LocalDateTime now) {
+        return jdbcTemplate.update(
+                "UPDATE orders SET status = 'DELIVERED', delivered_at = ?, version = version + 1, "
+                        + "updated_at = ? WHERE id = ? AND status = 'SHIPPED' AND version = ?",
+                ts(deliveredAt), ts(now), orderId, expectedVersion);
+    }
+
+    public int markCompleted(String orderId, long expectedVersion, LocalDateTime completedAt,
+                             LocalDateTime now) {
+        return jdbcTemplate.update(
+                "UPDATE orders SET status = 'COMPLETED', completed_at = ?, version = version + 1, "
+                        + "updated_at = ? WHERE id = ? AND status = 'DELIVERED' AND version = ?",
+                ts(completedAt), ts(now), orderId, expectedVersion);
+    }
+
+    public Optional<OrderItemRow> findOrderItem(String orderId, String orderItemId) {
+        return jdbcTemplate.query(
+                        "SELECT id, order_id, store_id, product_id, sku_id, title_snapshot, "
+                                + "spec_snapshot_json, unit_price_cents, quantity, line_amount_cents, "
+                                + "discount_share_cents, paid_amount_cents, activity_id, flash_sale_record_id "
+                                + "FROM order_items WHERE order_id = ? AND id = ?",
+                        ITEM_MAPPER, orderId, orderItemId)
+                .stream().findFirst();
+    }
+
+    public List<OrderRow> listStoreOrders(String storeId, LocalDateTime from, LocalDateTime to,
+                                          String status, String riskLevel, String sort,
+                                          int limit, long offset) {
+        Filter filter = buildStoreFilter(storeId, from, to, status, riskLevel);
+        String orderBy = "created_at".equals(sort)
+                ? "ORDER BY created_at ASC, id ASC"
+                : "ORDER BY created_at DESC, id ASC";
+        List<Object> args = new ArrayList<>(filter.args());
+        args.add(limit);
+        args.add(offset);
+        return jdbcTemplate.query(
+                "SELECT " + ORDER_COLUMNS + " FROM orders WHERE " + filter.where() + " " + orderBy
+                        + " LIMIT ? OFFSET ?",
+                ORDER_MAPPER, args.toArray());
+    }
+
+    public long countStoreOrders(String storeId, LocalDateTime from, LocalDateTime to,
+                                 String status, String riskLevel) {
+        Filter filter = buildStoreFilter(storeId, from, to, status, riskLevel);
+        Long count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM orders WHERE " + filter.where(),
+                Long.class, filter.args().toArray());
+        return count == null ? 0L : count;
+    }
+
+    public List<OrderRow> findDeliveredAutoCompleteCandidates(int limit) {
+        return jdbcTemplate.query(
+                "SELECT " + ORDER_COLUMNS + " FROM orders WHERE status = 'DELIVERED' "
+                        + "AND delivered_at IS NOT NULL ORDER BY delivered_at ASC, id ASC LIMIT ?",
+                ORDER_MAPPER, limit);
+    }
+
     public List<String> findExpiredPendingIds(LocalDateTime now, int limit) {
         return jdbcTemplate.queryForList(
                 "SELECT id FROM orders WHERE status = 'PENDING_PAYMENT' AND payment_deadline_at <= ? "
                         + "ORDER BY payment_deadline_at ASC, id ASC LIMIT ?",
                 String.class, ts(now), limit);
+    }
+
+    private static Filter buildStoreFilter(String storeId, LocalDateTime from, LocalDateTime to,
+                                            String status, String riskLevel) {
+        StringBuilder where = new StringBuilder("store_id = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(storeId);
+        if (from != null) {
+            where.append(" AND created_at >= ?");
+            args.add(ts(from));
+        }
+        if (to != null) {
+            where.append(" AND created_at <= ?");
+            args.add(ts(to));
+        }
+        if (status != null) {
+            where.append(" AND status = ?");
+            args.add(status);
+        }
+        if (riskLevel != null) {
+            where.append(" AND risk_level = ?");
+            args.add(riskLevel);
+        }
+        return new Filter(where.toString(), args);
     }
 
     private static Filter buildFilter(String userId, LocalDateTime from, LocalDateTime to, String status) {

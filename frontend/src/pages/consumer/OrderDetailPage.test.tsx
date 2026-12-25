@@ -21,11 +21,21 @@ vi.mock('@/api/payments', () => ({
   },
 }));
 
+vi.mock('@/api/logistics', () => ({
+  logisticsApi: {
+    getOrderLogistics: vi.fn(),
+    confirmReceipt: vi.fn(),
+    createReview: vi.fn(),
+  },
+}));
+
 import { consumerApi } from '@/api/consumer';
 import { paymentsApi } from '@/api/payments';
+import { logisticsApi } from '@/api/logistics';
 
 const consumerMock = vi.mocked(consumerApi);
 const paymentsMock = vi.mocked(paymentsApi);
+const logisticsMock = vi.mocked(logisticsApi);
 
 const addresses: Address[] = [
   {
@@ -108,6 +118,25 @@ describe('OrderDetailPage', () => {
         district: '西湖区',
         detail: '文三路 1 号',
       },
+    });
+    logisticsMock.getOrderLogistics.mockResolvedValue({
+      id: 'logistics-1',
+      order_id: 'order-1',
+      tracking_no: 'TRACK-1',
+      carrier: 'MOCK',
+      status: 'DELIVERED',
+      events: [],
+    });
+    logisticsMock.confirmReceipt.mockResolvedValue({
+      ...baseOrder,
+      status: 'COMPLETED',
+      delivered_at: '2026-12-25T11:00:00',
+      completed_at: '2026-12-25T11:01:00',
+    });
+    logisticsMock.createReview.mockResolvedValue({
+      id: 'review-1',
+      order_item_id: 'item-1',
+      rating: 5,
     });
   });
 
@@ -256,6 +285,26 @@ describe('OrderDetailPage', () => {
     await screen.findByTestId('order-detail');
     expect(screen.queryByTestId('cancel-order-order-1')).not.toBeInTheDocument();
     expect(screen.queryByTestId('edit-order-address')).not.toBeInTheDocument();
+    expect(screen.getByTestId('confirm-receipt-button')).toBeInTheDocument();
+  });
+
+  it('confirms receipt from a SHIPPED/DELIVERED order, refreshes to COMPLETED and exposes review entry', async () => {
+    consumerMock.getOrder
+      .mockResolvedValueOnce({ ...baseOrder, status: 'DELIVERED' })
+      .mockResolvedValueOnce({ ...baseOrder, status: 'COMPLETED', reviews: [] });
+    renderDetail();
+    await screen.findByTestId('order-detail');
+    expect(screen.getByTestId('confirm-receipt-button')).toBeInTheDocument();
+    expect(screen.queryByTestId('open-review-item-1')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('confirm-receipt-button'));
+    fireEvent.click(await screen.findByRole('button', { name: /^确\s*认$/ }));
+    await waitFor(() => expect(logisticsMock.confirmReceipt).toHaveBeenCalledTimes(1));
+    expect(logisticsMock.confirmReceipt.mock.calls[0][0]).toBe('order-1');
+    expect(logisticsMock.confirmReceipt.mock.calls[0][1][14]).toBe('7');
+    await waitFor(() => expect(screen.getByTestId('order-status')).toHaveTextContent('已完成'));
+    expect(screen.queryByTestId('confirm-receipt-button')).not.toBeInTheDocument();
+    expect(screen.getByTestId('open-review-item-1')).toBeInTheDocument();
   });
 
   it('shows not-found and recoverable errors for invalid or failed detail requests', async () => {

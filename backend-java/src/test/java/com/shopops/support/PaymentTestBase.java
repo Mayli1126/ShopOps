@@ -65,7 +65,7 @@ public abstract class PaymentTestBase extends OrderTestBase {
     protected OrderFixture createOrder(TestUser user, String store, ProductSku product, int quantity) {
         String addressId = insertAddress(user.id(), "收件人", "13800138000", "支付测试地址");
         addCartItemDirect(user.id(), store, product.skuId(), quantity);
-        String key = "t09-order-key-" + UuidV7.nextString().substring(0, 8);
+        String key = "t09-order-key-" + UuidV7.nextString();
         HttpHeaders headers = TestHttpSupport.headers(TestHttpSupport.uniqueIp(), user.token(), null, null);
         headers.set("Idempotency-Key", key);
         ResponseEntity<JsonNode> response = TestHttpSupport.post(restTemplate, url("/api/mall/orders"),

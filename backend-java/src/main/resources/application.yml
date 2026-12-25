@@ -104,6 +104,17 @@ shopops:
       secret: ${PAYMENT_MOCK_CALLBACK_SECRET:mock-dev-callback-secret-change-me}
     stuck-scan-enabled: ${PAYMENT_STUCK_SCAN_ENABLED:true}
     stuck-scan-interval-ms: ${PAYMENT_STUCK_SCAN_INTERVAL_MS:60000}
+  logistics:
+    adapter: ${LOGISTICS_ADAPTER:mock}
+    mock-trigger-enabled: ${LOGISTICS_MOCK_TRIGGER_ENABLED:true}
+    mock:
+      secret: ${LOGISTICS_MOCK_CALLBACK_SECRET:mock-dev-logistics-secret-change-me}
+    auto-complete-scan-enabled: ${LOGISTICS_AUTO_COMPLETE_SCAN_ENABLED:true}
+    auto-complete-scan-interval-ms: ${LOGISTICS_AUTO_COMPLETE_SCAN_INTERVAL_MS:60000}
+    auto-complete-scan-batch-size: ${LOGISTICS_AUTO_COMPLETE_SCAN_BATCH_SIZE:100}
+    stall-scan-enabled: ${LOGISTICS_STALL_SCAN_ENABLED:true}
+    stall-scan-interval-ms: ${LOGISTICS_STALL_SCAN_INTERVAL_MS:60000}
+    stall-scan-batch-size: ${LOGISTICS_STALL_SCAN_BATCH_SIZE:100}
   seed:
     version: ${SHOPOPS_SEED_VERSION:t05-base-v1}
     random-seed: ${SHOPOPS_SEED_RANDOM_SEED:20261225}

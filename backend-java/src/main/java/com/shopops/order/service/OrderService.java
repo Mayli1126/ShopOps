@@ -3,6 +3,7 @@ package com.shopops.order.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.shopops.aftersales.repository.RefundQueryRepository;
 import com.shopops.catalog.support.ProductJsonSupport;
 import com.shopops.common.audit.SecurityAuditService;
 import com.shopops.common.error.ApiException;
@@ -23,6 +24,8 @@ import com.shopops.order.repository.OrderRepository;
 import com.shopops.order.repository.OrderRows.AddressRow;
 import com.shopops.order.repository.OrderRows.OrderItemRow;
 import com.shopops.order.repository.OrderRows.OrderRow;
+import com.shopops.logistics.repository.ReviewRepository;
+import com.shopops.logistics.service.LogisticsViewMapper;
 import com.shopops.payment.repository.PaymentRepository;
 import com.shopops.payment.repository.PaymentRows.PaymentRow;
 import com.shopops.payment.service.PaymentLifecycleService;
@@ -61,6 +64,9 @@ public class OrderService {
     private final PaymentRepository paymentRepository;
     private final PaymentLifecycleService paymentLifecycleService;
     private final PaymentViewMapper paymentViewMapper;
+    private final RefundQueryRepository refundQueryRepository;
+    private final ReviewRepository reviewRepository;
+    private final LogisticsViewMapper logisticsViewMapper;
     private final TransactionTemplate transactionTemplate;
 
     public OrderService(OrderRepository orderRepository,
@@ -78,6 +84,9 @@ public class OrderService {
                         PaymentRepository paymentRepository,
                         PaymentLifecycleService paymentLifecycleService,
                         PaymentViewMapper paymentViewMapper,
+                        RefundQueryRepository refundQueryRepository,
+                        ReviewRepository reviewRepository,
+                        LogisticsViewMapper logisticsViewMapper,
                         PlatformTransactionManager transactionManager) {
         this.orderRepository = orderRepository;
         this.addressRepository = addressRepository;
@@ -94,6 +103,9 @@ public class OrderService {
         this.paymentRepository = paymentRepository;
         this.paymentLifecycleService = paymentLifecycleService;
         this.paymentViewMapper = paymentViewMapper;
+        this.refundQueryRepository = refundQueryRepository;
+        this.reviewRepository = reviewRepository;
+        this.logisticsViewMapper = logisticsViewMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -228,6 +240,58 @@ public class OrderService {
         }
         OrderRow order = orderRepository.findOwnedById(orderId, userId).orElseThrow(OrderService::orderNotFound);
         return toDetailResponse(order, orderRepository.listOrderItems(orderId));
+    }
+
+    public PageResult<OrderResponse> listStoreOrders(String storeId, String fromRaw, String toRaw,
+                                                     String statusRaw, String riskRaw, Integer page,
+                                                     Integer pageSize, String sortRaw) {
+        PageQuery query = OrderValidation.validatePage(page, pageSize);
+        String sort = OrderValidation.validateSort(sortRaw);
+        String status = OrderValidation.validateOrderStatusFilter(statusRaw);
+        String risk = validateRiskFilter(riskRaw);
+        LocalDateTime from = OrderValidation.parseDateTimeParam(fromRaw, "from");
+        LocalDateTime to = OrderValidation.parseDateTimeParam(toRaw, "to");
+        if (from != null && to != null) {
+            if (from.isAfter(to)) {
+                throw new ApiException(ErrorCode.VALIDATION_ERROR, "from 不能晚于 to",
+                        Map.of("field", "from"));
+            }
+            if (Duration.between(from, to).toDays() > 366) {
+                throw new ApiException(ErrorCode.VALIDATION_ERROR, "时间范围不能超过 366 天",
+                        Map.of("field", "from"));
+            }
+        }
+        long total = orderRepository.countStoreOrders(storeId, from, to, status, risk);
+        List<OrderResponse> items = orderRepository
+                .listStoreOrders(storeId, from, to, status, risk, sort, query.pageSize(), query.offset())
+                .stream().map(this::toSummaryResponse).toList();
+        return PageResult.of(items, total, query);
+    }
+
+    public OrderResponse getStoreOrder(String userId, String storeId, String orderId) {
+        if (!OrderValidation.isUuid(orderId)) {
+            throw orderNotFound();
+        }
+        OrderRow order = orderRepository.findById(orderId).orElseThrow(OrderService::orderNotFound);
+        if (!storeId.equals(order.storeId())) {
+            securityAuditService.recordAccessDenied(order.storeId(), userId,
+                    SecurityAuditService.SOURCE_OPS_API, "CROSS_STORE_ACCESS_DENIED",
+                    "order_belongs_to_other_store", null);
+            throw new ApiException(ErrorCode.CROSS_STORE_ACCESS, ErrorCode.CROSS_STORE_ACCESS.description());
+        }
+        return toDetailResponse(order, orderRepository.listOrderItems(orderId));
+    }
+
+    private static String validateRiskFilter(String risk) {
+        if (risk == null || risk.isBlank()) {
+            return null;
+        }
+        String value = risk.trim();
+        if (!"LOW".equals(value) && !"MEDIUM".equals(value) && !"HIGH".equals(value)) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "未知风险等级",
+                    Map.of("field", "risk_level", "allowed", "LOW,MEDIUM,HIGH"));
+        }
+        return value;
     }
 
     public OrderResult cancelOrder(String userId, String orderId, String idempotencyKey,
@@ -403,7 +467,7 @@ public class OrderService {
     }
 
     private OrderResponse toSummaryResponse(OrderRow row) {
-        return baseResponse(row, null, null, null, false);
+        return baseResponse(row, null, null, null, null, false);
     }
 
     private OrderResponse toDetailResponse(OrderRow row, List<OrderItemRow> items) {
@@ -411,18 +475,24 @@ public class OrderService {
         List<Object> payments = new ArrayList<>();
         paymentRepository.findByOrderId(row.id()).ifPresent(payment ->
                 payments.add(paymentViewMapper.toResponse(payment)));
-        return baseResponse(row, itemResponses, payments, List.of(), true);
+        List<Object> refunds = new ArrayList<>();
+        refunds.addAll(refundQueryRepository.listByOrderId(row.id()));
+        List<Object> reviews = new ArrayList<>();
+        reviews.addAll(reviewRepository.listByOrderId(row.id()).stream()
+                .map(logisticsViewMapper::toReviewResponse).toList());
+        return baseResponse(row, itemResponses, payments, refunds, reviews, true);
     }
 
     private OrderResponse baseResponse(OrderRow row, List<OrderItemResponse> items,
                                        List<Object> payments, List<Object> refunds,
-                                       boolean detail) {
+                                       List<Object> reviews, boolean detail) {
         JsonNode address = null;
         if (detail) {
             address = jsonSupport.readObject(row.shippingAddressJson());
         }
         PaymentRow payment = paymentRepository.findByOrderId(row.id()).orElse(null);
         Object latestPayment = payment == null ? null : paymentViewMapper.toSummary(payment);
+        boolean hasActiveRefund = refundQueryRepository.hasActiveRefund(row.id());
         return new OrderResponse(
                 row.id(),
                 row.storeId(),
@@ -451,7 +521,9 @@ public class OrderService {
                 detail ? refunds : null,
                 row.createdAt(),
                 row.updatedAt(),
-                latestPayment);
+                latestPayment,
+                hasActiveRefund,
+                detail ? reviews : null);
     }
 
     private OrderItemResponse toItemResponse(OrderItemRow item) {

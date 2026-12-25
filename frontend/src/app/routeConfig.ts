@@ -89,8 +89,8 @@ export const routeSpecs: RouteSpec[] = [
   opsRoute('/ops/purchase-orders', '采购单', '采购单与到货骨架，待接入采购接口。', OPS_READ_ACCESS, true, '商品与库存'),
 
   // Ops orders/refunds/support
-  opsRoute('/ops/orders', '订单管理', '运营订单列表骨架，待接入订单、支付与物流信息。', STORE_ACCESS, true, '订单与售后'),
-  opsRoute('/ops/orders/:id', '订单详情', '运营订单详情骨架，待接入发货与售后操作。', STORE_ACCESS, false, '订单与售后'),
+  opsRoute('/ops/orders', '订单管理', '运营订单列表：本店订单/支付/退款摘要与分页筛选，STORE_ADMIN/OPS 可发货，CS/APPROVER 只读。', STORE_ACCESS, true, '订单与售后'),
+  opsRoute('/ops/orders/:id', '订单详情', '运营订单详情：展示订单、支付、退款、评价与物流轨迹；STORE_ADMIN/OPS 可发货并触发 dev/test mock 物流事件。', STORE_ACCESS, false, '订单与售后'),
   opsRoute('/ops/refunds', '退款与退货', '退款/退货列表骨架，待接入审批、物流与质检状态。', STORE_ACCESS, true, '订单与售后'),
   opsRoute('/ops/refunds/:id', '退款详情', '退款/退货详情骨架，禁止将审批中误显示为已退款。', STORE_ACCESS, false, '订单与售后'),
   opsRoute('/ops/support', '客服工单', '运营客服工单列表骨架，待接入工单接口。', STORE_ACCESS, true, '订单与售后'),

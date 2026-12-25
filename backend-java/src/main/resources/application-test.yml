@@ -27,3 +27,9 @@ shopops:
     mock:
       secret: test-mock-payment-secret
     stuck-scan-enabled: false
+  logistics:
+    mock-trigger-enabled: true
+    mock:
+      secret: test-mock-logistics-secret
+    auto-complete-scan-enabled: false
+    stall-scan-enabled: false

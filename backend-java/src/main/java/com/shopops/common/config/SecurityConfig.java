@@ -92,6 +92,7 @@ public class SecurityConfig {
                                 "/api/mall/orders/**")
                         .authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/callbacks/payments/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/callbacks/logistics/**").permitAll()
                         .requestMatchers("/api/ops/simulator/**").hasAuthority("ROLE_PLATFORM_ADMIN")
                         .requestMatchers("/api/ops/**").authenticated()
                         .requestMatchers("/api/internal/**").denyAll()

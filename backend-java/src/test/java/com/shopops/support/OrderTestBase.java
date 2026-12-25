@@ -29,6 +29,11 @@ public abstract class OrderTestBase extends AuthTestBase {
     @AfterEach
     void cleanOrderFixture() {
         for (String storeId : createdStoreIds) {
+            jdbcTemplate.update("DELETE FROM notifications WHERE store_id = ?", storeId);
+            jdbcTemplate.update("DELETE FROM product_reviews WHERE store_id = ?", storeId);
+            jdbcTemplate.update("DELETE FROM logistics_events WHERE store_id = ?", storeId);
+            jdbcTemplate.update("DELETE FROM logistics WHERE store_id = ?", storeId);
+            jdbcTemplate.update("DELETE FROM refunds WHERE store_id = ?", storeId);
             jdbcTemplate.update("DELETE FROM payments WHERE store_id = ?", storeId);
             jdbcTemplate.update("DELETE FROM anomaly_tickets WHERE store_id = ?", storeId);
             jdbcTemplate.update("DELETE FROM order_items WHERE store_id = ?", storeId);

@@ -20,9 +20,13 @@ import {
   paymentStatusLabel,
   refundStatusLabel,
 } from './consumerUtils';
+import { canConfirmReceipt } from './logisticsUtils';
+import { ConfirmReceiptButton } from './components/ConfirmReceiptButton';
 import { OrderAddressModal } from './components/OrderAddressModal';
 import { OrderCancelButton } from './components/OrderCancelButton';
+import { OrderLogisticsPanel } from './components/OrderLogisticsPanel';
 import { OrderPaymentPanel } from './components/OrderPaymentPanel';
+import { OrderReviewSection } from './components/OrderReviewSection';
 import { useConsumerResource } from './useConsumerResource';
 
 export function OrderDetailPage() {
@@ -145,6 +149,9 @@ export function OrderDetailPage() {
           </Space>
         </div>
         <Space wrap>
+          {canConfirmReceipt(order) ? (
+            <ConfirmReceiptButton orderId={order.id} onConfirmed={orderResource.retry} />
+          ) : null}
           {canCancelOrder(order) ? (
             <OrderCancelButton orderId={order.id} onCancelled={orderResource.retry} />
           ) : null}
@@ -197,6 +204,8 @@ export function OrderDetailPage() {
           <Typography.Text type="secondary">暂无收货地址快照</Typography.Text>
         )}
       </Card>
+
+      <OrderLogisticsPanel order={order} />
 
       <Card title="订单明细" size="small">
         <Table<OrderItem>
@@ -289,11 +298,13 @@ export function OrderDetailPage() {
         </Space>
       </Card>
 
+      <OrderReviewSection order={order} onChanged={orderResource.retry} />
+
       <Alert
         type="info"
         showIcon
         message="履约说明"
-        description="物流轨迹、确认收货、评价与售后将在后续任务接入；当前仅展示后端订单状态与金额。"
+        description="物流轨迹、确认收货与评价已接入；售后与退款（T12）等仍待后续任务接入。"
       />
 
       {addressModalOpen ? (

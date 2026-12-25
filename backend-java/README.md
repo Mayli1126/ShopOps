@@ -285,6 +285,69 @@ Implemented per D22 (`specs/openapi/shopops-java.json`), v1 Mock Payment Adapter
   `payment_pending_stuck_hours` from ORDER config / SeedCatalog, writes/updates
   `anomaly_tickets(PAYMENT_EXCEPTION)` + audit only (no `anomaly.detected` Outbox in T09).
 
+## T10 logistics / receipt / reviews
+
+Implemented per D23 (`specs/openapi/shopops-java.json`), v1 Mock Logistics Adapter, no DDL changes:
+
+- `POST /api/ops/orders/{id}/ship`: Bearer JWT + `X-Store-Id` + required `Idempotency-Key`;
+  `STORE_ADMIN`/`OPS`; body `{carrier?}` default `MOCK`, trimmed ≤64; only `PAID` orders with no
+  active refund (`PENDING_APPROVAL`/`APPROVED`/`REFUNDING` -> 409 `REFUND_IN_PROGRESS` plus
+  independent `ORDER_SHIP_REFUSED` audit); one `ORIGINAL` shipment per order; transaction locks
+  order then creates logistics (`tracking_no=MOCKTRACK-<orderId>`, status `CREATED`) + initial
+  `CREATED` event (internal `external_event_id` never exposed) + `notifications(USER,ORDER_SHIPPED,
+  CREATED)` without address/phone + Outbox `order.shipped`/`logistics.updated` + audit
+  `ORDER_SHIPPED`/`LOGISTICS_CREATED`. Same key replays first `Logistics`; different key on
+  non-PAID -> 409 `STATE_CONFLICT`.
+- `POST /api/callbacks/logistics/{provider}`: no user JWT (`SecurityConfig` permits only POST
+  `/api/callbacks/logistics/**`); v1 provider `mock`; D5 HMAC-SHA256 over `{timestamp}.{callback_id}.{raw_body}`
+  exact raw bytes, timestamp epoch seconds or ISO-8601, window reuses `payment_callback_window_minutes`;
+  bad/missing headers/signature/window -> 401 `WEBHOOK_SIGNATURE_INVALID`; unknown
+  provider/tracking/event/structure or cross-logistics callback id -> 400 `VALIDATION_ERROR`.
+  Event types `logistics.picked_up/in_transit/out_for_delivery/delivered/exception`; payload
+  `tracking_no` + `event_time` (+ optional ≤512 description sanitized for phone/email). Callback id
+  idempotency uses `logistics_events.external_event_id`; duplicate same logistics -> 200
+  `DUPLICATE`; older `event_time` is recorded/audited `LOGISTICS_EVENT_OUT_OF_ORDER` as
+  `OUT_OF_ORDER` without status/order change; forward skipping allowed; `STALLED` recovers on
+  `IN_TRANSIT`/`OUT_FOR_DELIVERY`/`DELIVERED`; `EXCEPTION` recovers on `IN_TRANSIT`/`DELIVERED`
+  with `LOGISTICS_EXCEPTION_RECOVERED` audit and adds only audit (no anomaly type); `DELIVERED`
+  is terminal with later events recorded as `IGNORED`. Delivery drives order `SHIPPED->DELIVERED`
+  with `delivered_at=event_time` (`order.delivered` Outbox + audit), leaving already
+  delivered/completed orders unchanged; each status change writes `logistics.updated` Outbox.
+- `GET /api/mall/orders/{id}/logistics` owner-only (others/unshipped 404), `GET
+  /api/ops/orders/{id}/logistics` active store member read (cross-store 403 + audit, missing 404),
+  and `GET /api/ops/orders` / `GET /api/ops/orders/{id}` store-scoped order list/detail (from/to/
+  status/risk_level/page/page_size/sort whitelist `created_at`; summary has `latest_payment` and
+  `has_active_refund` without items/payments/refunds/reviews; detail includes items/payments/
+  refunds/reviews/address). `LogisticsQueryService` exposes reusable read methods for T14/T24.
+- `POST /api/mall/orders/{id}/confirm-receipt`: owner-only + `Idempotency-Key`; `SHIPPED` and
+  `DELIVERED` accepted: `SHIPPED` sets `delivered_at=now`/`order.delivered` then `COMPLETED`/
+  `order.completed` in one transaction; `DELIVERED` -> `COMPLETED`; already `COMPLETED` with a new
+  key returns 200 current order; other states 409 `STATE_CONFLICT`; logistics rows untouched.
+- `POST /api/mall/orders/{id}/reviews`: owner-only + `Idempotency-Key`; only `COMPLETED` orders;
+  `order_item_id` must belong to the order; rating 1..5, optional content ≤2000, optional images
+  ≤9 × ≤1024; one review per order item (`product_reviews.status=PUBLISHED`); same key replays
+  first 201 `Review`, different key on same item -> 409 `STATE_CONFLICT`; audit `REVIEW_CREATED`
+  omits full content; `Order.reviews` returned only in detail.
+- Auto-complete scanner: `DELIVERED` orders with `delivered_at + order_auto_complete_days <= now`
+  (ORDER config fallback SeedCatalog; 0 allowed) move to `COMPLETED` via per-order CAS with
+  `order.completed` Outbox + audit. Stall scanner: shipped ORIGINAL logistics not
+  DELIVERED/EXCEPTION/STALLED whose latest effective event age exceeds `logistics_stall_hours`
+  (ANOMALY config fallback SeedCatalog) transition to `STALLED`, write `logistics.updated` Outbox
+  + `LOGISTICS_STALLED` audit, and upsert `anomaly_tickets(LOGISTICS_STALLED, scope ORDER,
+  active_key=LOGISTICS_STALLED:ORDER:<orderId>)` with duration-based `HIGH/P1`/`MEDIUM/P2`/`LOW/P3`;
+  no `anomaly.detected` Outbox and no auto-close. Scanner flags:
+  `shopops.logistics.auto-complete-scan-enabled/interval-ms/batch-size` and
+  `stall-scan-enabled/interval-ms/batch-size` (disabled in test profile; tests call explicit
+  `now` methods).
+- Dev/test-only `POST /api/ops/orders/{id}/logistics/mock-event`: Bearer + `X-Store-Id` +
+  `Idempotency-Key`; `STORE_ADMIN`/`OPS`; body `{event_code,description?}`; enabled only for the
+  mock adapter + `shopops.logistics.mock-trigger-enabled=true` + environment dev/test/demo,
+  otherwise 404 `NOT_FOUND`; internally signs a D5 callback and invokes the real callback processor
+  synchronously, returning `MockLogisticsEventResponse` without secret/signature/raw body.
+  `Logistics.mock_logistics` uses the same gate. Mock secret:
+  `shopops.logistics.mock.secret` (`LOGISTICS_MOCK_CALLBACK_SECRET`), dev placeholder default and
+  independent test secret; never logged/returned; blank secret fails closed on verification.
+
 ## Run tests
 
 Requires Docker (Testcontainers MySQL 8 and Redis 7). From `backend-java/`:

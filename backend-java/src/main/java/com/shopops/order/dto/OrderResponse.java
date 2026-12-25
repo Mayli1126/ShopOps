@@ -35,5 +35,7 @@ public record OrderResponse(
         List<Object> refunds,
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
-        @JsonInclude(JsonInclude.Include.ALWAYS) Object latestPayment) {
+        @JsonInclude(JsonInclude.Include.ALWAYS) Object latestPayment,
+        boolean hasActiveRefund,
+        List<Object> reviews) {
 }
