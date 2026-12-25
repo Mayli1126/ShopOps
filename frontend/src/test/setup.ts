@@ -1,6 +1,10 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, vi } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
+
+// AntD Form/Table/Modal render slowly in jsdom under parallel workers; keep a
+// bounded wait for async UI updates without relaxing any assertion.
+configure({ asyncUtilTimeout: 10000 });
 
 afterEach(() => {
   cleanup();

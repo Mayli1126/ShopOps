@@ -11,3 +11,9 @@ logging:
   level:
     root: WARN
     com.shopops: INFO
+
+shopops:
+  auth:
+    cookie:
+      secure: false
+  service-token: test-service-token

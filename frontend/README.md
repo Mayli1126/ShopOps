@@ -1,6 +1,6 @@
-# ShopOps 前端（T04 骨架）
+# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员接入）
 
-React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端骨架。页面为可构建、可测试、可联调的骨架：除登录/注册表单外，所有页面明确标识「占位 · 待接后端」，不展示伪造的商品、订单、指标、审批或 Agent 数据。
+React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。T06-F 已接入真实登录/刷新/退出、店铺管理与成员管理页面；其余业务页面仍为可构建、可测试的占位页，明确标识「占位 · 待接后端」，不展示伪造的商品、订单、指标、审批或 Agent 数据。
 
 ## 环境与命令
 
@@ -37,21 +37,34 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - 未登录访问受保护页面跳转 `/login?next=...`
 - 按 D16 店铺负责人模型：`STORE_ADMIN` 可进入全部店铺运营页面（商品/库存/广告/客服/异常/营销/审批/Agent/知识/记忆/成员/配置等）；`/ops/eval` 仍仅 `PLATFORM_ADMIN`
 - `OPS`/`CS`/`APPROVER` 保留岗位角色授权；平台管理员不进入店铺审批/业务写操作页面，仅系统级 Trace/评测等入口
+- 按 D18 店铺/成员边界：`/ops` 与 `/ops/stores` 使用 `authenticatedNonPlatform`，允许已登录非平台用户（含尚无店铺的账号创建店铺）；`/ops/members` 仍要求已选择店铺的店铺成员；平台管理员访问 `/ops`、`/ops/stores`、`/ops/members` 均显示无权限
 - `ApprovalActionButtons`（`src/components/approvals/`）按 D16 控制审批/确认按钮：`STORE_ADMIN` 与 `APPROVER` 可审批 `APPROVAL`，但申请人等于当前用户时隐藏并提示“不能审批自己发起的申请”；平台管理员永不显示业务审批操作；`CONFIRMATION` 支持 `STORE_ADMIN`、申请人本人或 action 明确允许的岗位角色
 - 前端隐藏无权入口与按钮，最终权限仍由后端接口校验
 
-## 认证与令牌约定
+## 认证与令牌约定（D17 Cookie 会话）
 
 - **访问令牌只存内存**（`src/auth/tokenMemory.ts`），不写入 `localStorage`/`sessionStorage`、不做持久化状态、不打印。
-- **刷新令牌**通过 `RefreshTokenStorage` 抽象管理：
-  - 默认 `MemoryRefreshTokenStorage`：T04 页面刷新后需重新登录；
-  - 预留 `CookieRefreshTokenStorage`（`VITE_AUTH_REFRESH_MODE=cookie`），等待 T06 后端接入 HttpOnly/Secure/SameSite Cookie 后启用持久刷新。
-  - 不使用 `localStorage`/`sessionStorage` 保存刷新令牌。
-- 登录流程：`POST /api/auth/login` → 保存内存 access / refresh storage → `GET /api/auth/me`；注册仅调用 `POST /api/auth/register`，不自动登录。
-- 401 时单飞调用 `POST /api/auth/refresh`（并发请求共享一次），成功后重试原请求一次并复用同一 `Idempotency-Key` 与 `X-Trace-Id`；失败清理会话并回到登录页。
+- **刷新令牌只存在于 HttpOnly Cookie** `shopops_refresh_token`（`SameSite=Lax`、`Path=/api/auth`、生产 `Secure`、7 天）；JavaScript 不读取、不写入 Cookie 值，也不使用 `localStorage`/`sessionStorage` 保存刷新令牌。
+- `src/auth/refreshStorage.ts` 的默认实现为 `CookieRefreshTokenStorage`；`MemoryRefreshTokenStorage` 仅作为测试替身保留。
+- 登录流程：`POST /api/auth/login` → 响应体仅保存内存 `access_token/token_type/expires_in` → `GET /api/auth/me` 校验并映射店铺角色；注册仅调用 `POST /api/auth/register`，不自动登录。
+- 启动/刷新页面：`bootstrap()` 先调用 `POST /api/auth/refresh`（请求体为空、无 `Authorization`、`credentials: "include"`）；401 视为未登录；网络/5xx 等暂时失败进入可重试错误态而不是误登出；成功后调用 `/api/auth/me`。
+- 401 时单飞调用 refresh（并发请求共享一次），成功后重试原请求一次并复用同一 `Idempotency-Key` 与 `X-Trace-Id`；仅 refresh 返回 401 才清理会话并回到登录页。
+- 退出登录：`POST /api/auth/logout`（`credentials: "include"`）清除服务端 Cookie，并始终清理本地内存会话；服务端退出失败时在登录页显示会话可能尚未撤销的警告。
+- `/api/auth/me` 的 `stores[].role` 严格校验为 `STORE_ADMIN/OPS/CS/APPROVER`，缺失或非法角色直接丢弃，绝不默认成 `OPS`。
 - 只能持久化非敏感的 `shopops:selectedStoreId`；店铺切换会校验成员资格、递增 `storeEpoch`、重挂载店铺作用域页面，后续请求携带新的 `X-Store-Id`。
 
-**T06 前限制**：认证/店铺后端尚未实现，登录/注册页只完成真实表单与错误态验证，联调会显示真实接口错误，不伪造登录成功。
+## 店铺管理与成员管理（T06-F / D18）
+
+- `/ops/stores`：调用 `GET /api/stores` 获取店铺详情，并从 `/api/auth/me` 合并当前角色；无店铺的已登录非平台用户可创建店铺，创建成功后刷新 `/me`、自动选中新店铺并成为 `STORE_ADMIN`/owner（由后端保证）。仅 `STORE_ADMIN` 可编辑名称/时区，其他店铺角色只读；不提供 owner 转让或 owner 修改。
+- `/ops/members`：调用 `GET /api/stores/{storeId}/members` 与 `GET /api/stores/{storeId}`；仅 `STORE_ADMIN` 可管理成员，`OPS/CS/APPROVER` 只读，平台管理员不进入。添加成员只接受已有用户 UUID 与单一角色，不做用户搜索/下拉；前端校验 UUID、禁止添加自己、阻止重复成员，并显示后端 `STATE_CONFLICT` 等错误。
+- 成员保护：店铺 owner 不可转让、移除或降级；至少保留一个启用中的 `STORE_ADMIN`（前端在已加载全量成员时禁用按钮，后端最终校验并返回 409 `STATE_CONFLICT`）；成员列表未全部加载时提示以后端校验为准。
+- 移除成员为同步软禁用：`DELETE` 返回 `OperationAccepted`，成功后刷新成员列表与 `/api/auth/me`；禁用/启用/改角色通过 `PATCH` 提交单一 `role` 或 `status`。
+- 写操作使用 `useIdempotentAction` 复用 UUIDv7 `Idempotency-Key`，不自动重试结果不确定的网络写请求；确定失败/成功后按新逻辑操作生成新 key。
+
+### Vite 开发代理与同源校验
+
+- Vite 代理使用 `changeOrigin: false`，不会改写浏览器发出的 `Origin`/`Referer`；后端 `SameOriginGuard` 按 `CORS_ALLOW_ORIGINS` 精确校验来源。
+- 通过网关 `http://localhost` 访问时同源校验自然通过；若直接使用 Vite 开发服务器（`http://localhost:5173`），后端需配置 `CORS_ALLOW_ORIGINS=http://localhost:5173`（默认仅含 `http://localhost,http://127.0.0.1`），不得通过放宽后端校验或伪造 Origin 绕过。
 
 ## 请求层
 
@@ -59,6 +72,7 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 
 - 解析统一成功/错误 envelope `{code,message,data,details,trace_id,request_id}`。
 - 错误码文案来自 `specs/errors/error-codes.json` 生成的 `errorCatalog.ts`；未知错误回退后端 message，不展示堆栈。
+- 所有请求携带 `credentials: "include"`；refresh 请求不带 body、`Authorization` 或 `Content-Type`。
 - 自动注入 `Authorization`、`X-Store-Id`（`/api/ops/**`、`/api/agent/**`）、UUIDv7 `X-Trace-Id`。
 - 写接口自动生成 UUIDv7 `Idempotency-Key`；配合 `useIdempotentAction` 实现防重复点击、失败重试复用同一 key、成功后新操作新 key。
 - 超时/网络异常映射为客户端错误源，与后端稳定错误码区分；`Retry-After` 可解析。
@@ -91,8 +105,8 @@ scripts/healthcheck core
 - `frontend/nginx.conf` 配置 SPA history fallback，`/ops/...` 等深链接刷新不会 404；根网关 Nginx 继续负责 `/api/**` 路由。
 - 容器健康检查请求 `/`；前端镜像不依赖 `../specs`（生成文件已提交）。
 
-## 明确不包含（T04 边界）
+## 明确不包含（当前边界）
 
-- 不写真实业务接口逻辑、不伪造业务数据、不宣称 G-13 已完成。
-- 不接真实登录/刷新后端（T06）、不接真实 Run/SSE 后端（T21/T24）、不实现业务审批/下单/秒杀等页面逻辑。
-- 不引入 Playwright E2E（T29 负责）。
+- 不伪造登录成功或业务数据；认证/店铺/成员接口失败时展示真实接口错误与可恢复状态。
+- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；不实现店铺 owner 转让、其他店铺配置编辑，也不实现商品/订单/审批/下单/秒杀等业务页面逻辑。
+- 不接真实 Run/SSE 后端（T21/T24），不引入 Playwright E2E（T29 负责）。

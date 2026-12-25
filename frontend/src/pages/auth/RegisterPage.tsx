@@ -59,7 +59,7 @@ export function RegisterPage() {
     <div>
       <Typography.Title level={3}>注册</Typography.Title>
       <Typography.Paragraph type="secondary">
-        注册消费者账号；T06 接入认证接口前仅做表单与错误态验证。
+        注册消费者账号；注册成功后请前往登录页登录，不会自动创建登录会话。
       </Typography.Paragraph>
       {error ? (
         <Alert

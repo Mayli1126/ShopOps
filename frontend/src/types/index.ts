@@ -11,6 +11,7 @@ export interface StoreMembership {
 export type RouteAccess =
   | { kind: 'public' }
   | { kind: 'authenticated' }
+  | { kind: 'authenticatedNonPlatform' }
   | { kind: 'store'; roles?: StoreRole[] }
   | { kind: 'platform' }
   | { kind: 'storeOrPlatform'; storeRoles?: StoreRole[] };

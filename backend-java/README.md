@@ -1,4 +1,4 @@
-# backend-java (T02 skeleton + T05 base seed)
+# backend-java (T02 skeleton + T05 base seed + T06 auth/RBAC/stores)
 
 Java 21 + Spring Boot 3.3.5 modular-monolith skeleton for ShopOps (implementation doc §2.7).
 Business features are implemented in later tasks (T06+); T02 provides the technical foundation and
@@ -16,9 +16,102 @@ T05 adds deterministic base seed data. T05 does not implement T06+ business APIs
 - Embedded servlet container: Undertow. T01 Nginx location blocks set location-level proxy headers without re-setting `Host`, so the gateway sends `Host: backend_java_upstream`; Tomcat 10.1 rejects underscores in Host while Undertow accepts it. T02 is not allowed to modify `deploy/nginx/**`; the gateway Host header should be fixed in a later infra cleanup and this note removed if switching back to Tomcat.
 - Testcontainers MySQL 8 integration tests using the local `mysql:8.0` image.
 
+## T06 auth / RBAC / store
+
+Implemented endpoints (contract: `specs/openapi/shopops-java.json`):
+
+- `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`,
+  `POST /api/auth/logout`, `GET /api/auth/me`, `GET /api/auth/jwks`
+- `GET/POST /api/stores`, `GET/PATCH /api/stores/{storeId}`,
+  `GET/POST /api/stores/{storeId}/members`,
+  `PATCH/DELETE /api/stores/{storeId}/members/{userId}`
+- `POST /api/internal/authz/check` (service-token only)
+
+### JWT keys (local development)
+
+JWT uses RS256, 15-minute access tokens with `sub/jti/platform_role/iss/aud/exp` and no store
+roles. Keys are read from `JWT_PRIVATE_KEY_PATH` and `JWT_PUBLIC_KEY_PATH` (defaults
+`deploy/secrets/jwt-private.pem` / `jwt-public.pem`). Startup fails fast if either file is
+missing, malformed, weaker than 2048 bits, or mismatched. Never commit private keys.
+
+Generate disposable local keys from the repository root:
+
+```bash
+mkdir -p deploy/secrets
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out deploy/secrets/jwt-private.pem
+openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-public.pem
+```
+
+`GET /api/auth/jwks` exposes only the public JWK (`kty/use/alg/kid/n/e`); `kid` is the RFC 7638
+public-key thumbprint (stable across restarts with the same key). Tests generate an ephemeral
+RSA key pair in the JVM and never use committed keys.
+
+### Refresh cookie (D17)
+
+- Cookie name `shopops_refresh_token`; attributes `HttpOnly; SameSite=Lax; Path=/api/auth;
+  Max-Age=604800`; `Secure` is enabled in production and can be disabled for local HTTP dev/test
+  via `AUTH_COOKIE_SECURE=false` (or default `dev/test` environment).
+- Login/refresh response bodies contain only `access_token/token_type/expires_in`; the opaque
+  256-bit refresh token is sent only via `Set-Cookie`. Refresh reads only the cookie (no body;
+  any body is ignored) and rotates both DB hash and cookie atomically. Logout revokes the current
+  session (if the cookie matches) and always clears the cookie with `Max-Age=0`.
+- `auth_sessions` stores only the SHA-256 hash of the refresh token; raw tokens/passwords/cookies
+  are never logged or written to audit. Access tokens remain valid until their short TTL after
+  logout; every `/api/ops/**` request re-checks live user/member/store status.
+- `/api/auth/refresh` and `/api/auth/logout` validate `Origin` (then `Referer`) against
+  `CORS_ALLOW_ORIGINS` (default dev: `http://localhost,http://127.0.0.1`; production: exact
+  frontend origin). Missing Origin/Referer is allowed for non-browser clients; mismatches and
+  `Origin: null` are rejected (refresh `401 UNAUTHORIZED`, logout `403 FORBIDDEN`).
+- Frontend must use same-origin deployment (Nginx `/api` proxy) with `credentials: 'same-origin'`;
+  JS never reads the refresh cookie and does not persist refresh tokens in localStorage.
+
+### Member/store boundaries (D16/D18)
+
+- `STORE_ADMIN` has all store business permissions; `OPS`/`CS`/`APPROVER` keep §7.6 boundaries;
+  `APPROVAL` cannot be decided by its requester; `PLATFORM_ADMIN` has no store business permission
+  and cannot create/join stores or approve store actions.
+- `POST /api/stores` creates `store_type=REAL`; creator is owner and `STORE_ADMIN`. There is no
+  owner transfer in v1: `owner_id` is immutable and the owner cannot be removed, disabled or have
+  its role changed even if another `STORE_ADMIN` exists. At least one active `STORE_ADMIN` must
+  remain. `DELETE` soft-disables (`status=DISABLED`), takes effect immediately for `X-Store-Id`.
+- One member has one role; duplicate/self member writes and last-admin protection return `409
+  STATE_CONFLICT` (details include `reason`). All member writes require `STORE_ADMIN`; reads are
+  allowed to any active store member.
+- `/api/ops/**` requires `X-Store-Id` and live active membership; `/api/ops/health` and
+  `/api/ops/simulator/**` follow D9 exemptions. Non-members and non-existent stores both return
+  `403 CROSS_STORE_ACCESS` with audit (`00000000-0000-0000-0000-000000000000` sentinel for
+  global auth audit rows).
+- `Permission` enum values accepted by `/api/internal/authz/check`: `STORE_READ`, `STORE_UPDATE`,
+  `STORE_MEMBER_READ`, `STORE_MEMBER_MANAGE`, `STORE_CONFIG_READ`, `STORE_CONFIG_WRITE`,
+  `AUDIT_READ`, `OPS_READ`, `DRAFT_WRITE`, `HIGH_RISK_PROPOSE`, `REFUND_COMPENSATION_PROPOSE`,
+  `APPROVAL_DECIDE`, `CONFIRMATION_DECIDE`, `SUPPORT_HANDLE`. Empty `permission` checks active
+  membership only.
+
+### Auth config and rate limits
+
+Environment variables / `shopops.auth.*` properties: `JWT_ISSUER`, `JWT_AUDIENCE`,
+`JWT_PRIVATE_KEY_PATH`, `JWT_PUBLIC_KEY_PATH`, `REFRESH_TOKEN_TTL_DAYS`,
+`AUTH_COOKIE_SECURE`, `SERVICE_TOKEN`, `REDIS_URL`, `CORS_ALLOW_ORIGINS`.
+Passwords use BCrypt cost 12 (8-72 bytes at registration). Default rate limits: login failures
+5/15min per username and 20/15min per IP; registration 5/hour per IP; refresh 60/min per IP.
+Redis uses atomic Lua counters with hashed keys; if Redis is unavailable a bounded in-memory
+fallback enforces the same limits and fails closed when saturated (never fail-open). Rate limit
+errors are `429 RATE_LIMITED` with `Retry-After`.
+
+### Audit conventions
+
+All auth rows use `store_id=00000000-0000-0000-0000-000000000000` (reserved global sentinel),
+`biz_type=AUTH`, `source=AUTH_API`; store/member rows use the target `store_id`,
+`source=STORE_API`; ops access denials use `source=OPS_API`, `biz_type=STORE_ACCESS`.
+Actions include `AUTH_REGISTER`, `AUTH_LOGIN_SUCCESS`, `AUTH_LOGIN_FAILED`,
+`AUTH_REFRESH_ROTATED`, `AUTH_REFRESH_DENIED`, `AUTH_LOGOUT`, `STORE_CREATED`, `STORE_UPDATED`,
+`STORE_MEMBER_ADDED`, `STORE_MEMBER_UPDATED`, `STORE_MEMBER_REMOVED`,
+`CROSS_STORE_ACCESS_DENIED`, `ACCESS_DENIED`. Payloads are masked and contain no passwords,
+tokens, cookies or key material.
+
 ## Run tests
 
-Requires Docker (Testcontainers MySQL 8). From `backend-java/`:
+Requires Docker (Testcontainers MySQL 8 and Redis 7). From `backend-java/`:
 
 ```bash
 ./mvnw -q test

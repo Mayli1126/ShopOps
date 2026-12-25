@@ -22,6 +22,13 @@ const platformAdminContext: AccessContext = {
   selectedStoreId: null,
 };
 
+const noStoreContext: AccessContext = {
+  authenticated: true,
+  platformRole: 'NONE',
+  stores: [],
+  selectedStoreId: null,
+};
+
 describe('D16 store owner permissions', () => {
   it('allows STORE_ADMIN to access every store ops route except platform-only eval', () => {
     const opsRoutes = routeSpecs.filter((spec) => spec.group === 'ops');
@@ -154,5 +161,24 @@ describe('D16 store owner permissions', () => {
     expect(canWriteStoreBusiness('OPS', 'NONE')).toBe(false);
     expect(canWriteStoreBusiness('OPS', 'NONE', ['OPS'])).toBe(true);
     expect(canWriteStoreBusiness('STORE_ADMIN', 'PLATFORM_ADMIN')).toBe(false);
+  });
+});
+
+describe('D18 authenticated non-platform access', () => {
+  it('allows a logged-in user without stores to access overview and store management only', () => {
+    const ops = routeSpecs.find((spec) => spec.path === '/ops');
+    const stores = routeSpecs.find((spec) => spec.path === '/ops/stores');
+    const members = routeSpecs.find((spec) => spec.path === '/ops/members');
+    const products = routeSpecs.find((spec) => spec.path === '/ops/products');
+    expect(canAccess(ops!.access, noStoreContext)).toBe(true);
+    expect(canAccess(stores!.access, noStoreContext)).toBe(true);
+    expect(canAccess(members!.access, noStoreContext)).toBe(false);
+    expect(canAccess(products!.access, noStoreContext)).toBe(false);
+  });
+
+  it('denies unauthenticated users and platform admins on non-platform routes', () => {
+    const access = { kind: 'authenticatedNonPlatform' as const };
+    expect(canAccess(access, { ...noStoreContext, authenticated: false })).toBe(false);
+    expect(canAccess(access, platformAdminContext)).toBe(false);
   });
 });

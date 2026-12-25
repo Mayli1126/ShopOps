@@ -1,14 +1,17 @@
 import type { ReactNode } from 'react';
 import { useAuthStore } from '@/auth/authStore';
 import { StateView } from '@/components/states/StateView';
+import { SessionErrorState } from './RequireAuth';
 
 export function RequireStore({ children }: { children: ReactNode }) {
   const status = useAuthStore((state) => state.status);
   const stores = useAuthStore((state) => state.stores);
   const selectedStoreId = useAuthStore((state) => state.selectedStoreId);
 
+  if (status === 'unknown') return <StateView kind="loading" description="正在检查登录状态…" />;
+  if (status === 'error') return <SessionErrorState />;
   if (status !== 'authenticated') {
-    return <StateView kind="loading" description="正在检查登录状态…" />;
+    return <StateView kind="forbidden" title="需要登录" description="请先登录后访问店铺页面。" />;
   }
   if (stores.length === 0) {
     return (

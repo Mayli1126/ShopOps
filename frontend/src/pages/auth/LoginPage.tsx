@@ -18,6 +18,7 @@ function loginErrorMessage(error: ApiError): string {
 
 export function LoginPage() {
   const login = useAuthStore((state) => state.login);
+  const logoutWarning = useAuthStore((state) => state.logoutWarning);
   const navigate = useNavigate();
   const location = useLocation();
   const [submitting, setSubmitting] = useState(false);
@@ -47,8 +48,18 @@ export function LoginPage() {
     <div>
       <Typography.Title level={3}>登录</Typography.Title>
       <Typography.Paragraph type="secondary">
-        T06 接入认证接口前，本页仅完成真实表单与错误态验证，不伪造登录成功。
+        使用 ShopOps 账号登录；访问令牌仅保存在内存，刷新会话由 HttpOnly Cookie 管理。
       </Typography.Paragraph>
+      {logoutWarning ? (
+        <Alert
+          type="warning"
+          showIcon
+          data-testid="logout-warning"
+          message="退出提示"
+          description={logoutWarning}
+          style={{ marginBottom: 16 }}
+        />
+      ) : null}
       {error ? (
         <Alert
           type="error"

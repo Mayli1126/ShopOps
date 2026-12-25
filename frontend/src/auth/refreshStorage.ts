@@ -8,8 +8,8 @@ export interface RefreshTokenStorage {
 }
 
 /**
- * T04 default: keep the opaque refresh token only in memory.
- * No localStorage/sessionStorage persistence is allowed for refresh tokens.
+ * Test-only substitute for isolated unit tests. It is not a runtime default.
+ * D17 production path is CookieRefreshTokenStorage (HttpOnly cookie).
  */
 export class MemoryRefreshTokenStorage implements RefreshTokenStorage {
   readonly mode = 'memory' as const;
@@ -29,9 +29,9 @@ export class MemoryRefreshTokenStorage implements RefreshTokenStorage {
 }
 
 /**
- * Adapter placeholder for T06 HttpOnly Cookie mode.
- * JavaScript must not read the refresh token; the browser sends the cookie
- * with same-origin /api/auth/refresh requests.
+ * D17 adapter: refresh token lives in an HttpOnly SameSite=Lax cookie
+ * (name: shopops_refresh_token, Path=/api/auth), managed by the browser and backend.
+ * JavaScript must never read or write the cookie value.
  */
 export class CookieRefreshTokenStorage implements RefreshTokenStorage {
   readonly mode = 'cookie' as const;
@@ -52,12 +52,7 @@ export class CookieRefreshTokenStorage implements RefreshTokenStorage {
 let storage: RefreshTokenStorage | null = null;
 
 export function getRefreshTokenStorage(): RefreshTokenStorage {
-  if (storage === null) {
-    const configured = import.meta.env.VITE_AUTH_REFRESH_MODE;
-    storage = configured === 'cookie'
-      ? new CookieRefreshTokenStorage()
-      : new MemoryRefreshTokenStorage();
-  }
+  if (storage === null) storage = new CookieRefreshTokenStorage();
   return storage;
 }
 

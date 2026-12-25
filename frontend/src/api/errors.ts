@@ -71,6 +71,12 @@ export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError;
 }
 
+export function errorMessage(error: unknown): string {
+  if (isApiError(error)) return error.userMessage;
+  if (error instanceof Error && error.message) return error.message;
+  return '操作失败，请稍后重试';
+}
+
 export function codeForHttpStatus(status: number): string {
   if (status === 400) return 'VALIDATION_ERROR';
   if (status === 401) return 'UNAUTHORIZED';

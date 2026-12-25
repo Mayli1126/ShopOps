@@ -197,7 +197,7 @@ export class SseClient {
         method: 'GET',
         headers,
         signal: controller.signal,
-        credentials: 'same-origin',
+        credentials: 'include',
       });
       if (!response.ok || !response.body) {
         throw new Error(`SSE HTTP ${response.status}`);

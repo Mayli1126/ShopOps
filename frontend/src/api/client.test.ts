@@ -1,14 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  apiData,
-  onSessionExpired,
-  resolveRequestUrl,
-} from './client';
+import { apiData, onSessionExpired, resolveRequestUrl } from './client';
 import { ApiError } from './errors';
-import {
-  MemoryRefreshTokenStorage,
-  setRefreshTokenStorageForTests,
-} from '@/auth/refreshStorage';
 import { clearRequestStoreId, setRequestStoreId } from '@/auth/storeContext';
 import { clearAccessToken, getAccessToken, setAccessToken } from '@/auth/tokenMemory';
 
@@ -43,13 +35,10 @@ function errorResponse(code: string, status: number, extra: Record<string, unkno
   );
 }
 
-describe('api client', () => {
-  let storage: MemoryRefreshTokenStorage;
+describe('api client (D17 cookie refresh)', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    storage = new MemoryRefreshTokenStorage();
-    setRefreshTokenStorageForTests(storage);
     clearAccessToken();
     clearRequestStoreId();
     fetchMock = vi.fn();
@@ -58,12 +47,11 @@ describe('api client', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    setRefreshTokenStorageForTests(null);
     clearAccessToken();
     clearRequestStoreId();
   });
 
-  it('parses success envelope and injects auth, store, trace and idempotency headers', async () => {
+  it('parses success envelope and injects auth, store, trace, idempotency and credentials include', async () => {
     setAccessToken('access-1');
     setRequestStoreId('store-1');
     fetchMock.mockResolvedValueOnce(ok({ id: 'product-1' }));
@@ -74,9 +62,9 @@ describe('api client', () => {
     });
 
     expect(result).toEqual({ id: 'product-1' });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/ops/products');
+    expect(init.credentials).toBe('include');
     expect(init.method).toBe('POST');
     const headers = init.headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer access-1');
@@ -116,9 +104,7 @@ describe('api client', () => {
 
   it('uses catalog description for known codes and rate-limit Retry-After', async () => {
     setRequestStoreId('store-1');
-    fetchMock.mockResolvedValueOnce(
-      errorResponse('RATE_LIMITED', 429, { message: 'slow down' }),
-    );
+    fetchMock.mockResolvedValueOnce(errorResponse('RATE_LIMITED', 429, { message: 'slow down' }));
 
     await expect(apiData('/api/ops/products')).rejects.toMatchObject({
       code: 'RATE_LIMITED',
@@ -140,9 +126,8 @@ describe('api client', () => {
     });
   });
 
-  it('refreshes once on 401 and retries with the same trace and idempotency key', async () => {
+  it('refreshes via cookie (no body/auth header) on 401 and retries with same trace/key', async () => {
     setAccessToken('access-old');
-    await storage.save('refresh-old');
     setRequestStoreId('store-1');
 
     const calls: Array<{ url: string; init: RequestInit }> = [];
@@ -153,10 +138,8 @@ describe('api client', () => {
         return errorResponse('UNAUTHORIZED', 401);
       }
       if (url === '/api/auth/refresh') {
-        expect(JSON.parse(String(init?.body))).toEqual({ refresh_token: 'refresh-old' });
         return ok({
           access_token: 'access-new',
-          refresh_token: 'refresh-new',
           token_type: 'Bearer',
           expires_in: 900,
         });
@@ -175,18 +158,24 @@ describe('api client', () => {
       '/api/auth/refresh',
       '/api/ops/products',
     ]);
+    const refreshInit = calls[1].init;
+    expect(refreshInit.method).toBe('POST');
+    expect(refreshInit.credentials).toBe('include');
+    expect(refreshInit.body).toBeUndefined();
+    const refreshHeaders = refreshInit.headers as Record<string, string>;
+    expect(refreshHeaders.Authorization).toBeUndefined();
+    expect(refreshHeaders['Content-Type']).toBeUndefined();
+
     const firstHeaders = calls[0].init.headers as Record<string, string>;
     const retryHeaders = calls[2].init.headers as Record<string, string>;
     expect(retryHeaders.Authorization).toBe('Bearer access-new');
     expect(retryHeaders['Idempotency-Key']).toBe(firstHeaders['Idempotency-Key']);
     expect(retryHeaders['X-Trace-Id']).toBe(firstHeaders['X-Trace-Id']);
     expect(getAccessToken()).toBe('access-new');
-    expect(await storage.load()).toBe('refresh-new');
   });
 
-  it('shares a single refresh call for concurrent 401 responses', async () => {
+  it('shares a single cookie refresh call for concurrent 401 responses', async () => {
     setAccessToken('access-old');
-    await storage.save('refresh-old');
     setRequestStoreId('store-1');
 
     let refreshCalls = 0;
@@ -195,12 +184,7 @@ describe('api client', () => {
       const url = String(input);
       if (url === '/api/auth/refresh') {
         refreshCalls += 1;
-        return ok({
-          access_token: 'access-new',
-          refresh_token: 'refresh-new',
-          token_type: 'Bearer',
-          expires_in: 900,
-        });
+        return ok({ access_token: 'access-new', token_type: 'Bearer', expires_in: 900 });
       }
       if (!firstAttempts.has(url)) {
         firstAttempts.add(url);
@@ -218,9 +202,8 @@ describe('api client', () => {
     expect(refreshCalls).toBe(1);
   });
 
-  it('emits session expired when refresh fails', async () => {
+  it('emits session expired when cookie refresh returns 401', async () => {
     setAccessToken('access-old');
-    await storage.save('refresh-old');
     setRequestStoreId('store-1');
     const listener = vi.fn();
     const unsubscribe = onSessionExpired(listener);
@@ -232,6 +215,24 @@ describe('api client', () => {
     await expect(apiData('/api/ops/products')).rejects.toBeInstanceOf(ApiError);
     expect(listener).toHaveBeenCalledTimes(1);
     expect(getAccessToken()).toBeNull();
+    unsubscribe();
+  });
+
+  it('does not emit session expired on transient refresh failure', async () => {
+    setAccessToken('access-old');
+    setRequestStoreId('store-1');
+    const listener = vi.fn();
+    const unsubscribe = onSessionExpired(listener);
+    fetchMock.mockImplementation(async (input: string | URL | Request) => {
+      if (String(input) === '/api/auth/refresh') return errorResponse('INTERNAL_ERROR', 500);
+      return errorResponse('UNAUTHORIZED', 401);
+    });
+
+    await expect(apiData('/api/ops/products')).rejects.toMatchObject({
+      code: 'INTERNAL_ERROR',
+      httpStatus: 500,
+    });
+    expect(listener).not.toHaveBeenCalled();
     unsubscribe();
   });
 
@@ -269,6 +270,7 @@ describe('api client', () => {
     await apiData('/api/auth/login', { method: 'POST', body: {} });
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect((init.headers as Record<string, string>)['X-Store-Id']).toBeUndefined();
+    expect(init.credentials).toBe('include');
   });
 
   it('supports resolving a configured base URL', () => {

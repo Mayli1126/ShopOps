@@ -34,8 +34,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 登录并获取 access/refresh token
-         * @description 登录并获取 access/refresh token
+         * 登录并获取 access token（refresh token 通过 HttpOnly Cookie 下发）
+         * @description 登录成功后响应体只返回 access_token/token_type/expires_in；refresh token 由 Set-Cookie 写入 HttpOnly、SameSite=Lax、Path=/api/auth 的 Cookie（生产 Secure），响应体不返回 refresh_token。
          */
         post: operations["loginUser"];
         delete?: never;
@@ -54,8 +54,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 轮换刷新令牌
-         * @description 轮换刷新令牌
+         * 轮换刷新令牌（依赖 HttpOnly Cookie）
+         * @description 从 HttpOnly Cookie `shopops_refresh_token` 读取 refresh token 并轮换；成功后 Set-Cookie 下发新 refresh token，响应体只返回新的 access_token/token_type/expires_in；旧 refresh token 立即失效。无效/撤销/过期/缺失 Cookie 返回 UNAUTHORIZED。校验同源 Origin/Referer 防 CSRF。
          */
         post: operations["refreshToken"];
         delete?: never;
@@ -74,8 +74,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 撤销当前会话
-         * @description 撤销当前会话
+         * 撤销当前会话并清理 refresh Cookie
+         * @description 携带 Bearer access token 撤销当前会话的 refresh token（若 Cookie 存在则一并撤销并清除 Cookie）；响应 Set-Cookie Max-Age=0 清除 refresh cookie；access token 短 TTL 自然过期。
          */
         post: operations["logoutUser"];
         delete?: never;
@@ -2803,9 +2803,9 @@ export interface components {
             /** Format: date-time */
             checked_at?: string;
         };
+        /** @description 响应体只包含 access token 元数据；refresh token 仅通过 HttpOnly Cookie 传输，不在 body 返回。 */
         AuthTokens: {
             access_token: string;
-            refresh_token: string;
             token_type: string;
             expires_in: number;
         };
@@ -2819,9 +2819,10 @@ export interface components {
             };
             stores?: {
                 /** Format: uuid */
-                store_id?: string;
-                name?: string;
-                role?: string;
+                store_id: string;
+                name: string;
+                /** @enum {string} */
+                role: "STORE_ADMIN" | "OPS" | "CS" | "APPROVER";
             }[];
         };
         Store: {
@@ -2851,7 +2852,8 @@ export interface components {
             user_id: string;
             /** @enum {string} */
             role: "STORE_ADMIN" | "OPS" | "CS" | "APPROVER";
-            status: string;
+            /** @enum {string} */
+            status: "ACTIVE" | "DISABLED";
         };
         Product: {
             /** Format: uuid */
@@ -3737,6 +3739,8 @@ export interface operations {
             /** @description 成功 */
             200: {
                 headers: {
+                    /** @description Refresh token cookie: HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=604800; Secure in production. The refresh token is never returned in the response body. */
+                    "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3790,17 +3794,13 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": {
-                    refresh_token: string;
-                };
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description 成功 */
             200: {
                 headers: {
+                    /** @description Refresh token cookie: HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=604800; Secure in production. The refresh token is never returned in the response body. */
+                    "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3859,6 +3859,8 @@ export interface operations {
             /** @description 成功 */
             200: {
                 headers: {
+                    /** @description Clears refresh token cookie (Max-Age=0). */
+                    "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4001,7 +4003,12 @@ export interface operations {
     };
     listMyStores: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4325,7 +4332,12 @@ export interface operations {
     };
     listStoreMembers: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+            };
             header?: never;
             path: {
                 storeId: string;
@@ -4463,6 +4475,15 @@ export interface operations {
             };
             /** @description 错误响应 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复成员/最后一个 STORE_ADMIN 保护/成员变更冲突） */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4638,6 +4659,15 @@ export interface operations {
             };
             /** @description 错误响应 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 状态冲突（重复成员/最后一个 STORE_ADMIN 保护/成员变更冲突） */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -23,6 +23,7 @@ const STORE_OR_PLATFORM_ACCESS: RouteAccess = {
   storeRoles: ALL_STORE_ROLES,
 };
 const PLATFORM_ACCESS: RouteAccess = { kind: 'platform' };
+const AUTHENTICATED_NON_PLATFORM_ACCESS: RouteAccess = { kind: 'authenticatedNonPlatform' };
 
 function authRoute(path: string, title: string, description: string): RouteSpec {
   return { path, title, description, group: 'auth', access: { kind: 'public' } };
@@ -80,7 +81,7 @@ export const routeSpecs: RouteSpec[] = [
   consumerRoute('/support/:ticketId', '客服工单', '客服工单详情骨架，待接入消息、引用与转人工状态。'),
 
   // Ops overview and product/inventory
-  opsRoute('/ops', '运营概览', '运营端工作台骨架，展示当前店铺上下文，不展示伪造指标。', STORE_ACCESS, true, '概览'),
+  opsRoute('/ops', '运营概览', '运营端工作台；无店铺时展示创建店铺入口，不展示伪造指标。', AUTHENTICATED_NON_PLATFORM_ACCESS, true, '概览'),
   opsRoute('/ops/products', '商品管理', '商品列表骨架，待接入版本、合规与审批状态。', OPS_READ_ACCESS, true, '商品与库存'),
   opsRoute('/ops/products/:id', '商品详情', '商品详情与版本/合规骨架，待接入商品接口。', OPS_READ_ACCESS, false, '商品与库存'),
   opsRoute('/ops/inventory', '库存管理', '库存与流水骨架，待接入库存接口。', OPS_READ_ACCESS, true, '商品与库存'),
@@ -121,7 +122,7 @@ export const routeSpecs: RouteSpec[] = [
   // Ops knowledge/memory/store/member
   opsRoute('/ops/knowledge', '知识库', '知识文档版本与发布/重建骨架，待接入知识接口。', STORE_OR_PLATFORM_ACCESS, true, '知识与管理'),
   opsRoute('/ops/memories', '长期记忆', '长期记忆查看/修改/删除骨架，待接入记忆接口。', STORE_ACCESS, true, '知识与管理'),
-  opsRoute('/ops/stores', '店铺管理', '店铺信息与管理骨架；STORE_ADMIN 拥有全部管理权限，其余店铺角色只读，平台管理员不进入店铺管理。', STORE_ACCESS, true, '知识与管理'),
+  opsRoute('/ops/stores', '店铺管理', '我的店铺列表；已登录非平台用户可创建店铺，STORE_ADMIN 可编辑名称/时区，其余店铺角色只读。', AUTHENTICATED_NON_PLATFORM_ACCESS, true, '知识与管理'),
   opsRoute('/ops/members', '成员管理', '店铺成员与角色骨架；成员/配置管理仅 STORE_ADMIN 可执行，其余店铺角色只读，平台管理员不进入店铺管理。', STORE_ACCESS, true, '知识与管理'),
 ];
 

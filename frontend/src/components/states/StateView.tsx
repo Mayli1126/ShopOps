@@ -84,7 +84,20 @@ export function StateView({
   if (kind === 'empty') {
     return (
       <div className={className} data-state={kind}>
-        <Empty description={resolvedDescription}>{action}</Empty>
+        <Empty
+          description={
+            title ? (
+              <Space direction="vertical" size={4}>
+                <Typography.Text strong>{resolvedTitle}</Typography.Text>
+                <Typography.Text type="secondary">{resolvedDescription}</Typography.Text>
+              </Space>
+            ) : (
+              resolvedDescription
+            )
+          }
+        >
+          {action}
+        </Empty>
       </div>
     );
   }

@@ -5,6 +5,9 @@ export type AuthTokens = JavaComponents['schemas']['AuthTokens'];
 export type MeResult = JavaComponents['schemas']['MeResult'];
 export type Store = JavaComponents['schemas']['Store'];
 export type StoreMember = JavaComponents['schemas']['StoreMember'];
+export type StoreMemberRole = StoreMember['role'];
+export type MemberStatus = StoreMember['status'];
+export type OperationAccepted = JavaComponents['schemas']['OperationAccepted'];
 export type PageData<T> = {
   items: T[];
   total: number;

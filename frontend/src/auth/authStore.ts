@@ -1,15 +1,16 @@
 import { create } from 'zustand';
 import { authApi, type RegisterRequest } from '@/api/auth';
-import { refreshAccessToken } from '@/api/client';
-import type { AuthTokens, MeResult } from '@/api/types';
+import { refreshSession } from '@/api/client';
+import { isApiError } from '@/api/errors';
+import type { MeResult } from '@/api/types';
 import type { StoreMembership, StoreRole } from '@/types';
-import { getRefreshTokenStorage } from './refreshStorage';
 import { clearRequestStoreId, setRequestStoreId } from './storeContext';
 import { clearAccessToken, setAccessToken } from './tokenMemory';
 
 const STORAGE_SELECTED_STORE_KEY = 'shopops:selectedStoreId';
+const VALID_STORE_ROLES: StoreRole[] = ['STORE_ADMIN', 'OPS', 'CS', 'APPROVER'];
 
-export type AuthStatus = 'unknown' | 'anonymous' | 'authenticated';
+export type AuthStatus = 'unknown' | 'anonymous' | 'authenticated' | 'error';
 
 export interface AuthUser {
   id: string;
@@ -24,10 +25,13 @@ export interface AuthState {
   stores: StoreMembership[];
   selectedStoreId: string | null;
   storeEpoch: number;
+  bootstrapError: unknown;
+  logoutWarning: string | null;
   login: (username: string, password: string) => Promise<void>;
   register: (input: RegisterRequest) => Promise<MeResult>;
   logout: () => Promise<void>;
   bootstrap: () => Promise<void>;
+  refreshMe: () => Promise<MeResult>;
   selectStore: (storeId: string) => void;
   clearSession: () => void;
 }
@@ -50,17 +54,28 @@ function writeStoredStoreId(storeId: string | null): void {
   }
 }
 
+function isStoreRole(value: unknown): value is StoreRole {
+  return typeof value === 'string' && (VALID_STORE_ROLES as string[]).includes(value);
+}
+
+/** Strictly validate backend roles; never default a missing/unknown role to OPS. */
 function mapStores(me: MeResult): StoreMembership[] {
   const stores = me.stores ?? [];
-  return stores
-    .filter((store): store is { store_id: string; name?: string; role?: string } =>
-      typeof store.store_id === 'string' && store.store_id.length > 0,
-    )
-    .map((store) => ({
-      storeId: store.store_id,
-      name: store.name ?? store.store_id,
-      role: (store.role ?? 'OPS') as StoreRole,
-    }));
+  const mapped: StoreMembership[] = [];
+  for (const store of stores) {
+    if (
+      !store ||
+      typeof store.store_id !== 'string' ||
+      !store.store_id ||
+      typeof store.name !== 'string' ||
+      !store.name ||
+      !isStoreRole(store.role)
+    ) {
+      continue;
+    }
+    mapped.push({ storeId: store.store_id, name: store.name, role: store.role });
+  }
+  return mapped;
 }
 
 function pickSelectedStore(
@@ -73,21 +88,18 @@ function pickSelectedStore(
   return stores[0]?.storeId ?? null;
 }
 
-async function saveTokens(tokens: AuthTokens): Promise<void> {
-  setAccessToken(tokens.access_token);
-  await getRefreshTokenStorage().save(tokens.refresh_token);
-}
-
 export const useAuthStore = create<AuthState>()((set, get) => ({
   status: 'unknown',
   user: null,
   stores: [],
   selectedStoreId: null,
   storeEpoch: 0,
+  bootstrapError: null,
+  logoutWarning: null,
 
   async login(username: string, password: string): Promise<void> {
     const tokens = await authApi.login({ username, password });
-    await saveTokens(tokens);
+    setAccessToken(tokens.access_token);
     try {
       const me = await authApi.me();
       const stores = mapStores(me);
@@ -100,11 +112,12 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
         stores,
         selectedStoreId: selected,
         storeEpoch: get().storeEpoch + 1,
+        bootstrapError: null,
+        logoutWarning: null,
       });
     } catch (error) {
       clearAccessToken();
-      await getRefreshTokenStorage().clear();
-      setRequestStoreId(null);
+      clearRequestStoreId();
       writeStoredStoreId(null);
       throw error;
     }
@@ -115,31 +128,38 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
   },
 
   async logout(): Promise<void> {
+    let warning: string | null = null;
     try {
       if (get().status === 'authenticated') {
         await authApi.logout();
       }
     } catch {
-      // Local logout must always succeed even if the revoke call is unavailable.
+      warning = '服务端会话可能尚未撤销，请稍后重试退出或关闭浏览器。';
     } finally {
       get().clearSession();
+      if (warning) set({ logoutWarning: warning });
     }
   },
 
   async bootstrap(): Promise<void> {
-    if (get().status !== 'unknown') return;
-    const storage = getRefreshTokenStorage();
-    if (storage.mode === 'memory') {
-      const token = await storage.load();
-      if (!token) {
-        set({ status: 'anonymous' });
-        return;
-      }
-    }
-    const access = await refreshAccessToken();
-    if (!access) {
-      set({ status: 'anonymous' });
+    if (get().status === 'authenticated' || get().status === 'anonymous') return;
+    set({ status: 'unknown', bootstrapError: null });
+    const outcome = await refreshSession();
+    if (outcome.status === 'unauthorized') {
+      clearAccessToken();
       clearRequestStoreId();
+      writeStoredStoreId(null);
+      set({
+        status: 'anonymous',
+        user: null,
+        stores: [],
+        selectedStoreId: null,
+        bootstrapError: null,
+      });
+      return;
+    }
+    if (outcome.status === 'error') {
+      set({ status: 'error', bootstrapError: outcome.error });
       return;
     }
     try {
@@ -153,11 +173,41 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
         user: me.user,
         stores,
         selectedStoreId: selected,
+        storeEpoch: get().storeEpoch + 1,
+        bootstrapError: null,
+        logoutWarning: null,
       });
-    } catch {
-      get().clearSession();
-      set({ status: 'anonymous' });
+    } catch (error) {
+      if (isApiError(error) && error.httpStatus === 401) {
+        get().clearSession();
+        return;
+      }
+      clearAccessToken();
+      set({ status: 'error', bootstrapError: error });
     }
+  },
+
+  async refreshMe(): Promise<MeResult> {
+    const me = await authApi.me();
+    const previous = get();
+    const stores = mapStores(me);
+    const selected = pickSelectedStore(stores, readStoredStoreId(), previous.selectedStoreId);
+    const previousSelectedRole = previous.stores.find(
+      (store) => store.storeId === previous.selectedStoreId,
+    )?.role;
+    const nextSelectedRole = stores.find((store) => store.storeId === selected)?.role;
+    const shouldRemount = selected !== previous.selectedStoreId || previousSelectedRole !== nextSelectedRole;
+    setRequestStoreId(selected);
+    writeStoredStoreId(selected);
+    set({
+      status: 'authenticated',
+      user: me.user,
+      stores,
+      selectedStoreId: selected,
+      storeEpoch: shouldRemount ? previous.storeEpoch + 1 : previous.storeEpoch,
+      bootstrapError: null,
+    });
+    return me;
   },
 
   selectStore(storeId: string): void {
@@ -176,13 +226,14 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     clearAccessToken();
     clearRequestStoreId();
     writeStoredStoreId(null);
-    void getRefreshTokenStorage().clear();
     set({
       status: 'anonymous',
       user: null,
       stores: [],
       selectedStoreId: null,
       storeEpoch: get().storeEpoch + 1,
+      bootstrapError: null,
+      logoutWarning: null,
     });
   },
 }));
@@ -197,5 +248,7 @@ export function resetAuthStoreForTests(): void {
     stores: [],
     selectedStoreId: null,
     storeEpoch: 0,
+    bootstrapError: null,
+    logoutWarning: null,
   });
 }

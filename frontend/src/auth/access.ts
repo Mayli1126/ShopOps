@@ -25,6 +25,8 @@ export function canAccess(access: RouteAccess, context: AccessContext): boolean 
       return true;
     case 'authenticated':
       return context.authenticated;
+    case 'authenticatedNonPlatform':
+      return context.authenticated && !isPlatformAdmin(context.platformRole);
     case 'platform':
       return context.authenticated && isPlatformAdmin(context.platformRole);
     case 'store': {

@@ -1,11 +1,9 @@
-import { getRefreshTokenStorage } from '@/auth/refreshStorage';
 import { getRequestStoreId } from '@/auth/storeContext';
 import { clearAccessToken, getAccessToken, setAccessToken } from '@/auth/tokenMemory';
 import {
   ApiError,
   codeForHttpStatus,
   getErrorDescription,
-  isKnownErrorCode,
   parseRetryAfter,
 } from './errors';
 import { newIdempotencyKey, newTraceId } from './ids';
@@ -42,6 +40,11 @@ export interface RequestOptions {
   fetchImpl?: typeof fetch;
 }
 
+export type RefreshOutcome =
+  | { status: 'ok'; accessToken: string }
+  | { status: 'unauthorized' }
+  | { status: 'error'; error: ApiError };
+
 const WRITE_METHODS = new Set<HttpMethod>(['POST', 'PUT', 'PATCH', 'DELETE']);
 const PUBLIC_AUTH_PATHS = new Set(['/api/auth/login', '/api/auth/register', '/api/auth/refresh']);
 const NO_REFRESH_RETRY_PATHS = PUBLIC_AUTH_PATHS;
@@ -50,7 +53,7 @@ const DEFAULT_TIMEOUT_MS = 15000;
 type SessionExpiredListener = () => void;
 const sessionExpiredListeners = new Set<SessionExpiredListener>();
 
-let refreshPromise: Promise<string | null> | null = null;
+let refreshPromise: Promise<RefreshOutcome> | null = null;
 
 export function onSessionExpired(listener: SessionExpiredListener): () => void {
   sessionExpiredListeners.add(listener);
@@ -177,13 +180,24 @@ function normalizeEnvelope<T>(payload: unknown, fallbackTraceId: string): Succes
   };
 }
 
-async function performRefresh(fetchImpl?: typeof fetch): Promise<string | null> {
-  const storage = getRefreshTokenStorage();
-  const refreshToken = await storage.load();
+function asRefreshError(error: unknown): ApiError {
+  if (error instanceof ApiError) return error;
+  return new ApiError({
+    code: 'NETWORK_ERROR',
+    userMessage: '网络异常，请检查连接后重试',
+    source: 'network',
+    retryable: true,
+  });
+}
+
+/**
+ * D17: refresh token is an HttpOnly cookie (Path=/api/auth).
+ * POST /api/auth/refresh has no body and no Authorization header.
+ */
+async function performRefresh(fetchImpl?: typeof fetch): Promise<RefreshOutcome> {
   const traceId = newTraceId();
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    'Content-Type': 'application/json',
     'X-Trace-Id': traceId,
   };
   const fetchFn = fetchImpl ?? globalThis.fetch;
@@ -191,37 +205,58 @@ async function performRefresh(fetchImpl?: typeof fetch): Promise<string | null> 
     if (!fetchFn) throw new Error('fetch unavailable');
     const response = await fetchFn(resolveRequestUrl('/api/auth/refresh'), {
       method: 'POST',
-      credentials: 'same-origin',
+      credentials: 'include',
       headers,
-      body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
     });
-    const payload = await parseResponseBody(response);
-    if (!response.ok) throw new Error('refresh failed');
+    let payload: unknown;
+    try {
+      payload = await parseResponseBody(response);
+    } catch (error) {
+      return { status: 'error', error: asRefreshError(error) };
+    }
+    if (!response.ok) {
+      if (response.status === 401) {
+        clearAccessToken();
+        return { status: 'unauthorized' };
+      }
+      return { status: 'error', error: errorFromHttp(response, payload) };
+    }
     const envelope = normalizeEnvelope<AuthTokens>(payload, traceId);
-    if (!envelope || !isRecord(envelope.data)) throw new Error('invalid refresh response');
-    const tokens = envelope.data as AuthTokens;
-    if (typeof tokens.access_token !== 'string' || !tokens.access_token) {
-      throw new Error('missing access token');
+    if (
+      !envelope ||
+      !isRecord(envelope.data) ||
+      typeof envelope.data.access_token !== 'string' ||
+      !envelope.data.access_token
+    ) {
+      return {
+        status: 'error',
+        error: new ApiError({
+          code: 'INVALID_RESPONSE',
+          userMessage: '服务响应格式异常，请稍后重试',
+          source: 'invalid-response',
+          retryable: false,
+        }),
+      };
     }
-    setAccessToken(tokens.access_token);
-    if (typeof tokens.refresh_token === 'string' && tokens.refresh_token) {
-      await storage.save(tokens.refresh_token);
-    }
-    return tokens.access_token;
-  } catch {
-    clearAccessToken();
-    await storage.clear();
-    return null;
+    setAccessToken(envelope.data.access_token);
+    return { status: 'ok', accessToken: envelope.data.access_token };
+  } catch (error) {
+    return { status: 'error', error: asRefreshError(error) };
   }
 }
 
-/** Single-flight refresh for concurrent 401 responses. */
-export async function refreshAccessToken(fetchImpl?: typeof fetch): Promise<string | null> {
+/** Single-flight Cookie refresh for concurrent 401/bootstrap calls. */
+export async function refreshSession(fetchImpl?: typeof fetch): Promise<RefreshOutcome> {
   if (refreshPromise) return refreshPromise;
   refreshPromise = performRefresh(fetchImpl).finally(() => {
     refreshPromise = null;
   });
   return refreshPromise;
+}
+
+export async function refreshAccessToken(fetchImpl?: typeof fetch): Promise<string | null> {
+  const outcome = await refreshSession(fetchImpl);
+  return outcome.status === 'ok' ? outcome.accessToken : null;
 }
 
 async function requestInternal<T>(
@@ -268,7 +303,7 @@ async function requestInternal<T>(
       headers,
       body,
       signal: controller.signal,
-      credentials: 'same-origin',
+      credentials: 'include',
     });
   } catch {
     if (timedOut) {
@@ -318,8 +353,8 @@ async function requestInternal<T>(
   const error = errorFromHttp(response, payload);
   const withAuth = options.auth ?? !PUBLIC_AUTH_PATHS.has(path);
   if (error.httpStatus === 401 && withAuth && !NO_REFRESH_RETRY_PATHS.has(path) && !retriedAuth) {
-    const refreshed = await refreshAccessToken(options.fetchImpl);
-    if (refreshed) {
+    const outcome = await refreshSession(options.fetchImpl);
+    if (outcome.status === 'ok') {
       return requestInternal<T>(
         path,
         { ...options, headers: options.headers },
@@ -327,8 +362,11 @@ async function requestInternal<T>(
         { traceId, idempotencyKey },
       );
     }
-    emitSessionExpired();
-    throw error;
+    if (outcome.status === 'unauthorized') {
+      emitSessionExpired();
+      throw error;
+    }
+    throw outcome.error;
   }
   if (error.httpStatus === 401 && withAuth && !NO_REFRESH_RETRY_PATHS.has(path) && retriedAuth) {
     emitSessionExpired();

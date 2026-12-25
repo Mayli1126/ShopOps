@@ -1,5 +1,5 @@
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/providers';
 import { buildOpsMenuItems, accessContextFromAuth } from '@/app/menu';
@@ -32,6 +32,31 @@ function renderAt(path: string) {
   return { router, view };
 }
 
+function okResponse(data: unknown): Response {
+  return new Response(
+    JSON.stringify({ code: 'OK', message: 'success', data, trace_id: 't', request_id: 'r' }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  );
+}
+
+function mockStorePagesFetch() {
+  const fetchMock = vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.startsWith('/api/stores')) {
+      return okResponse({ items: [], total: 0, page: 1, page_size: 100 });
+    }
+    if (url === '/api/auth/me') {
+      return okResponse({
+        user: { id: 'u-1', username: 'operator', platform_role: 'NONE' },
+        stores: [],
+      });
+    }
+    throw new Error(`unexpected request ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
 describe('route guards and role menus', () => {
   beforeEach(() => {
     resetAuthStoreForTests();
@@ -55,6 +80,37 @@ describe('route guards and role menus', () => {
     setAuth({ stores: [], selectedStoreId: null });
     renderAt('/ops/products');
     expect(await screen.findByText('无权限访问')).toBeInTheDocument();
+  });
+
+  it('allows a no-store authenticated user to access overview and create/manage stores', async () => {
+    setAuth({ stores: [], selectedStoreId: null });
+    mockStorePagesFetch();
+    const { router } = renderAt('/ops');
+    expect(await screen.findByText('尚未加入或创建店铺')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /创建\/管理店铺/ }));
+    expect(await screen.findByRole('heading', { name: '店铺管理' })).toBeInTheDocument();
+    expect(await screen.findByText('还没有可管理的店铺')).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/ops/stores');
+  });
+
+  it('denies no-store users member/business pages and denies platform admins overview/store pages', async () => {
+    setAuth({ stores: [], selectedStoreId: null });
+    const noStoreMembers = renderAt('/ops/members');
+    expect(await screen.findByText('无权限访问')).toBeInTheDocument();
+    noStoreMembers.view.unmount();
+
+    setAuth({
+      user: { id: 'admin-1', username: 'admin', platform_role: 'PLATFORM_ADMIN' },
+      stores: [],
+      selectedStoreId: null,
+    });
+    const adminOverview = renderAt('/ops');
+    expect(await screen.findByText('无权限访问')).toBeInTheDocument();
+    adminOverview.view.unmount();
+
+    const adminStores = renderAt('/ops/stores');
+    expect(await screen.findByText('无权限访问')).toBeInTheDocument();
+    adminStores.view.unmount();
   });
 
   it('blocks OPS from platform-only eval but allows PLATFORM_ADMIN', async () => {
@@ -113,6 +169,20 @@ describe('route guards and role menus', () => {
     const opsKeys = opsMenu.flatMap((group) => group.children?.map((item) => item.key) ?? []);
     expect(opsKeys).toContain('/ops/products');
     expect(opsKeys).not.toContain('/ops/eval');
+
+    const noStoreMenu = buildOpsMenuItems(
+      accessContextFromAuth({
+        status: 'authenticated',
+        user: { platform_role: 'NONE' },
+        stores: [],
+        selectedStoreId: null,
+      }),
+    );
+    const noStoreKeys = noStoreMenu.flatMap((group) => group.children?.map((item) => item.key) ?? []);
+    expect(noStoreKeys).toContain('/ops');
+    expect(noStoreKeys).toContain('/ops/stores');
+    expect(noStoreKeys).not.toContain('/ops/members');
+    expect(noStoreKeys).not.toContain('/ops/products');
 
     const csMenu = buildOpsMenuItems(
       accessContextFromAuth({

@@ -11,6 +11,8 @@ import { PlaceholderPage } from '@/pages/common/PlaceholderPage';
 import { MallHomePage } from '@/pages/mall/MallHomePage';
 import { AgentRunPlaceholderPage } from '@/pages/ops/AgentRunPlaceholderPage';
 import { OpsDashboardPage } from '@/pages/ops/OpsDashboardPage';
+import { StoresPage } from '@/pages/ops/StoresPage';
+import { MembersPage } from '@/pages/ops/MembersPage';
 import { PublicOnly } from '@/components/guards/PublicOnly';
 import { RequireAccess } from '@/components/guards/RequireAccess';
 import { RequireAuth } from '@/components/guards/RequireAuth';
@@ -19,6 +21,8 @@ function pageForSpec(spec: RouteSpec): ReactNode {
   if (spec.path === '/') return <MallHomePage />;
   if (spec.path === '/ops') return <OpsDashboardPage />;
   if (spec.path === '/ops/agent/runs/:runId') return <AgentRunPlaceholderPage />;
+  if (spec.path === '/ops/stores') return <StoresPage />;
+  if (spec.path === '/ops/members') return <MembersPage />;
   return <PlaceholderPage route={spec} />;
 }
 

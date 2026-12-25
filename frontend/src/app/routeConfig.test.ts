@@ -71,4 +71,14 @@ describe('routeConfig', () => {
     const evalRoute = routeSpecs.find((spec) => spec.path === '/ops/eval');
     expect(evalRoute?.access).toEqual({ kind: 'platform' });
   });
+
+  it('permits no-store authenticated users on overview/store management but keeps member management store-scoped', () => {
+    expect(routeSpecs.find((spec) => spec.path === '/ops')?.access).toEqual({
+      kind: 'authenticatedNonPlatform',
+    });
+    expect(routeSpecs.find((spec) => spec.path === '/ops/stores')?.access).toEqual({
+      kind: 'authenticatedNonPlatform',
+    });
+    expect(routeSpecs.find((spec) => spec.path === '/ops/members')?.access.kind).toBe('store');
+  });
 });

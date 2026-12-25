@@ -28,6 +28,8 @@ spring:
     time-zone: UTC
     serialization:
       write-dates-as-timestamps: false
+    deserialization:
+      fail-on-unknown-properties: true
 
 management:
   endpoints:
@@ -37,6 +39,9 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    redis:
+      enabled: false
 
 mybatis-plus:
   configuration:
@@ -55,7 +60,32 @@ springdoc:
 
 shopops:
   cors:
-    allowed-origins: ${CORS_ALLOW_ORIGINS:http://localhost}
+    allowed-origins: ${CORS_ALLOW_ORIGINS:http://localhost,http://127.0.0.1}
+  service-token: ${SERVICE_TOKEN:change-me-service-token-replace-before-use}
+  auth:
+    environment: ${SHOPOPS_ENV:dev}
+    issuer: ${JWT_ISSUER:shopops}
+    audience: ${JWT_AUDIENCE:shopops-api}
+    private-key-path: ${JWT_PRIVATE_KEY_PATH:deploy/secrets/jwt-private.pem}
+    public-key-path: ${JWT_PUBLIC_KEY_PATH:deploy/secrets/jwt-public.pem}
+    access-token-ttl-seconds: 900
+    refresh-token-ttl-days: ${REFRESH_TOKEN_TTL_DAYS:7}
+    bcrypt-cost: 12
+    redis-url: ${REDIS_URL:redis://localhost:6379/0}
+    cookie:
+      name: shopops_refresh_token
+      path: /api/auth
+      same-site: Lax
+      secure: ${AUTH_COOKIE_SECURE:}
+    rate-limit:
+      login-username-max-failures: 5
+      login-username-window-seconds: 900
+      login-ip-max-failures: 20
+      login-ip-window-seconds: 900
+      register-ip-max-requests: 5
+      register-ip-window-seconds: 3600
+      refresh-ip-max-requests: 60
+      refresh-ip-window-seconds: 60
   seed:
     version: ${SHOPOPS_SEED_VERSION:t05-base-v1}
     random-seed: ${SHOPOPS_SEED_RANDOM_SEED:20261225}
