@@ -627,7 +627,7 @@ export interface paths {
         put?: never;
         /**
          * 创建退款/退货申请并生成审批
-         * @description 创建退款/退货申请并生成审批
+         * @description 创建退款/退货申请并生成 CREATE_REFUND 审批（D24）：仅订单本人+Idempotency-Key；REFUND_ONLY 仅 PAID 未发货且必须选择全部订单明细；RETURN_REFUND 仅 SHIPPED/DELIVERED/COMPLETED 且在 return_window_days 内（从签收日/完成日起算）；同明细不得有进行中/成功退款；金额由后端计算（整项 paid_amount_cents，运费按 D24 口径）；写 refunds(PENDING_APPROVAL)+refund_items+approval_requests；202 返回 Refund（含 approval_id）
          */
         post: operations["createMallOrderRefundRequest"];
         delete?: never;
@@ -645,7 +645,7 @@ export interface paths {
         };
         /**
          * 退款单详情（状态/原因/质检/金额）
-         * @description 退款单详情（状态/原因/质检/金额）
+         * @description 退款单详情（状态/原因/金额/明细/退货物流/质检结果，仅订单本人；D24）
          */
         get: operations["getMallRefund"];
         put?: never;
@@ -667,7 +667,7 @@ export interface paths {
         put?: never;
         /**
          * 取消尚未执行的退款申请
-         * @description 取消尚未执行的退款申请
+         * @description 取消尚未执行的退款申请（D24）：仅订单本人+Idempotency-Key；仅 PENDING_APPROVAL（同步终止审批，退款→CANCELLED）或 AWAITING_RETURN 且退货单尚未寄出（CREATED→CANCELLED）；寄出后/其他状态 409 REFUND_STATE_CONFLICT；同 key 重放首次响应
          */
         post: operations["cancelMallRefund"];
         delete?: never;
@@ -687,7 +687,7 @@ export interface paths {
         put?: never;
         /**
          * 提交退货物流单号
-         * @description 提交退货物流单号
+         * @description 提交退货物流单号（D24）：仅订单本人+Idempotency-Key；仅退款 AWAITING_RETURN 且 return_order CREATED；tracking_no trim 后 1-128；成功 return_order→IN_TRANSIT、写 shipped_at；同 key 重放首次 ReturnOrder
          */
         post: operations["submitMallReturnShipment"];
         delete?: never;
@@ -951,7 +951,7 @@ export interface paths {
         put?: never;
         /**
          * 支付成功/失败/退款回调（验签、时间窗、callback_id 幂等、金额/订单/尝试号校验）
-         * @description 支付成功/失败回调（无用户 JWT；D5 HMAC-SHA256：X-Callback-Id/X-Callback-Timestamp/X-Callback-Signature，签名原文 {timestamp}.{callback_id}.{raw_body}；时间窗取 payment_callback_window_minutes；callback_id 幂等；金额/订单/尝试号校验）。业务异常 200 ack outcome=PAYMENT_EXCEPTION 并记录异常工单，不复活终态订单；未知退款事件 400；未知 provider/未知订单/结构非法 400；签名或时间窗失败 401
+         * @description 支付成功/失败回调（无用户 JWT；D5 HMAC-SHA256：X-Callback-Id/X-Callback-Timestamp/X-Callback-Signature，签名原文 {timestamp}.{callback_id}.{raw_body}；时间窗取 payment_callback_window_minutes；callback_id 幂等；金额/订单/尝试号校验）。业务异常 200 ack outcome=PAYMENT_EXCEPTION 并记录异常工单，不复活终态订单；未知退款事件 400；未知 provider/未知订单/结构非法 400；签名或时间窗失败 401；T12 扩展退款事件 refund.succeeded/refund.failed（payload refund_id/order_id/amount_cents/payment_refund_no，D24）：refund.succeeded→退款 SUCCEEDED、累计 refunded_cents、未发货全额退款成功后回库+订单 PAID→CANCELLED；refund.failed→REFUNDING→FAILED（不重复退款/回库）；同 callback 重复 DUPLICATE；跨支付/退款复用 400；业务异常 200 ack outcome=REFUND_EXCEPTION
          */
         post: operations["handlePaymentCallback"];
         delete?: never;
@@ -1377,7 +1377,7 @@ export interface paths {
         };
         /**
          * 退款/退货/质检列表
-         * @description 退款/退货/质检列表
+         * @description 本店退款/退货/质检列表（D24）：active 店铺成员只读；支持 from/to/status/refund_type 过滤与 page/page_size/sort（排序白名单仅 created_at，默认 -created_at）；返回 PageData<Refund>
          */
         get: operations["listOpsRefunds"];
         put?: never;
@@ -1397,7 +1397,7 @@ export interface paths {
         };
         /**
          * 退款/退货/质检详情
-         * @description 退款/退货/质检详情
+         * @description 本店退款/退货/质检详情（D24）：active 店铺成员只读；含退款金额/审批/明细/return_order/质检/失败原因
          */
         get: operations["getOpsRefund"];
         put?: never;
@@ -1419,7 +1419,7 @@ export interface paths {
         put?: never;
         /**
          * 标记退货收到
-         * @description 标记退货收到
+         * @description 标记退货收到（D24）：STORE_ADMIN/OPS/CS + X-Store-Id + Idempotency-Key；仅退款 AWAITING_RETURN 且 return_order CREATED/IN_TRANSIT；同事务写 received_at、return_order INSPECTING、refund INSPECTING；其他状态 409 REFUND_STATE_CONFLICT；同 key 重放首次 ReturnOrder
          */
         post: operations["receiveOpsReturn"];
         delete?: never;
@@ -1439,7 +1439,7 @@ export interface paths {
         put?: never;
         /**
          * 质检结果（PASS 才回库），不得重复覆盖
-         * @description 质检结果（PASS 才回库），不得重复覆盖
+         * @description 提交质检结果（D24）：STORE_ADMIN/OPS + X-Store-Id + Idempotency-Key；仅退款 INSPECTING 且 return_order INSPECTING；PASS → return_order PASSED、退款 REFUNDING、按明细仅一次回库（REFUND_RESTOCK 流水/审计）并发起支付退款；FAIL → return_order/退款 FAILED，不回库不退款；已质检不可覆盖（不同 key 409 REFUND_STATE_CONFLICT）；同 key 重放首次 Refund
          */
         post: operations["inspectOpsReturn"];
         delete?: never;
@@ -1459,7 +1459,7 @@ export interface paths {
         put?: never;
         /**
          * 人工处理失败/异常退款（不修改金额）
-         * @description 人工处理失败/异常退款（不修改金额）
+         * @description 人工处理失败/异常退款（D24）：STORE_ADMIN/OPS/APPROVER + X-Store-Id + Idempotency-Key；仅 REFUNDING（→FAILED，failure_reason=reason）或 FAILED（返回当前退款单并审计）；不修改金额/订单/库存；其他状态 409 REFUND_STATE_CONFLICT；reason trim 必填≤512
          */
         post: operations["manualCloseOpsRefund"];
         delete?: never;
@@ -3156,6 +3156,17 @@ export interface components {
             has_active_refund?: boolean;
             /** @description 订单评价（仅订单详情返回；列表摘要不含 reviews） */
             reviews?: components["schemas"]["Review"][];
+            /** @description 当前是否可发起退款/退货申请（订单状态/窗口/无进行中退款等；列表与详情均返回，D24） */
+            refund_eligible?: boolean;
+            /** @description 当前可退金额上限（payable_cents - 已成功/占用退款，至少 0；列表与详情均返回） */
+            refundable_cents?: number;
+            /**
+             * Format: date-time
+             * @description RETURN_REFUND 售后窗口截止时间（无签收/完成记录或不可退货时为 null；详情返回）
+             */
+            refund_window_ends_at?: string | null;
+            /** @description 可申请退款的订单明细（详情返回；列表不含） */
+            refundable_items?: components["schemas"]["RefundableItem"][];
         };
         OrderItem: {
             /** Format: uuid */
@@ -3235,6 +3246,7 @@ export interface components {
             /** @description dev/test Mock 物流事件能力；生产为 null/缺失 */
             mock_logistics?: components["schemas"]["MockLogisticsInfo"] | null;
         };
+        /** @description 退款/退货/补偿单；金额由后端计算，item_refund_cents/freight_refund_cents/amount_cents；RETURN_REFUND 携带 return_order；D24 */
         Refund: {
             /** Format: uuid */
             id: string;
@@ -3242,28 +3254,30 @@ export interface components {
             order_id: string;
             /** Format: uuid */
             store_id?: string;
-            refund_type: string;
-            status: string;
-            reason_code?: string;
-            reason_text?: string;
+            refund_type: components["schemas"]["RefundType"];
+            status: components["schemas"]["RefundStatus"];
+            reason_code?: components["schemas"]["RefundReasonCode"];
+            reason_text?: string | null;
             amount_cents: number;
             item_refund_cents?: number;
             freight_refund_cents?: number;
             /** Format: uuid */
-            approval_id?: string;
+            approval_id?: string | null;
             /** Format: uuid */
-            requester_user_id?: string;
-            payment_refund_no?: string;
-            failure_reason?: string;
+            requester_user_id?: string | null;
+            payment_refund_no?: string | null;
+            failure_reason?: string | null;
             /** Format: date-time */
-            completed_at?: string;
-            items?: Record<string, never>[];
-            return_order?: components["schemas"]["ReturnOrder"];
+            completed_at?: string | null;
+            items?: components["schemas"]["RefundItem"][];
+            return_order?: components["schemas"]["ReturnOrder"] | null;
             /** Format: date-time */
-            created_at?: string;
+            created_at?: string | null;
             /** Format: date-time */
-            updated_at?: string;
+            updated_at?: string | null;
+            external_refund_no?: string | null;
         };
+        /** @description 退货单；created_at 等时间返回；D24 */
         ReturnOrder: {
             /** Format: uuid */
             id: string;
@@ -3273,18 +3287,22 @@ export interface components {
             store_id?: string;
             /** Format: uuid */
             order_id?: string;
-            tracking_no?: string;
-            status: string;
+            tracking_no?: string | null;
+            status: components["schemas"]["ReturnOrderStatus"];
             /** Format: date-time */
-            shipped_at?: string;
+            shipped_at?: string | null;
             /** Format: date-time */
-            received_at?: string;
-            inspection_result?: string;
+            received_at?: string | null;
+            inspection_result?: components["schemas"]["InspectionResult"] | null;
             /** Format: uuid */
-            inspected_by?: string;
+            inspected_by?: string | null;
             /** Format: date-time */
-            inspected_at?: string;
-            notes?: string;
+            inspected_at?: string | null;
+            notes?: string | null;
+            /** Format: date-time */
+            created_at?: string | null;
+            /** Format: date-time */
+            updated_at?: string | null;
         };
         /** @description 商品评价；仅 COMPLETED 订单可创建，同一 order_item_id 唯一；content/images_json 为纯文本/URL 列表，不执行 HTML（D23） */
         Review: {
@@ -3935,18 +3953,18 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** @description T09 支付回调信封：X-Callback-Id 为权威幂等键；body event_id 必填非空但不强制与 X-Callback-Id 相等；provider 若提供须与路径一致；T12 退款事件后续扩展 */
+        /** @description T09/T12 支付与退款回调信封：X-Callback-Id 为权威幂等键；event_id 必填非空；provider 若提供须与路径一致；退款事件扩展见 D24 */
         PaymentCallbackEnvelope: components["schemas"]["CallbackEnvelope"] & {
             /** @enum {string} */
-            event_type?: "payment.succeeded" | "payment.failed";
-            payload?: components["schemas"]["PaymentCallbackPayload"];
+            event_type?: "payment.succeeded" | "payment.failed" | "refund.succeeded" | "refund.failed";
+            payload?: components["schemas"]["PaymentCallbackPayload"] | components["schemas"]["RefundCallbackPayload"];
         };
-        /** @description 支付回调 ack（位于标准 SuccessEnvelope.data）；业务异常返回 200 + outcome=PAYMENT_EXCEPTION 并写 anomaly_tickets，签名/时间窗校验失败 401 WEBHOOK_SIGNATURE_INVALID，结构/未知 provider/未知订单 400 VALIDATION_ERROR */
+        /** @description 支付/退款回调 ack（SuccessEnvelope.data）；支付事件 outcome=PROCESSED/DUPLICATE/PAYMENT_EXCEPTION；退款事件 outcome=PROCESSED/DUPLICATE/REFUND_EXCEPTION；签名/时间窗失败 401，结构/未知订单/未知退款 400；业务异常 200 ack + 审计 */
         PaymentCallbackAck: {
             received: boolean;
             duplicate: boolean;
             /** @enum {string} */
-            outcome: "PROCESSED" | "DUPLICATE" | "PAYMENT_EXCEPTION";
+            outcome: "PROCESSED" | "DUPLICATE" | "PAYMENT_EXCEPTION" | "REFUND_EXCEPTION";
             callback_id: string;
             /** Format: uuid */
             order_id?: string | null;
@@ -3957,6 +3975,9 @@ export interface components {
             /** @enum {string|null} */
             order_status?: "PENDING_PAYMENT" | "PAID" | "SHIPPED" | "DELIVERED" | "COMPLETED" | "CANCELLED" | null;
             reason?: string | null;
+            /** Format: uuid */
+            refund_id?: string | null;
+            refund_status?: components["schemas"]["RefundStatus"] | null;
         };
         MockPaymentCallbackRequest: {
             /** @enum {string} */
@@ -4056,6 +4077,61 @@ export interface components {
             /** @enum {string} */
             outcome: "PROCESSED" | "DUPLICATE" | "OUT_OF_ORDER" | "IGNORED";
             reason?: string | null;
+        };
+        /** @enum {string} */
+        RefundStatus: "PENDING_APPROVAL" | "APPROVED" | "AWAITING_RETURN" | "INSPECTING" | "REFUNDING" | "SUCCEEDED" | "FAILED" | "REJECTED" | "CANCELLED";
+        /** @enum {string} */
+        RefundType: "REFUND_ONLY" | "RETURN_REFUND" | "COMPENSATION";
+        /** @enum {string} */
+        RefundReasonCode: "BUYER_REMORSE" | "QUALITY_ISSUE" | "WRONG_ITEM" | "LATE_DELIVERY" | "MERCHANT_FAULT" | "OTHER";
+        /** @enum {string} */
+        ReturnOrderStatus: "CREATED" | "IN_TRANSIT" | "RECEIVED" | "INSPECTING" | "PASSED" | "FAILED" | "CANCELLED";
+        /** @enum {string} */
+        InspectionResult: "PASS" | "FAIL";
+        /** @description 退款明细；v1 按订单明细整项退款，amount_cents = order_item.paid_amount_cents */
+        RefundItem: {
+            /** Format: uuid */
+            order_item_id: string;
+            quantity: number;
+            amount_cents: number;
+            /** Format: uuid */
+            product_id?: string | null;
+            /** Format: uuid */
+            sku_id?: string | null;
+            title?: string | null;
+            spec_json?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** @description 当前可申请退款的订单明细（无进行中/成功退款且未超窗口） */
+        RefundableItem: {
+            /** Format: uuid */
+            order_item_id: string;
+            quantity?: number | null;
+            refundable_cents: number;
+        };
+        InspectionRequest: {
+            result: components["schemas"]["InspectionResult"];
+            notes: string;
+            /** @description 质检证据（可选，脱敏/不含 secret） */
+            evidence?: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description 退款回调 payload；refund.succeeded 必填 payment_refund_no；refund.failed 可带 failure_reason */
+        RefundCallbackPayload: {
+            /** Format: uuid */
+            refund_id: string;
+            /** Format: uuid */
+            order_id: string;
+            amount_cents: number;
+            payment_refund_no: string;
+            external_refund_no?: string | null;
+            failure_reason?: string | null;
+            /** Format: date-time */
+            completed_at?: string | null;
+        } & {
+            [key: string]: unknown;
         };
     };
     responses: {
@@ -7148,8 +7224,8 @@ export interface operations {
                         /** Format: uuid */
                         order_item_id: string;
                     }[];
-                    reason_code: string;
-                    reason_text?: string;
+                    reason_code: components["schemas"]["RefundReasonCode"];
+                    reason_text?: string | null;
                 };
             };
         };
@@ -7320,7 +7396,10 @@ export interface operations {
     cancelMallRefund: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description 幂等键：8-128 字符；作用域=端点+认证主体 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+            };
             path: {
                 refundId: string;
             };
@@ -10604,8 +10683,14 @@ export interface operations {
                 from?: components["parameters"]["From"];
                 /** @description 日期范围止（ISO 8601，闭区间；最长 366 天） */
                 to?: components["parameters"]["To"];
-                status?: string;
-                refund_type?: string;
+                status?: components["schemas"]["RefundStatus"];
+                refund_type?: components["schemas"]["RefundType"];
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -10772,6 +10857,8 @@ export interface operations {
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
                 "X-Store-Id": components["parameters"]["StoreIdHeader"];
+                /** @description 幂等键：8-128 字符；作用域=端点+认证主体 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
             };
             path: {
                 id: string;
@@ -10862,6 +10949,8 @@ export interface operations {
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
                 "X-Store-Id": components["parameters"]["StoreIdHeader"];
+                /** @description 幂等键：8-128 字符；作用域=端点+认证主体 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
             };
             path: {
                 id: string;
@@ -10870,12 +10959,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    /** @enum {string} */
-                    result: "PASS" | "FAIL";
-                    notes: string;
-                    evidence?: Record<string, never>;
-                };
+                "application/json": components["schemas"]["InspectionRequest"];
             };
         };
         responses: {
@@ -10961,6 +11045,8 @@ export interface operations {
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
                 "X-Store-Id": components["parameters"]["StoreIdHeader"];
+                /** @description 幂等键：8-128 字符；作用域=端点+认证主体 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
             };
             path: {
                 id: string;

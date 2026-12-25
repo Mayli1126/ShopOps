@@ -2,8 +2,12 @@ package com.shopops.order.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shopops.aftersales.repository.RefundQueryRepository;
+import com.shopops.aftersales.repository.RefundRepository;
+import com.shopops.aftersales.service.OrderRefundSummaryService;
+import com.shopops.aftersales.service.RefundViewMapper;
 import com.shopops.catalog.support.ProductJsonSupport;
 import com.shopops.common.audit.SecurityAuditService;
 import com.shopops.common.error.ApiException;
@@ -65,6 +69,9 @@ public class OrderService {
     private final PaymentLifecycleService paymentLifecycleService;
     private final PaymentViewMapper paymentViewMapper;
     private final RefundQueryRepository refundQueryRepository;
+    private final RefundRepository refundRepository;
+    private final RefundViewMapper refundViewMapper;
+    private final OrderRefundSummaryService orderRefundSummaryService;
     private final ReviewRepository reviewRepository;
     private final LogisticsViewMapper logisticsViewMapper;
     private final TransactionTemplate transactionTemplate;
@@ -85,6 +92,9 @@ public class OrderService {
                         PaymentLifecycleService paymentLifecycleService,
                         PaymentViewMapper paymentViewMapper,
                         RefundQueryRepository refundQueryRepository,
+                        RefundRepository refundRepository,
+                        RefundViewMapper refundViewMapper,
+                        OrderRefundSummaryService orderRefundSummaryService,
                         ReviewRepository reviewRepository,
                         LogisticsViewMapper logisticsViewMapper,
                         PlatformTransactionManager transactionManager) {
@@ -104,6 +114,9 @@ public class OrderService {
         this.paymentLifecycleService = paymentLifecycleService;
         this.paymentViewMapper = paymentViewMapper;
         this.refundQueryRepository = refundQueryRepository;
+        this.refundRepository = refundRepository;
+        this.refundViewMapper = refundViewMapper;
+        this.orderRefundSummaryService = orderRefundSummaryService;
         this.reviewRepository = reviewRepository;
         this.logisticsViewMapper = logisticsViewMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
@@ -467,7 +480,10 @@ public class OrderService {
     }
 
     private OrderResponse toSummaryResponse(OrderRow row) {
-        return baseResponse(row, null, null, null, null, false);
+        OrderRefundSummaryService.OrderRefundSummary refundSummary =
+                orderRefundSummaryService.summarize(row, null, false,
+                        LocalDateTime.now(ZoneOffset.UTC));
+        return baseResponse(row, null, null, null, null, refundSummary, false);
     }
 
     private OrderResponse toDetailResponse(OrderRow row, List<OrderItemRow> items) {
@@ -476,16 +492,22 @@ public class OrderService {
         paymentRepository.findByOrderId(row.id()).ifPresent(payment ->
                 payments.add(paymentViewMapper.toResponse(payment)));
         List<Object> refunds = new ArrayList<>();
-        refunds.addAll(refundQueryRepository.listByOrderId(row.id()));
+        refunds.addAll(refundRepository.listByOrderId(row.id()).stream()
+                .map(refundViewMapper::toResponse).toList());
         List<Object> reviews = new ArrayList<>();
         reviews.addAll(reviewRepository.listByOrderId(row.id()).stream()
                 .map(logisticsViewMapper::toReviewResponse).toList());
-        return baseResponse(row, itemResponses, payments, refunds, reviews, true);
+        OrderRefundSummaryService.OrderRefundSummary refundSummary =
+                orderRefundSummaryService.summarize(row, items, true,
+                        LocalDateTime.now(ZoneOffset.UTC));
+        return baseResponse(row, itemResponses, payments, refunds, reviews, refundSummary, true);
     }
 
     private OrderResponse baseResponse(OrderRow row, List<OrderItemResponse> items,
                                        List<Object> payments, List<Object> refunds,
-                                       List<Object> reviews, boolean detail) {
+                                       List<Object> reviews,
+                                       OrderRefundSummaryService.OrderRefundSummary refundSummary,
+                                       boolean detail) {
         JsonNode address = null;
         if (detail) {
             address = jsonSupport.readObject(row.shippingAddressJson());
@@ -523,6 +545,11 @@ public class OrderService {
                 row.updatedAt(),
                 latestPayment,
                 hasActiveRefund,
+                refundSummary.refundEligible(),
+                refundSummary.refundableCents(),
+                detail ? (refundSummary.refundWindowEndsAt() == null
+                        ? NullNode.getInstance() : refundSummary.refundWindowEndsAt()) : null,
+                detail ? refundSummary.refundableItems() : null,
                 detail ? reviews : null);
     }
 

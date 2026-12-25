@@ -19,6 +19,7 @@ import com.shopops.common.id.UuidV7;
 import com.shopops.common.idempotency.HttpIdempotencyCoordinator;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
@@ -72,6 +73,7 @@ public class ActionProposalService {
         this.objectMapper = objectMapper;
         this.sanitizer = sanitizer;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.transactionTemplate.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     public ProposalResult propose(String userId, String storeId, String idempotencyKey,
@@ -154,7 +156,7 @@ public class ActionProposalService {
         String approvalId = UuidV7.nextString();
         PreHookResult preHook = handler.preHook(new ActionPreHookContext(
                 storeId, userId, idempotencyKey, requestKey, request.params(),
-                normalizeSummary(request.summary()), request.evidence(), now));
+                normalizeSummary(request.summary()), request.evidence(), now, approvalId));
         if (preHook == null) {
             throw new ApiException(ErrorCode.INTERNAL_ERROR, "preHook 返回空结果");
         }

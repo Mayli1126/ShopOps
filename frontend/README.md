@@ -1,6 +1,6 @@
-# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易 + T09-F 支付模拟 + T10-F 物流/评价/发货 + T11-F 审批中心）
+# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易 + T09-F 支付模拟 + T10-F 物流/评价/发货 + T11-F 审批中心 + T12-F 退款/退货/质检）
 
-React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录、消费者购物车/地址/结算/订单、支付/模拟支付、物流轨迹/确认收货/评价，以及运营端订单管理/发货/模拟物流事件与审批中心；退款、售后、秒杀、优惠券等后续业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
+React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录、消费者购物车/地址/结算/订单、支付/模拟支付、物流轨迹/确认收货/评价、退款/退货/质检售后，以及运营端订单管理/发货/模拟物流事件、退款处理与审批中心；补偿、秒杀、优惠券等后续业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
 
 ## 环境与命令
 
@@ -30,7 +30,7 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - 公共：`/login`、`/register`
 - 商城公共：`/`、`/category/:categoryId`、`/search`、`/products/:id`、`/flash-sales`、`/flash-sales/:activityId`、`/coupons`
 - 消费者：`/cart`、`/checkout`、`/addresses`、`/orders`、`/orders/:id`、`/my-coupons`、`/notifications`、`/support`、`/support/:ticketId`
-- 运营端：`/ops` 及商品/库存/采购/订单/退款/广告/客服/异常/营销/审批/审计/通知/Agent/Trace/评测/知识/记忆/店铺/成员 全部子路由
+- 运营端：`/ops` 及商品/库存/采购/订单/退款/广告/客服/异常/营销/审批/审计/通知/Agent/Trace/评测/知识/记忆/店铺/成员 全部子路由；其中 `/ops/orders`、`/ops/refunds` 与详情已接入真实页面
 
 `src/app/routes.tsx` 使用集中式 `RouteAccess` 元数据与守卫：
 
@@ -82,10 +82,10 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - `/cart?store_id=`：按 URL 店铺上下文加载单店铺购物车（无 `store_id` 显示店铺选择器，不本地持久化）；数量增减、选中/取消、删除后刷新；失效/库存不足/跨店提示；金额仅展示后端 `total_item_cents/selected_amount_cents`，不前端自算；无有效选中项禁用结算。
 - `/addresses`：本人地址列表/新增/编辑/删除（确认）/设为默认；手机号 trim 后按 `^1[3-9]\d{9}$` 校验；只操作后端返回的本人地址。
 - `/checkout?store_id=&address_id=`：地址必选、无地址提示新增；优惠券仅 T18 占位且不发送 `coupon_id`；`POST /api/mall/checkout/preview` 展示后端 `total_item_cents/discount_cents/freight_cents/payable_cents` 与 `CheckoutPreviewItem`；提交 `POST /api/mall/orders` 显式传 `cart_item_ids`，使用 `useIdempotentAction` + UUIDv7 `Idempotency-Key` 防重复并复用失败 key；成功后跳 `/orders/:id`。
-- `/orders` / `/orders/:id`：仅展示当前登录用户本人订单（服务端强制）；列表含状态筛选/分页但摘要不含 items/payments/refunds；详情含明细、地址快照、金额汇总与支付/退款摘要；`PENDING_PAYMENT` 可取消（幂等确认）；`PENDING_PAYMENT/PAID` 未发货可改址，已发货/终态隐藏，409/422 错误可读展示；支付/退款按钮仅禁用占位（待 T09/T12）。
+- `/orders` / `/orders/:id`：仅展示当前登录用户本人订单（服务端强制）；列表含状态筛选/分页但摘要不含 items/payments/refunds，退款入口仅在后端 `refund_eligible === true` 时展示并跳转订单详情；详情含明细、地址快照、金额汇总、支付记录与退款/退货售后区块；`PENDING_PAYMENT` 可取消（幂等确认）；`PENDING_PAYMENT/PAID` 未发货可改址，已发货/终态隐藏，409/422 错误可读展示；支付见 T09-F、物流/评价见 T10-F、退款/退货见 T12-F。
 - 商品详情页加购：登录用户调用真实 `POST /api/mall/cart/items`（下架/缺货禁用，M-01 下架商品不显示加购）；未登录跳 `/login?next=/products/<id>`；“立即购买”保持禁用占位“待后续接入”。
 - 购物车角标：`cartStore` 统计当前 URL/最近操作店铺的**有效条目数量合计**（`valid !== false` 的 `quantity` 求和）；无店铺上下文不请求/不显示，加购/购物车操作/订单成功后刷新；消费接口 `storeScoped: false`、按契约传 `store_id`，不发送 `X-Store-Id`。
-- 支付、退款、物流、售后等 T09+ 真实操作未实现；不伪造支付/退款成功。
+- 支付、物流/评价、退款/退货/质检已分别在 T09-F、T10-F、T12-F 接入；不伪造支付/退款成功。
 
 ## 物流/确认收货/评价/发货（T10-F / D23）
 
@@ -104,7 +104,7 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - `/orders/:id` 与 `/orders` 共用 `OrderPaymentPanel`：展示最新支付（来自 `Order.latest_payment`，详情同时展示 `payments` 安全字段）状态、金额、尝试次数、截止时间、渠道与支付时间；`PENDING_PAYMENT` 且未过 `payment_deadline_at` 显示“去支付/重新支付”；`FAILED`/`TIMEOUT` 未过期显示“重新支付”；`PENDING` 等待回调；`SUCCEEDED` 但订单仍未支付显示刷新提示；过期显示超时提示；`PAID`/`SHIPPED`/`DELIVERED`/`COMPLETED`/`CANCELLED` 均不显示支付/模拟按钮。
 - 模拟支付按钮仅在 `latest_payment.mock_payment.available === true`、订单 `PENDING_PAYMENT`、当前支付 `PENDING` 且未过期时显示后端声明的 `SUCCESS`/`FAILED` 按钮；不基于前端环境变量猜测，不提供模拟超时按钮（超时由截止时间/后端扫描驱动）。
 - 支付发起与模拟触发分别使用 `useIdempotentAction`：防双击、失败重试复用 UUIDv7 key、成功后新 key；同步触发后重新 GET 订单详情/列表确认，不乐观伪造支付成功；`PAYMENT_TIMEOUT` 等冲突错误刷新订单并展示 errorCatalog 文案。
-- 安全展示边界：只展示 `status/amount_cents/attempt_no/paid_at/channel/mock_payment.available/outcomes` 等安全字段；不展示 `callback_id`、`external_payment_no`、任何 secret/签名/raw body；不写 localStorage/sessionStorage。退款仍为 T12 占位。
+- 安全展示边界：只展示 `status/amount_cents/attempt_no/paid_at/channel/mock_payment.available/outcomes` 等安全字段；不展示 `callback_id`、`external_payment_no`、任何 secret/签名/raw body；不写 localStorage/sessionStorage。退款/退货/质检见 T12-F 章节。
 
 ## 审批与确认中心（T11-F / D21）
 
@@ -113,6 +113,14 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - D16/D21 决策矩阵：`APPROVAL` 仅非申请人 `STORE_ADMIN`/`APPROVER` 在 `PENDING` 显示批准/拒绝/要求修改；申请人显示“不能审批自己发起的申请”且可取消；`CONFIRMATION` 任一 active 本店成员（含申请人）在 `PENDING` 显示确认/拒绝/要求修改；取消仅申请人（当前用户）在 `PENDING`/`APPROVED` 显示；终态隐藏全部操作。所有决策弹窗二次确认/原因必填（trim，≤1024），使用 `useIdempotentAction` 防双击并复用 UUIDv7 `Idempotency-Key`；成功后重新 GET 详情/事件，不乐观更新；200 但 `EXECUTION_FAILED`/`executed=false` 以后端详情为准。
 - 错误处理：`STATE_CONFLICT`、`APPROVAL_PARAMS_CHANGED`、`APPROVAL_EXPIRED`、`APPROVAL_CONSUMED`、`SELF_APPROVAL_FORBIDDEN`、`IDEMPOTENCY_CONFLICT`、`REQUEST_IN_PROGRESS` 等走 `errorCatalog` 文案；不伪造成功。
 - 脱敏：后端脱敏基础上，前端递归防线对含 `password/passwd/secret/token/authorization/cookie/api_key/access_key/private_key/prompt` 的键显示 `[已脱敏]`，对含 `phone/mobile/tel/email/id_card/recipient/address` 的键及自由文本手机号/邮箱做掩码；不展示 `request_key`、原始密钥/Token/隐藏 Prompt/完整 PII。
+
+## 退款/退货/质检/补偿边界（T12-F / D24）
+
+- API：`src/api/refunds.ts` 封装消费者 `POST /api/mall/orders/{id}/refund-requests`、`GET /api/mall/refunds/{id}`、`POST /api/mall/refunds/{id}/cancel`、`POST /api/mall/refunds/{id}/return-shipment`（`storeScoped:false`），以及运营 `GET /api/ops/refunds`、`GET /api/ops/refunds/{id}`、`POST /api/ops/refunds/{id}/return-received`、`POST /api/ops/refunds/{id}/inspection`、`POST /api/ops/refunds/{id}/manual-close`（`storeScoped:true`/`X-Store-Id`）。六个写接口全部显式传 UUIDv7 `Idempotency-Key`，使用 `useIdempotentAction` 防双击、失败重试复用同一 key、成功后新 key，成功后重新 GET 权威状态，不乐观更新。
+- 消费者订单详情 `OrderRefundsSection`：退款入口与可退信息完全依据后端 `refund_eligible/refundable_cents/refundable_items/refund_window_ends_at`，不从订单状态推断资格；申请弹窗仅允许 `REFUND_ONLY`（选择后端返回的全部可退明细）与 `RETURN_REFUND`（可勾选明细），`reason_code` 必填、`reason_text` trim≤512，金额只读展示由后端计算，不提交前端金额；取消仅 `PENDING_APPROVAL` 或 `AWAITING_RETURN` 且退货单 `CREATED`；提交退货物流仅 `AWAITING_RETURN` 且退货单 `CREATED`，`tracking_no` trim 1..128；`INSPECTING/REFUNDING` 只读，终态无操作；展示退款状态/类型/原因/金额/明细/退货单/质检/失败原因，不展示 `payment_refund_no`/`external_refund_no`；所有操作后刷新订单详情。
+- 运营端 `/ops/refunds`：URL 状态 `status/refund_type/from/to/page/page_size/sort`（status/refund_type 仅枚举值，sort 白名单仅 `created_at`，默认 `-created_at`，`page_size≤100`）；仅展示当前店铺退款，所有 active 店铺角色可只读查看，平台管理员显示无权限且不请求；卡片展示状态/类型/金额/原因/退货进度/创建时间，仅当 `approval_id` 存在时提供 `/ops/approvals/{approvalId}` “查看审批”链接。
+- 运营端 `/ops/refunds/:id`：展示基本信息、金额与结果、退款明细、退货单、质检备注与失败原因；内部支付/退款单号不展示。D24 操作矩阵：`return-received` 仅退款 `AWAITING_RETURN` 且退货单 `CREATED/IN_TRANSIT`，角色 `STORE_ADMIN/OPS/CS`；`inspection` 仅退款与退货单均 `INSPECTING`，角色 `STORE_ADMIN/OPS`，备注必填 1..2000 字符、证据可选 JSON 对象（拒绝数组/非法 JSON）；`manual-close` 仅退款 `REFUNDING/FAILED`，角色 `STORE_ADMIN/OPS/APPROVER`，原因必填 trim≤512；CS/APPROVER 其余状态只读，平台管理员不可进入；冲突错误展示 errorCatalog 文案并保留当前操作以支持同 key 重试。
+- T12-F 不提供补偿申请表单、不调用 `/api/ops/actions`；退款详情的审批入口仅为跳转 `/ops/approvals/{approvalId}`。不实现 T13+ 真实退款通道与后续业务。
 
 ## 请求层
 
@@ -156,5 +164,5 @@ scripts/healthcheck core
 ## 明确不包含（当前边界）
 
 - 不伪造登录成功或业务数据；认证/店铺/成员接口失败时展示真实接口错误与可恢复状态。
-- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；T09-F 实现消费者支付/模拟支付交互（不接真实第三方支付、不持有签名 secret）；T10-F 实现消费者物流/确认收货/评价与运营订单/发货/模拟物流事件（不实现 T12 退款/退货/质检/补发、真实物流承运商）；T11-F 实现审批/确认中心页面与 D16/D21 决策交互（不实现后端业务执行）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现秒杀/优惠券等 T15/T18 业务逻辑。
+- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；T09-F 实现消费者支付/模拟支付交互（不接真实第三方支付、不持有签名 secret）；T10-F 实现消费者物流/确认收货/评价与运营订单/发货/模拟物流事件（不实现补发、真实物流承运商）；T11-F 实现审批/确认中心页面与 D16/D21 决策交互（不实现后端业务执行）；T12-F 实现消费者退款/退货申请与运营退款/退货/质检/手工关闭页面（不实现补偿表单、`/api/ops/actions`、真实退款通道、T13+ 业务）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现秒杀/优惠券等 T15/T18 业务逻辑。
 - 不接真实 Run/SSE 后端（T21/T24），不引入 Playwright E2E（T29 负责）。

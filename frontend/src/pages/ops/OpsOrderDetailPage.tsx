@@ -19,8 +19,8 @@ import {
   orderStatusLabel,
   paymentStatusColor,
   paymentStatusLabel,
-  refundStatusLabel,
 } from '@/pages/consumer/consumerUtils';
+import { refundStatusColor, refundStatusLabel } from '@/pages/consumer/refundUtils';
 import {
   canShipOrder,
   formatOpsAddress,
@@ -304,13 +304,18 @@ export function OpsOrderDetailPage() {
             <Space direction="vertical" size="small">
               {refunds.map((refund) => (
                 <Space key={refund.id} wrap>
-                  <Tag>{refundStatusLabel(refund.status)}</Tag>
+                  <Tag color={refundStatusColor(refund.status)}>
+                    {refundStatusLabel(refund.status)}
+                  </Tag>
                   <Typography.Text>退款金额：{formatPriceCents(refund.amount_cents)}</Typography.Text>
+                  <Link to={`/ops/refunds/${refund.id}`} data-testid={`view-refund-${refund.id}`}>
+                    查看退款详情
+                  </Link>
                 </Space>
               ))}
             </Space>
           ) : (
-            <Typography.Text type="secondary">暂无退款记录（退款/售后处理待 T12 接入）</Typography.Text>
+            <Typography.Text type="secondary">暂无退款记录。</Typography.Text>
           )}
           {reviews.length > 0 ? (
             <Space direction="vertical" size="small">

@@ -220,6 +220,25 @@ public class OrderRepository {
                 ts(completedAt), ts(now), orderId, expectedVersion);
     }
 
+    public int addRefundedCents(String orderId, long expectedVersion, long amountCents,
+                                LocalDateTime now) {
+        return jdbcTemplate.update(
+                "UPDATE orders SET refunded_cents = refunded_cents + ?, version = version + 1, "
+                        + "updated_at = ? WHERE id = ? AND version = ? "
+                        + "AND refunded_cents + ? <= payable_cents",
+                amountCents, ts(now), orderId, expectedVersion, amountCents);
+    }
+
+    public int markCancelledByFullRefund(String orderId, long expectedVersion, long amountCents,
+                                         String cancelReason, LocalDateTime now) {
+        return jdbcTemplate.update(
+                "UPDATE orders SET status = 'CANCELLED', refunded_cents = refunded_cents + ?, "
+                        + "cancelled_at = ?, cancel_reason = ?, version = version + 1, updated_at = ? "
+                        + "WHERE id = ? AND status = 'PAID' AND shipped_at IS NULL AND version = ? "
+                        + "AND refunded_cents + ? <= payable_cents",
+                amountCents, ts(now), cancelReason, ts(now), orderId, expectedVersion, amountCents);
+    }
+
     public Optional<OrderItemRow> findOrderItem(String orderId, String orderItemId) {
         return jdbcTemplate.query(
                         "SELECT id, order_id, store_id, product_id, sku_id, title_snapshot, "

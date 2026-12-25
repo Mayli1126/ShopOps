@@ -348,6 +348,47 @@ Implemented per D23 (`specs/openapi/shopops-java.json`), v1 Mock Logistics Adapt
   `shopops.logistics.mock.secret` (`LOGISTICS_MOCK_CALLBACK_SECRET`), dev placeholder default and
   independent test secret; never logged/returned; blank secret fails closed on verification.
 
+## T12 refunds / returns / inspection / compensation
+
+Implemented per D24 (`specs/openapi/shopops-java.json`), no DDL changes:
+
+- Consumer APIs: `POST /api/mall/orders/{id}/refund-requests` (owner + `Idempotency-Key`; REFUND_ONLY
+  PAID unshipped all items full payable; RETURN_REFUND SHIPPED/DELIVERED/COMPLETED within
+  `return_window_days`; whole-item `paid_amount_cents`; freight cumulative cap for eligible reason
+  codes; creates refunds PENDING_APPROVAL + refund_items + CREATE_REFUND approval + `refund.requested`);
+  `GET /api/mall/refunds/{refundId}`; `POST /api/mall/refunds/{refundId}/cancel` (PENDING_APPROVAL
+  cancels linked approval, AWAITING_RETURN pre-shipment cancels return order);
+  `POST /api/mall/refunds/{refundId}/return-shipment` (AWAITING_RETURN + return_order CREATED ->
+  IN_TRANSIT).
+- Approval integration: `CreateRefundActionHandler` / `CreateCompensationActionHandler` are
+  production `ActionHandler`s (catalog `executor_available=true`) for `/api/ops/actions`
+  CREATE_REFUND/CREATE_COMPENSATION; preHook computes amounts/creates pending refunds; approve ->
+  APPROVED + `refund.approved`, reject -> REJECTED, revision/expire/cancel/execution failure ->
+  CANCELLED; phase-1 execution moves REFUND_ONLY/COMPENSATION -> REFUNDING with Mock
+  `MOCKREFUND-<refundId>` payment_refund_no, RETURN_REFUND -> AWAITING_RETURN + return_orders
+  CREATED; compensation never changes inventory/order fulfillment.
+- Ops APIs: `GET /api/ops/refunds` (active store member read; from/to/status/refund_type/page/
+  page_size/sort created_at), `GET /api/ops/refunds/{id}`, `POST /api/ops/refunds/{id}/return-received`
+  (STORE_ADMIN/OPS/CS -> received_at + refund/return INSPECTING), `POST /api/ops/refunds/{id}/inspection`
+  (STORE_ADMIN/OPS; PASS -> return PASSED + refund REFUNDING + one-time `REFUND_RESTOCK` inventory
+  log/audit + payment refund initiation; FAIL -> return/refund FAILED without restock/refund;
+  no overwrite), `POST /api/ops/refunds/{id}/manual-close` (STORE_ADMIN/OPS/APPROVER; REFUNDING ->
+  FAILED with reason, FAILED idempotent, no amount/order/inventory changes).
+- Refund callbacks reuse `POST /api/callbacks/payments/{provider}` D5 HMAC/window with
+  `event_type=refund.succeeded/refund.failed`, payload `refund_id/order_id/amount_cents/
+  payment_refund_no` (+ optional `external_refund_no/failure_reason/completed_at`);
+  `PaymentCallbackAck` adds `REFUND_EXCEPTION`, `refund_id`, `refund_status`. `refund.succeeded`
+  only REFUNDING -> SUCCEEDED, accumulates `orders.refunded_cents`, `refund.succeeded` Outbox +
+  audit; REFUND_ONLY full success also restocks all items once, cancels PAID order, writes
+  `order.cancelled` + audit; RETURN_REFUND/COMPENSATION do not restock again; Payment stays
+  SUCCEEDED. `refund.failed` only REFUNDING -> FAILED with failure_reason/Outbox/audit; duplicate
+  callback 200 DUPLICATE; business anomalies 200 REFUND_EXCEPTION + audit without state change;
+  cross payment/refund callback_id reuse 400.
+- `Order` responses expose `refund_eligible` / `refundable_cents` (list + detail) and
+  `refund_window_ends_at` / `refundable_items` (detail); six write APIs use `Idempotency-Key` with
+  replay/conflict/concurrent `REQUEST_IN_PROGRESS`; lock order order -> refund -> return_order
+  (approval chain locks approval row first).
+
 ## Run tests
 
 Requires Docker (Testcontainers MySQL 8 and Redis 7). From `backend-java/`:

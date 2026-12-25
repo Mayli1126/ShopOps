@@ -82,7 +82,7 @@ export function OrdersPage() {
         <div>
           <Typography.Title level={2}>我的订单</Typography.Title>
           <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            仅展示当前登录用户的订单；支付与模拟支付已接入，退款操作待 T12 接入。
+            仅展示当前登录用户的订单；支付、退款/退货售后入口与订单状态均以后端返回为准。
           </Typography.Paragraph>
         </div>
         <Select
@@ -168,6 +168,11 @@ function OrderListCard({ order, onChanged }: { order: Order; onChanged: () => vo
               查看详情
             </Button>
           </Link>
+          {order.refund_eligible === true ? (
+            <Link to={`/orders/${order.id}`}>
+              <Button data-testid={`order-refund-entry-${order.id}`}>申请退款</Button>
+            </Link>
+          ) : null}
           {canCancelOrder(order) ? (
             <OrderCancelButton orderId={order.id} onCancelled={onChanged} />
           ) : null}

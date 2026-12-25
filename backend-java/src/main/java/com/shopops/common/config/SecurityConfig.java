@@ -89,7 +89,9 @@ public class SecurityConfig {
                                 "/api/mall/addresses/**",
                                 "/api/mall/checkout/**",
                                 "/api/mall/orders",
-                                "/api/mall/orders/**")
+                                "/api/mall/orders/**",
+                                "/api/mall/refunds",
+                                "/api/mall/refunds/**")
                         .authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/callbacks/payments/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/callbacks/logistics/**").permitAll()

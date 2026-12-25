@@ -2,6 +2,7 @@ package com.shopops.order.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.shopops.aftersales.dto.RefundableItemResponse;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -37,5 +38,9 @@ public record OrderResponse(
         LocalDateTime updatedAt,
         @JsonInclude(JsonInclude.Include.ALWAYS) Object latestPayment,
         boolean hasActiveRefund,
+        boolean refundEligible,
+        long refundableCents,
+        Object refundWindowEndsAt,
+        List<RefundableItemResponse> refundableItems,
         List<Object> reviews) {
 }

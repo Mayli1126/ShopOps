@@ -17,9 +17,21 @@ public interface PaymentAdapter {
     boolean verifyCallbackSignature(String timestamp, String callbackId, byte[] rawBody,
                                     String signature);
 
+    /** T12 refund initiation; providers that do not support refunds fail explicitly. */
+    default PaymentRefundCreation createRefund(PaymentRefundCreateCommand command) {
+        throw new UnsupportedOperationException("Refund is not supported by provider " + provider());
+    }
+
     record PaymentCreateCommand(String orderId, long amountCents, int attemptNo, String channel) {
     }
 
     record PaymentCreation(String providerPaymentNo, String status) {
+    }
+
+    record PaymentRefundCreateCommand(String refundId, String orderId, long amountCents,
+                                      String reason) {
+    }
+
+    record PaymentRefundCreation(String paymentRefundNo, String status) {
     }
 }

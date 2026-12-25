@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
-import type { Address, Order } from '@/api/types';
+import type { Address, Order, Refund } from '@/api/types';
 import { OrderDetailPage } from './OrderDetailPage';
 
 vi.mock('@/api/consumer', () => ({
@@ -26,6 +26,14 @@ vi.mock('@/api/logistics', () => ({
     getOrderLogistics: vi.fn(),
     confirmReceipt: vi.fn(),
     createReview: vi.fn(),
+  },
+}));
+
+vi.mock('@/api/refunds', () => ({
+  refundsApi: {
+    createRefundRequest: vi.fn(),
+    cancelRefund: vi.fn(),
+    submitReturnShipment: vi.fn(),
   },
 }));
 
@@ -142,7 +150,7 @@ describe('OrderDetailPage', () => {
 
   afterEach(() => cleanup());
 
-  it('renders detail fields, backend amounts, real pay action and refund placeholder', async () => {
+  it('renders detail fields, backend amounts, real pay action and refund section without placeholder', async () => {
     renderDetail();
     expect(await screen.findByTestId('order-detail')).toBeInTheDocument();
     expect(screen.getByTestId('order-status')).toHaveTextContent('待支付');
@@ -154,9 +162,51 @@ describe('OrderDetailPage', () => {
     expect(screen.getByTestId('payment-status-tag')).toHaveTextContent('尚未发起支付');
     expect(screen.getByTestId('pay-order-button')).toBeEnabled();
     expect(screen.queryByText(/支付功能待 T09 接入/)).not.toBeInTheDocument();
-    expect(screen.getByText(/退款功能待 T12 接入/)).toBeInTheDocument();
-    expect(screen.getByTestId('refund-placeholder')).toBeDisabled();
+    expect(screen.getByTestId('order-refunds-section')).toHaveTextContent('暂无退款记录');
+    expect(screen.queryByTestId('refund-placeholder')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('open-refund-request')).not.toBeInTheDocument();
     expect(consumerMock.listAddresses).not.toHaveBeenCalled();
+  });
+
+  it('renders backend-driven refund entry and refund records in order detail', async () => {
+    const refund: Refund = {
+      id: 'refund-1',
+      order_id: 'order-1',
+      refund_type: 'RETURN_REFUND',
+      status: 'AWAITING_RETURN',
+      reason_code: 'QUALITY_ISSUE',
+      amount_cents: 10400,
+      item_refund_cents: 10000,
+      freight_refund_cents: 400,
+      return_order: {
+        id: 'return-1',
+        refund_id: 'refund-1',
+        status: 'CREATED',
+        tracking_no: null,
+      },
+      created_at: '2026-12-25T11:00:00',
+    };
+    consumerMock.getOrder.mockResolvedValueOnce({
+      ...baseOrder,
+      status: 'PAID',
+      refund_eligible: true,
+      refundable_cents: 10400,
+      refundable_items: [{ order_item_id: 'item-1', quantity: 2, refundable_cents: 10400 }],
+      refunds: [refund],
+    });
+    renderDetail();
+    expect(await screen.findByTestId('order-detail')).toBeInTheDocument();
+    expect(screen.getByTestId('open-refund-request')).toBeInTheDocument();
+    expect(screen.getByText(/可退金额上限：¥104.00/)).toBeInTheDocument();
+    const card = screen.getByTestId('refund-card-refund-1');
+    expect(card).toHaveTextContent('待退货');
+    expect(card).toHaveTextContent('退货退款');
+    expect(card).toHaveTextContent('退货物流单号：暂无');
+    expect(screen.getByTestId('cancel-refund-refund-1')).toBeInTheDocument();
+    expect(screen.getByTestId('submit-return-shipment-refund-1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('open-refund-request'));
+    expect(await screen.findByTestId('refund-request-modal')).toBeInTheDocument();
   });
 
   it('pays and completes mock success callback then refreshes detail to PAID without exposing secrets', async () => {

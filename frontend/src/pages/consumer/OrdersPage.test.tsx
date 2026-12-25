@@ -165,6 +165,32 @@ describe('OrdersPage', () => {
     );
   });
 
+  it('shows refund entry only when backend refund_eligible is true', async () => {
+    const eligibleOrder: Order = {
+      ...paidOrder,
+      id: 'order-eligible',
+      refund_eligible: true,
+      refundable_cents: 5000,
+    };
+    const ineligibleOrder: Order = {
+      ...paidOrder,
+      id: 'order-ineligible',
+      refund_eligible: false,
+    };
+    consumerMock.listOrders.mockResolvedValueOnce({
+      items: [eligibleOrder, ineligibleOrder],
+      total: 2,
+      page: 1,
+      page_size: 20,
+    });
+    renderOrders();
+    expect(await screen.findByTestId('order-card-order-eligible')).toBeInTheDocument();
+    const entry = screen.getByTestId('order-refund-entry-order-eligible');
+    expect(entry).toBeInTheDocument();
+    expect(entry.closest('a')).toHaveAttribute('href', '/orders/order-eligible');
+    expect(screen.queryByTestId('order-refund-entry-order-ineligible')).not.toBeInTheDocument();
+  });
+
   it('shows empty and recoverable error states', async () => {
     consumerMock.listOrders.mockResolvedValueOnce({ items: [], total: 0, page: 1, page_size: 20 });
     const first = renderOrders();

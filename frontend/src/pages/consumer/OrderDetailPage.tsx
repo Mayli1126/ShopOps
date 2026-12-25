@@ -18,7 +18,6 @@ import {
   orderStatusLabel,
   paymentStatusColor,
   paymentStatusLabel,
-  refundStatusLabel,
 } from './consumerUtils';
 import { canConfirmReceipt } from './logisticsUtils';
 import { ConfirmReceiptButton } from './components/ConfirmReceiptButton';
@@ -26,6 +25,7 @@ import { OrderAddressModal } from './components/OrderAddressModal';
 import { OrderCancelButton } from './components/OrderCancelButton';
 import { OrderLogisticsPanel } from './components/OrderLogisticsPanel';
 import { OrderPaymentPanel } from './components/OrderPaymentPanel';
+import { OrderRefundsSection } from './components/OrderRefundsSection';
 import { OrderReviewSection } from './components/OrderReviewSection';
 import { useConsumerResource } from './useConsumerResource';
 
@@ -131,7 +131,6 @@ export function OrderDetailPage() {
   ];
 
   const payments = order.payments ?? [];
-  const refunds = order.refunds ?? [];
   const items = order.items ?? [];
   const editableAddress = canEditOrderAddress(order);
 
@@ -275,28 +274,10 @@ export function OrderDetailPage() {
             )}
           </div>
 
-          <div>
-            <Typography.Text strong>退款记录</Typography.Text>
-            {refunds.length > 0 ? (
-              <Space direction="vertical" size="small" style={{ marginTop: 8 }}>
-                {refunds.map((refund) => (
-                  <Space key={refund.id} wrap>
-                    <Tag>{refundStatusLabel(refund.status)}</Tag>
-                    <Typography.Text>金额：{formatPriceCents(refund.amount_cents)}</Typography.Text>
-                  </Space>
-                ))}
-              </Space>
-            ) : (
-              <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
-                暂无退款记录（退款功能待 T12 接入，本页不伪造退款成功）。
-              </Typography.Paragraph>
-            )}
-            <Button disabled data-testid="refund-placeholder">
-              申请退款（待 T12 接入）
-            </Button>
-          </div>
         </Space>
       </Card>
+
+      <OrderRefundsSection order={order} onChanged={orderResource.retry} />
 
       <OrderReviewSection order={order} onChanged={orderResource.retry} />
 
@@ -304,7 +285,7 @@ export function OrderDetailPage() {
         type="info"
         showIcon
         message="履约说明"
-        description="物流轨迹、确认收货与评价已接入；售后与退款（T12）等仍待后续任务接入。"
+        description="物流轨迹、确认收货、评价与退款/退货售后已接入；退款资格、金额与最终状态以后端刷新结果为准。"
       />
 
       {addressModalOpen ? (

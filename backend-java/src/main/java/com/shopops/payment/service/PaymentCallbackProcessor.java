@@ -4,12 +4,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shopops.common.error.ApiException;
 import com.shopops.common.error.ErrorCode;
+import com.shopops.aftersales.repository.RefundRepository;
+import com.shopops.aftersales.service.RefundCallbackPayload;
 import com.shopops.order.repository.OrderRepository;
 import com.shopops.order.repository.OrderRows.OrderRow;
 import com.shopops.payment.adapter.PaymentAdapter;
 import com.shopops.payment.adapter.PaymentAdapterRegistry;
 import com.shopops.payment.dto.PaymentCallbackAck;
+import com.shopops.payment.repository.PaymentRepository;
+import com.shopops.payment.spi.RefundCallbackExtension;
 import org.springframework.stereotype.Service;
+
+import java.util.List;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -31,17 +37,26 @@ public class PaymentCallbackProcessor {
     private final PaymentAdapterRegistry adapterRegistry;
     private final PaymentConfigService paymentConfigService;
     private final OrderRepository orderRepository;
+    private final PaymentRepository paymentRepository;
+    private final RefundRepository refundRepository;
+    private final List<RefundCallbackExtension> refundExtensions;
     private final PaymentCallbackService callbackService;
     private final ObjectMapper objectMapper;
 
     public PaymentCallbackProcessor(PaymentAdapterRegistry adapterRegistry,
                                     PaymentConfigService paymentConfigService,
                                     OrderRepository orderRepository,
+                                    PaymentRepository paymentRepository,
+                                    RefundRepository refundRepository,
+                                    List<RefundCallbackExtension> refundExtensions,
                                     PaymentCallbackService callbackService,
                                     ObjectMapper objectMapper) {
         this.adapterRegistry = adapterRegistry;
         this.paymentConfigService = paymentConfigService;
         this.orderRepository = orderRepository;
+        this.paymentRepository = paymentRepository;
+        this.refundRepository = refundRepository;
+        this.refundExtensions = refundExtensions;
         this.callbackService = callbackService;
         this.objectMapper = objectMapper;
     }
@@ -69,7 +84,9 @@ public class PaymentCallbackProcessor {
         }
         JsonNode envelope = parseEnvelope(rawBody);
         String eventType = requiredText(envelope, "event_type");
-        if (!EVENT_SUCCESS.equals(eventType) && !EVENT_FAILED.equals(eventType)) {
+        boolean refundEvent = "refund.succeeded".equals(eventType)
+                || "refund.failed".equals(eventType);
+        if (!refundEvent && !EVENT_SUCCESS.equals(eventType) && !EVENT_FAILED.equals(eventType)) {
             throw validation("event_type", "不支持的支付回调事件类型");
         }
         requiredText(envelope, "event_id");
@@ -83,6 +100,10 @@ public class PaymentCallbackProcessor {
         JsonNode payload = envelope.get("payload");
         if (payload == null || !payload.isObject()) {
             throw validation("payload", "payload 必须为对象");
+        }
+        if (refundEvent) {
+            return handleRefund(provider, callbackId, callbackInstant, eventType, envelope,
+                    payload, now);
         }
         String orderId = PaymentSupport.requireUuid(requiredText(payload, "order_id"),
                 "payload.order_id");
@@ -100,10 +121,34 @@ public class PaymentCallbackProcessor {
         if (diff.compareTo(Duration.ofMinutes(config.callbackWindowMinutes())) > 0) {
             throw signatureInvalid();
         }
+        if (refundRepository.findByCallbackId(callbackId).isPresent()) {
+            throw validation("X-Callback-Id", "回调事件 ID 已被其他退款单使用");
+        }
         VerifiedPaymentCallback verified = new VerifiedPaymentCallback(
                 provider, callbackId, envelope.get("event_id").asText(), eventType, occurredAt,
                 orderId, attemptNo, amountCents, paymentId, externalPaymentNo, failureReason);
         return callbackService.process(verified, now);
+    }
+
+    private PaymentCallbackAck handleRefund(String provider, String callbackId,
+                                            Instant callbackInstant, String eventType,
+                                            JsonNode envelope, JsonNode payload, LocalDateTime now) {
+        RefundCallbackPayload refundPayload = RefundCallbackPayload.parse(payload);
+        OrderRow order = orderRepository.findById(refundPayload.orderId()).orElseThrow(() ->
+                new ApiException(ErrorCode.VALIDATION_ERROR, "订单不存在",
+                        Map.of("field", "payload.order_id")));
+        PaymentConfigService.PaymentConfig config = paymentConfigService.load(order.storeId());
+        Duration diff = Duration.between(callbackInstant, now.toInstant(ZoneOffset.UTC)).abs();
+        if (diff.compareTo(Duration.ofMinutes(config.callbackWindowMinutes())) > 0) {
+            throw signatureInvalid();
+        }
+        if (paymentRepository.findByCallbackId(callbackId).isPresent()) {
+            throw validation("X-Callback-Id", "回调事件 ID 已被支付回调使用");
+        }
+        RefundCallbackExtension extension = refundExtensions.stream()
+                .filter(ext -> ext.supports(eventType)).findFirst()
+                .orElseThrow(() -> validation("event_type", "不支持的退款回调事件类型"));
+        return extension.handle(provider, callbackId, envelope, now);
     }
 
     private JsonNode parseEnvelope(byte[] rawBody) {

@@ -73,8 +73,8 @@ export const routeSpecs: RouteSpec[] = [
   consumerRoute('/cart', '购物车', '单店铺购物车：数量/选中/删除、失效与库存提示，金额以后端返回为准。'),
   consumerRoute('/checkout', '结算', '结算页：地址选择、后端金额预览与幂等提交订单；优惠券入口待 T18 接入。'),
   consumerRoute('/addresses', '收货地址', '收货地址管理：本人地址列表、新增/编辑/删除/设默认与手机号校验。'),
-  consumerRoute('/orders', '我的订单', '消费者本人订单列表：状态筛选、分页与未支付订单取消。'),
-  consumerRoute('/orders/:id', '订单详情', '订单详情：履约/金额/地址/明细与支付退款占位摘要，支持取消及发货前改址。'),
+  consumerRoute('/orders', '我的订单', '消费者本人订单列表：状态筛选、分页、未支付订单取消与后端 refund_eligible 退款入口。'),
+  consumerRoute('/orders/:id', '订单详情', '订单详情：履约/金额/地址/明细、支付与退款/退货售后，支持取消、发货前改址及退款/退货物流操作。'),
   consumerRoute('/my-coupons', '我的优惠券', '我的优惠券骨架，待接入领取与核销状态。'),
   consumerRoute('/notifications', '消息通知', '消费者通知列表骨架，待接入通知接口。'),
   consumerRoute('/support', '客服支持', '客服工单列表骨架，待接入工单与消息。'),
@@ -91,8 +91,8 @@ export const routeSpecs: RouteSpec[] = [
   // Ops orders/refunds/support
   opsRoute('/ops/orders', '订单管理', '运营订单列表：本店订单/支付/退款摘要与分页筛选，STORE_ADMIN/OPS 可发货，CS/APPROVER 只读。', STORE_ACCESS, true, '订单与售后'),
   opsRoute('/ops/orders/:id', '订单详情', '运营订单详情：展示订单、支付、退款、评价与物流轨迹；STORE_ADMIN/OPS 可发货并触发 dev/test mock 物流事件。', STORE_ACCESS, false, '订单与售后'),
-  opsRoute('/ops/refunds', '退款与退货', '退款/退货列表骨架，待接入审批、物流与质检状态。', STORE_ACCESS, true, '订单与售后'),
-  opsRoute('/ops/refunds/:id', '退款详情', '退款/退货详情骨架，禁止将审批中误显示为已退款。', STORE_ACCESS, false, '订单与售后'),
+  opsRoute('/ops/refunds', '退款与退货', '本店退款/退货列表：状态/类型/时间筛选与分页排序；所有店铺角色只读查看，操作按权限在详情页提供。', STORE_ACCESS, true, '订单与售后'),
+  opsRoute('/ops/refunds/:id', '退款详情', '退款/退货详情：展示明细、退货单、质检与审批入口；按 D24 角色/状态矩阵执行收到退货、质检与手工关闭，禁止将处理中显示为已退款。', STORE_ACCESS, false, '订单与售后'),
   opsRoute('/ops/support', '客服工单', '运营客服工单列表骨架，待接入工单接口。', STORE_ACCESS, true, '订单与售后'),
   opsRoute('/ops/support/:ticketId', '客服工单详情', '运营工单详情骨架，待接入回复、引用与转人工。', STORE_ACCESS, false, '订单与售后'),
 

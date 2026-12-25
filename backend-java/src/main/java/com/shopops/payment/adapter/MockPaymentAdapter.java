@@ -44,6 +44,11 @@ public class MockPaymentAdapter implements PaymentAdapter {
     }
 
     @Override
+    public PaymentRefundCreation createRefund(PaymentRefundCreateCommand command) {
+        return new PaymentRefundCreation("MOCKREFUND-" + command.refundId(), "REFUNDING");
+    }
+
+    @Override
     public boolean verifyCallbackSignature(String timestamp, String callbackId, byte[] rawBody,
                                            String signature) {
         if (timestamp == null || timestamp.isBlank() || callbackId == null || callbackId.isBlank()
