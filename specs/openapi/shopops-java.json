@@ -4123,7 +4123,7 @@
           "mall-order"
         ],
         "summary": "发起/重试支付",
-        "description": "发起/重试支付",
+        "description": "发起/重试支付（D22）：仅订单本人、PENDING_PAYMENT 且未过 payment_deadline_at；缺省 channel=MOCK；已有 PENDING 且新幂等键返回当前 PENDING 支付不递增 attempt；FAILED/TIMEOUT 在有效期内重试 attempt_no+1 并重置 PENDING；已 SUCCEEDED/CANCELLED 拒绝；金额恒等于 order.payable_cents",
         "security": [
           {
             "bearerAuth": []
@@ -4261,7 +4261,12 @@
                 "type": "object",
                 "properties": {
                   "channel": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                      "MOCK"
+                    ],
+                    "default": "MOCK",
+                    "description": "v1 仅 mock；省略由后端默认 MOCK"
                   }
                 },
                 "required": [],
@@ -7313,7 +7318,7 @@
           "callbacks"
         ],
         "summary": "支付成功/失败/退款回调（验签、时间窗、callback_id 幂等、金额/订单/尝试号校验）",
-        "description": "支付成功/失败/退款回调（验签、时间窗、callback_id 幂等、金额/订单/尝试号校验）",
+        "description": "支付成功/失败回调（无用户 JWT；D5 HMAC-SHA256：X-Callback-Id/X-Callback-Timestamp/X-Callback-Signature，签名原文 {timestamp}.{callback_id}.{raw_body}；时间窗取 payment_callback_window_minutes；callback_id 幂等；金额/订单/尝试号校验）。业务异常 200 ack outcome=PAYMENT_EXCEPTION 并记录异常工单，不复活终态订单；未知退款事件 400；未知 provider/未知订单/结构非法 400；签名或时间窗失败 401",
         "security": [],
         "parameters": [
           {
@@ -7322,7 +7327,8 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "支付适配器标识；v1 仅 mock；未知 provider 返回 400 VALIDATION_ERROR"
           },
           {
             "$ref": "#/components/parameters/CallbackIdHeader"
@@ -7348,7 +7354,7 @@
                       "type": "object",
                       "properties": {
                         "data": {
-                          "$ref": "#/components/schemas/GenericObject"
+                          "$ref": "#/components/schemas/PaymentCallbackAck"
                         }
                       }
                     }
@@ -7414,11 +7420,12 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CallbackEnvelope"
+                "$ref": "#/components/schemas/PaymentCallbackEnvelope"
               }
             }
           }
-        }
+        },
+        "x-callback-protocol": "D5 HMAC-SHA256: HMAC-SHA256(\"{timestamp}.{callback_id}.{raw_body}\"), headers X-Callback-Id/X-Callback-Timestamp/X-Callback-Signature"
       }
     },
     "/api/callbacks/logistics/{provider}": {
@@ -21555,6 +21562,154 @@
           }
         }
       }
+    },
+    "/api/mall/orders/{id}/pay/mock-callback": {
+      "post": {
+        "operationId": "triggerMockPaymentCallback",
+        "tags": [
+          "mall-order"
+        ],
+        "summary": "dev/test-only 模拟支付回调触发",
+        "description": "仅订单本人、仅 dev/test/demo 环境且 mock-trigger 开关开启时可用（否则 404 NOT_FOUND，不暴露接口存在性）。内部由后端生成符合 D5 的签名回调并调用真实支付回调处理链路（验签/时间窗/幂等/状态机/库存/Outbox/审计）；请求/响应/错误不得返回 secret 或签名。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MockPaymentCallbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "模拟回调已处理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/MockPaymentCallbackResponse"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-error-catalog": "../errors/error-codes.json",
+        "x-error-codes": [
+          "VALIDATION_ERROR",
+          "UNAUTHORIZED",
+          "NOT_FOUND",
+          "ORDER_NOT_PAYABLE",
+          "PAYMENT_NOT_ALLOWED",
+          "PAYMENT_TIMEOUT",
+          "IDEMPOTENCY_CONFLICT",
+          "REQUEST_IN_PROGRESS",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR"
+        ],
+        "x-idempotency-required": true,
+        "x-store-header-required": false,
+        "x-sort-whitelist": []
+      }
     }
   },
   "components": {
@@ -22651,7 +22806,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Payment"
-            }
+            },
+            "description": "完整支付记录（一订单一条；仅订单详情返回，列表摘要不含 payments）"
           },
           "refunds": {
             "type": "array",
@@ -22666,6 +22822,17 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "latest_payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近支付摘要；订单列表与详情均返回（无支付记录时为 null/缺失）"
           }
         },
         "required": [
@@ -22764,20 +22931,59 @@
             "type": "integer"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/PaymentStatus"
           },
           "channel": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "external_payment_no": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "内部支付渠道单号；前端默认不展示"
           },
           "callback_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "最近处理回调 ID；内部字段，前端不展示"
           },
           "paid_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "mock_payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MockPaymentInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "dev/test Mock 支付信息；dev/test 可据此展示模拟支付按钮，生产为 null/缺失"
           }
         },
         "required": [
@@ -22786,7 +22992,8 @@
           "amount_cents",
           "attempt_no",
           "status"
-        ]
+        ],
+        "description": "支付记录；一订单最多一条，重试递增 attempt_no（D22）"
       },
       "Logistics": {
         "type": "object",
@@ -24927,6 +25134,313 @@
           },
           "source_clause": {
             "type": "string"
+          }
+        }
+      },
+      "PaymentStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "SUCCEEDED",
+          "FAILED",
+          "TIMEOUT",
+          "CANCELLED"
+        ]
+      },
+      "MockPaymentInfo": {
+        "type": "object",
+        "required": [
+          "available",
+          "provider",
+          "outcomes"
+        ],
+        "additionalProperties": false,
+        "description": "dev/test Mock 支付能力信息；仅 Mock Adapter 且 mock 触发开关与环境允许时返回 available=true；不含任何 secret/签名；生产不启用",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string",
+            "description": "支付适配器标识，v1 为 mock"
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "SUCCESS",
+                "FAILED"
+              ]
+            },
+            "description": "可模拟的支付结果"
+          }
+        }
+      },
+      "PaymentSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "order_id",
+          "amount_cents",
+          "attempt_no",
+          "status"
+        ],
+        "additionalProperties": false,
+        "description": "订单列表/详情中的最近支付摘要（安全字段）",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attempt_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentStatus"
+          },
+          "channel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paid_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "mock_payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MockPaymentInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PaymentCallbackPayload": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "order_id",
+          "attempt_no",
+          "amount_cents"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "attempt_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "payment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "external_payment_no": {
+            "type": "string"
+          },
+          "failure_reason": {
+            "type": "string"
+          }
+        },
+        "description": "支付回调 payload；业务异常/金额不匹配等由后端记录 PAYMENT_EXCEPTION"
+      },
+      "PaymentCallbackEnvelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CallbackEnvelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event_type": {
+                "type": "string",
+                "enum": [
+                  "payment.succeeded",
+                  "payment.failed"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/PaymentCallbackPayload"
+              }
+            }
+          }
+        ],
+        "description": "T09 支付回调信封：X-Callback-Id 为权威幂等键；body event_id 必填非空但不强制与 X-Callback-Id 相等；provider 若提供须与路径一致；T12 退款事件后续扩展"
+      },
+      "PaymentCallbackAck": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "received",
+          "duplicate",
+          "outcome",
+          "callback_id"
+        ],
+        "properties": {
+          "received": {
+            "type": "boolean"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "PROCESSED",
+              "DUPLICATE",
+              "PAYMENT_EXCEPTION"
+            ]
+          },
+          "callback_id": {
+            "type": "string"
+          },
+          "order_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "payment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "attempt_no": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "payment_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "PENDING_PAYMENT",
+              "PAID",
+              "SHIPPED",
+              "DELIVERED",
+              "COMPLETED",
+              "CANCELLED",
+              null
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "支付回调 ack（位于标准 SuccessEnvelope.data）；业务异常返回 200 + outcome=PAYMENT_EXCEPTION 并写 anomaly_tickets，签名/时间窗校验失败 401 WEBHOOK_SIGNATURE_INVALID，结构/未知 provider/未知订单 400 VALIDATION_ERROR"
+      },
+      "MockPaymentCallbackRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "SUCCESS",
+              "FAILED"
+            ]
+          }
+        }
+      },
+      "MockPaymentCallbackResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "callback_id",
+          "order_id",
+          "payment_id",
+          "attempt_no",
+          "payment_status",
+          "order_status",
+          "outcome"
+        ],
+        "properties": {
+          "callback_id": {
+            "type": "string"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "attempt_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "payment_status": {
+            "$ref": "#/components/schemas/PaymentStatus"
+          },
+          "order_status": {
+            "type": "string",
+            "enum": [
+              "PENDING_PAYMENT",
+              "PAID",
+              "SHIPPED",
+              "DELIVERED",
+              "COMPLETED",
+              "CANCELLED"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "PROCESSED",
+              "PAYMENT_EXCEPTION"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       }
