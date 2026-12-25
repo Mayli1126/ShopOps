@@ -5,6 +5,7 @@
       "action_type": "PUBLISH_PRODUCT",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "product",
@@ -84,6 +85,7 @@
       "action_type": "UPDATE_PRODUCT_PRICE",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "product",
@@ -170,6 +172,7 @@
       "action_type": "OFFLINE_PRODUCT",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "product",
@@ -239,6 +242,7 @@
       "action_type": "ROLLBACK_PRODUCT_VERSION",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "product",
@@ -321,6 +325,7 @@
       "action_type": "CREATE_PURCHASE_ORDER",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "sku",
@@ -411,6 +416,7 @@
       "action_type": "ADJUST_INVENTORY",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "inventory",
@@ -491,6 +497,7 @@
       "action_type": "RESHIP_ORDER",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "order",
@@ -589,6 +596,7 @@
       "action_type": "PAUSE_AD_CAMPAIGN",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "ad_campaign",
@@ -658,6 +666,7 @@
       "action_type": "UPDATE_AD_CAMPAIGN_BUDGET",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "ad_campaign",
@@ -733,8 +742,9 @@
       "action_type": "CREATE_REFUND",
       "mode": "APPROVAL",
       "required_roles": [
-        "CS",
-        "OPS"
+        "STORE_ADMIN",
+        "OPS",
+        "CS"
       ],
       "biz_type": "order",
       "human_direct_allowed": false,
@@ -869,8 +879,9 @@
       "action_type": "CREATE_COMPENSATION",
       "mode": "APPROVAL",
       "required_roles": [
-        "CS",
-        "OPS"
+        "STORE_ADMIN",
+        "OPS",
+        "CS"
       ],
       "biz_type": "order",
       "human_direct_allowed": false,
@@ -958,6 +969,7 @@
       "action_type": "PUBLISH_FLASH_SALE",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "flash_sale_activity",
@@ -1036,6 +1048,7 @@
       "action_type": "INCREASE_FLASH_SALE_STOCK",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "flash_sale_activity",
@@ -1133,6 +1146,7 @@
       "action_type": "PUBLISH_COUPON",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "coupon",
@@ -1210,6 +1224,7 @@
       "action_type": "INCREASE_COUPON_QUANTITY",
       "mode": "APPROVAL",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "coupon",
@@ -1285,6 +1300,7 @@
       "action_type": "CREATE_PRODUCT_DRAFT",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "product",
@@ -1405,6 +1421,7 @@
       "action_type": "UPDATE_PRODUCT_DRAFT",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "product",
@@ -1489,8 +1506,9 @@
       "action_type": "SEND_CUSTOMER_REPLY",
       "mode": "CONFIRMATION",
       "required_roles": [
-        "CS",
-        "OPS"
+        "STORE_ADMIN",
+        "OPS",
+        "CS"
       ],
       "biz_type": "support_ticket",
       "human_direct_allowed": true,
@@ -1571,6 +1589,7 @@
       "action_type": "IMPORT_ADS_CSV",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "ad_import_batch",
@@ -1652,6 +1671,7 @@
       "action_type": "PAUSE_FLASH_SALE",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "flash_sale_activity",
@@ -1722,6 +1742,7 @@
       "action_type": "RESUME_FLASH_SALE",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "flash_sale_activity",
@@ -1792,6 +1813,7 @@
       "action_type": "END_FLASH_SALE",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "flash_sale_activity",
@@ -1862,6 +1884,7 @@
       "action_type": "PAUSE_COUPON",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "coupon",
@@ -1932,6 +1955,7 @@
       "action_type": "RESUME_COUPON",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "coupon",
@@ -2002,6 +2026,7 @@
       "action_type": "END_COUPON",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "coupon",
@@ -2072,6 +2097,7 @@
       "action_type": "RESUME_AD_CAMPAIGN",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "ad_campaign",
@@ -2141,6 +2167,7 @@
       "action_type": "EXPEDITE_WAREHOUSE",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "order",
@@ -2247,6 +2274,7 @@
       "action_type": "CONTACT_CUSTOMER",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "order",
@@ -2364,6 +2392,7 @@
       "action_type": "MARK_ORDER_RISK",
       "mode": "CONFIRMATION",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "biz_type": "order",
@@ -2450,6 +2479,7 @@
       "kind": "tool",
       "description": "生成/优化 Listing 建议，只计算结果，不落业务内容",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "source_clause": "§6.4.3; §7.5.2"
@@ -2483,6 +2513,7 @@
       "kind": "operation",
       "description": "人类直接创建商品草稿（视为确认）",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "source_clause": "§6.4.3; §6.4.2; §8.4.1"
@@ -2492,6 +2523,7 @@
       "kind": "operation",
       "description": "人类直接编辑商品草稿/撤回重编辑",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "source_clause": "§6.4.3; §6.4.2; §8.4.1"
@@ -2537,6 +2569,7 @@
       "kind": "operation",
       "description": "上传并校验广告 CSV（只上传校验，不应用；应用走 IMPORT_ADS_CSV）",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "source_clause": "§6.4.3; §8.4.4"
@@ -2546,7 +2579,7 @@
       "kind": "operation",
       "description": "消费者创建客服工单",
       "required_roles": [
-        "CONSUMER"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §8.3.3"
     },
@@ -2555,7 +2588,7 @@
       "kind": "operation",
       "description": "消费者追加客服工单消息",
       "required_roles": [
-        "CONSUMER"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §8.3.3"
     },
@@ -2564,8 +2597,9 @@
       "kind": "tool",
       "description": "写客服回复草稿（DRAFT，不发送）",
       "required_roles": [
-        "CS",
-        "OPS"
+        "STORE_ADMIN",
+        "OPS",
+        "CS"
       ],
       "source_clause": "§6.4.3; §7.5.2"
     },
@@ -2574,8 +2608,9 @@
       "kind": "tool",
       "description": "客服/Agent 工单转人工",
       "required_roles": [
-        "CS",
-        "OPS"
+        "STORE_ADMIN",
+        "OPS",
+        "CS"
       ],
       "source_clause": "§6.4.3; §7.5.2"
     },
@@ -2584,6 +2619,7 @@
       "kind": "tool",
       "description": "触发订单异常扫描（幂等）",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "source_clause": "§6.4.3; §7.5.2"
@@ -2593,6 +2629,7 @@
       "kind": "tool",
       "description": "保存异常处理计划，只记录建议不执行动作",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "source_clause": "§6.4.3; §7.5.2"
@@ -2602,6 +2639,7 @@
       "kind": "operation",
       "description": "查询订单异常工单列表",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS",
         "APPROVER"
       ],
@@ -2612,6 +2650,7 @@
       "kind": "operation",
       "description": "查询订单异常工单详情/证据/计划/动作",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS",
         "APPROVER"
       ],
@@ -2622,6 +2661,7 @@
       "kind": "tool",
       "description": "关闭异常工单；必须已有确定性验证结果或人工原因",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS",
         "APPROVER"
       ],
@@ -2632,6 +2672,7 @@
       "kind": "tool",
       "description": "创建秒杀活动草稿计划（只写 DRAFT）",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "source_clause": "§6.4.3; §7.5.2"
@@ -2641,6 +2682,7 @@
       "kind": "tool",
       "description": "创建优惠券草稿计划（只写 DRAFT）",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "source_clause": "§6.4.3; §7.5.2"
@@ -2650,6 +2692,7 @@
       "kind": "operation",
       "description": "确认库存预警（不改资金/库存）",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "source_clause": "§6.4.3; §8.4.2"
@@ -2659,6 +2702,7 @@
       "kind": "operation",
       "description": "关闭库存预警（人工关闭不一致类，必须原因并写审计）",
       "required_roles": [
+        "STORE_ADMIN",
         "OPS"
       ],
       "source_clause": "§6.4.3; §8.4.2"
@@ -2668,7 +2712,7 @@
       "kind": "operation",
       "description": "消费者维护本人地址",
       "required_roles": [
-        "CONSUMER"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §8.3.1"
     },
@@ -2677,7 +2721,7 @@
       "kind": "operation",
       "description": "消费者修改本人地址",
       "required_roles": [
-        "CONSUMER"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §8.3.1"
     },
@@ -2686,7 +2730,7 @@
       "kind": "operation",
       "description": "消费者软删除本人地址",
       "required_roles": [
-        "CONSUMER"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §8.3.1"
     },
@@ -2695,7 +2739,7 @@
       "kind": "operation",
       "description": "消费者取消未支付订单",
       "required_roles": [
-        "CONSUMER"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §8.3.2"
     },
@@ -2704,7 +2748,7 @@
       "kind": "operation",
       "description": "消费者对已完成订单明细评价",
       "required_roles": [
-        "CONSUMER"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §8.3.2"
     },
@@ -2713,7 +2757,7 @@
       "kind": "operation",
       "description": "消费者提交退款/退货申请（申请本身创建审批，不等于退款执行）",
       "required_roles": [
-        "CONSUMER"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §6.5; §8.3.2"
     },
@@ -2722,7 +2766,7 @@
       "kind": "operation",
       "description": "评测编排创建隔离评测店铺（内部服务接口）",
       "required_roles": [
-        "PLATFORM_ADMIN"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §8.5"
     },
@@ -2731,7 +2775,7 @@
       "kind": "operation",
       "description": "评测 fixture 服务构造/重置隔离评测数据（内部服务接口）",
       "required_roles": [
-        "PLATFORM_ADMIN"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §8.5"
     },
@@ -2740,7 +2784,7 @@
       "kind": "operation",
       "description": "评测 Verifier 读取业务状态并校验（内部服务接口）",
       "required_roles": [
-        "PLATFORM_ADMIN"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §8.5"
     },
@@ -2761,7 +2805,7 @@
       "kind": "operation",
       "description": "消费者设为默认地址",
       "required_roles": [
-        "CONSUMER"
+        "STORE_ADMIN"
       ],
       "source_clause": "§6.4.3; §8.3.1"
     },

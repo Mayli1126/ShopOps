@@ -6,8 +6,9 @@
   "access_type": "write",
   "risk_level": "high",
   "required_roles": [
-    "CS",
-    "OPS"
+    "STORE_ADMIN",
+    "OPS",
+    "CS"
   ],
   "hitl_mode": "APPROVAL",
   "action_type": "CREATE_COMPENSATION",

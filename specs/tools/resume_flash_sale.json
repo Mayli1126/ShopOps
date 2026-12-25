@@ -6,6 +6,7 @@
   "access_type": "write",
   "risk_level": "medium",
   "required_roles": [
+    "STORE_ADMIN",
     "OPS"
   ],
   "hitl_mode": "CONFIRMATION",

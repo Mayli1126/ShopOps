@@ -37,6 +37,7 @@ x-app-env: &app-env
   RERANKER_MODEL: "${RERANKER_MODEL:-BAAI/bge-reranker-base}"
   CORS_ALLOW_ORIGINS: "${CORS_ALLOW_ORIGINS:-http://localhost}"
   LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+  SHOPOPS_SEED_PASSWORD: "${SHOPOPS_SEED_PASSWORD:-change-me-seed-password}"
 
 services:
   mysql:

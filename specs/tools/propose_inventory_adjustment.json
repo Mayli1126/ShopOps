@@ -6,6 +6,7 @@
   "access_type": "write",
   "risk_level": "high",
   "required_roles": [
+    "STORE_ADMIN",
     "OPS"
   ],
   "hitl_mode": "APPROVAL",
