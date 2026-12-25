@@ -55,14 +55,14 @@ export interface ApprovalDecisionInput {
   platformRole?: string | null;
   requesterUserId?: string | null;
   currentUserId?: string | null;
-  /** Action-specific roles for non-STORE_ADMIN job roles on CONFIRMATION. */
+  /** Kept for callers from D16; D21 CONFIRMATION allows any active store role. */
   allowedRoles?: StoreRole[];
 }
 
 /**
- * D16: STORE_ADMIN owns all store permissions (including APPROVAL and
- * CONFIRMATION) except self-approval of an APPROVAL. Platform admins never
- * get business approval actions. Backend remains the final authority.
+ * D16/D21: APPROVAL requires STORE_ADMIN or APPROVER and never self-approval.
+ * CONFIRMATION allows any active store member (including the requester).
+ * Platform admins never get business approval actions. Backend remains final authority.
  */
 export function canDecideApproval(input: ApprovalDecisionInput): boolean {
   if (isPlatformAdmin(input.platformRole)) return false;
@@ -78,11 +78,81 @@ export function canDecideApproval(input: ApprovalDecisionInput): boolean {
     return input.storeRole === 'STORE_ADMIN' || input.storeRole === 'APPROVER';
   }
 
-  // CONFIRMATION: STORE_ADMIN can always confirm; job roles need action roles,
-  // except the requester themselves may confirm their own confirmation request.
-  if (input.storeRole === 'STORE_ADMIN') return true;
-  if (isSelf) return true;
-  return (input.allowedRoles ?? []).includes(input.storeRole);
+  // D21 CONFIRMATION: any active store member (STORE_ADMIN/OPS/CS/APPROVER),
+  // including the requester, may confirm/reject/request revision.
+  return true;
+}
+
+export interface ApprovalActionPermissionInput {
+  mode: ApprovalMode;
+  status: string;
+  storeRole: StoreRole | null;
+  platformRole?: string | null;
+  requesterUserId?: string | null;
+  currentUserId?: string | null;
+}
+
+export interface ApprovalActionPermissions {
+  canDecide: boolean;
+  canReject: boolean;
+  canRequestRevision: boolean;
+  canCancel: boolean;
+  isSelfApprovalBlocked: boolean;
+}
+
+/**
+ * D21 button matrix:
+ * - PENDING APPROVAL: non-requester STORE_ADMIN/APPROVER may approve/reject/request-revision;
+ *   requester gets self-approval warning and, when current user, cancel.
+ * - PENDING CONFIRMATION: any active store member (including requester) may decide; requester may cancel.
+ * - APPROVED: only the requester/current user may cancel.
+ * - Terminal/other states: no actions.
+ */
+export function getApprovalActionPermissions(
+  input: ApprovalActionPermissionInput,
+): ApprovalActionPermissions {
+  const none: ApprovalActionPermissions = {
+    canDecide: false,
+    canReject: false,
+    canRequestRevision: false,
+    canCancel: false,
+    isSelfApprovalBlocked: false,
+  };
+  if (isPlatformAdmin(input.platformRole) || !input.storeRole) return none;
+
+  const isSelf =
+    Boolean(input.requesterUserId) &&
+    Boolean(input.currentUserId) &&
+    input.requesterUserId === input.currentUserId;
+
+  if (input.status === 'PENDING') {
+    if (input.mode === 'APPROVAL') {
+      if (isSelf) {
+        return { ...none, canCancel: true, isSelfApprovalBlocked: true };
+      }
+      const canDecide = input.storeRole === 'STORE_ADMIN' || input.storeRole === 'APPROVER';
+      return {
+        canDecide,
+        canReject: canDecide,
+        canRequestRevision: canDecide,
+        canCancel: false,
+        isSelfApprovalBlocked: false,
+      };
+    }
+    return {
+      canDecide: true,
+      canReject: true,
+      canRequestRevision: true,
+      canCancel: isSelf,
+      isSelfApprovalBlocked: false,
+    };
+  }
+
+  if (input.status === 'APPROVED') {
+    return { ...none, canCancel: isSelf };
+  }
+
+  return none;
 }
 
 export function canManageStoreMembers(

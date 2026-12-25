@@ -1,6 +1,6 @@
-# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易）
+# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易 + T11-F 审批中心）
 
-React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录，以及消费者购物车/地址/结算/订单页面（含商品详情真实加购）；支付、退款、物流、秒杀、优惠券等 T09+ 业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
+React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录、消费者购物车/地址/结算/订单页面（含商品详情真实加购），以及运营端审批/确认中心；支付、退款、物流、秒杀、优惠券等 T09+ 业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
 
 ## 环境与命令
 
@@ -87,6 +87,14 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - 购物车角标：`cartStore` 统计当前 URL/最近操作店铺的**有效条目数量合计**（`valid !== false` 的 `quantity` 求和）；无店铺上下文不请求/不显示，加购/购物车操作/订单成功后刷新；消费接口 `storeScoped: false`、按契约传 `store_id`，不发送 `X-Store-Id`。
 - 支付、退款、物流、售后等 T09+ 真实操作未实现；不伪造支付/退款成功。
 
+## 审批与确认中心（T11-F / D21）
+
+- `/ops/approvals`：真实接入 `GET /api/ops/approvals`（`X-Store-Id`，`status/mode/biz_type/page/page_size/sort`，排序白名单仅 `created_at`，默认 `-created_at`）；URL 为筛选/分页/排序状态源，筛选变更重置 `page=1`；展示模式/动作/摘要/申请人显示名（缺失回退 UUID）/状态/风险/过期时间/Agent run；加载/空/错误重试/无权限状态完整；平台管理员继续由 `STORE_ACCESS` 拒绝，不进入审批页面。
+- `/ops/approvals/:id`：独立加载详情与事件（`GET /api/ops/approvals/{id}`、`/events` 按 `page_size=100` 翻页拉取，固定 `created_at ASC, id ASC`）；展示参数、证据、执行结果（结构化只读）、事件时间线、执行失败原因/尝试次数/consumed_at；不提供参数编辑入口。
+- D16/D21 决策矩阵：`APPROVAL` 仅非申请人 `STORE_ADMIN`/`APPROVER` 在 `PENDING` 显示批准/拒绝/要求修改；申请人显示“不能审批自己发起的申请”且可取消；`CONFIRMATION` 任一 active 本店成员（含申请人）在 `PENDING` 显示确认/拒绝/要求修改；取消仅申请人（当前用户）在 `PENDING`/`APPROVED` 显示；终态隐藏全部操作。所有决策弹窗二次确认/原因必填（trim，≤1024），使用 `useIdempotentAction` 防双击并复用 UUIDv7 `Idempotency-Key`；成功后重新 GET 详情/事件，不乐观更新；200 但 `EXECUTION_FAILED`/`executed=false` 以后端详情为准。
+- 错误处理：`STATE_CONFLICT`、`APPROVAL_PARAMS_CHANGED`、`APPROVAL_EXPIRED`、`APPROVAL_CONSUMED`、`SELF_APPROVAL_FORBIDDEN`、`IDEMPOTENCY_CONFLICT`、`REQUEST_IN_PROGRESS` 等走 `errorCatalog` 文案；不伪造成功。
+- 脱敏：后端脱敏基础上，前端递归防线对含 `password/passwd/secret/token/authorization/cookie/api_key/access_key/private_key/prompt` 的键显示 `[已脱敏]`，对含 `phone/mobile/tel/email/id_card/recipient/address` 的键及自由文本手机号/邮箱做掩码；不展示 `request_key`、原始密钥/Token/隐藏 Prompt/完整 PII。
+
 ## 请求层
 
 `src/api/client.ts`：
@@ -129,5 +137,5 @@ scripts/healthcheck core
 ## 明确不包含（当前边界）
 
 - 不伪造登录成功或业务数据；认证/店铺/成员接口失败时展示真实接口错误与可恢复状态。
-- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；不实现店铺 owner 转让、其他店铺配置编辑，也不实现支付/物流/退款/审批/秒杀/优惠券等 T09+ 业务逻辑。
+- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；T11-F 实现审批/确认中心页面与 D16/D21 决策交互（不实现后端业务执行）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现支付/物流/退款/秒杀/优惠券等 T09+ 业务逻辑。
 - 不接真实 Run/SSE 后端（T21/T24），不引入 Playwright E2E（T29 负责）。

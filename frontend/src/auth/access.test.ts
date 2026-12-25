@@ -5,6 +5,7 @@ import {
   canDecideApproval,
   canManageStoreMembers,
   canWriteStoreBusiness,
+  getApprovalActionPermissions,
   type AccessContext,
 } from './access';
 
@@ -122,10 +123,18 @@ describe('D16 store owner permissions', () => {
     ).toBe(false);
   });
 
-  it('handles CONFIRMATION for STORE_ADMIN, requester and action-specific roles', () => {
-    expect(
-      canDecideApproval({ mode: 'CONFIRMATION', storeRole: 'STORE_ADMIN' }),
-    ).toBe(true);
+  it('D21 allows any active store member to confirm CONFIRMATION including the requester', () => {
+    for (const role of ['STORE_ADMIN', 'OPS', 'CS', 'APPROVER'] as const) {
+      expect(canDecideApproval({ mode: 'CONFIRMATION', storeRole: role })).toBe(true);
+      expect(
+        canDecideApproval({
+          mode: 'CONFIRMATION',
+          storeRole: role,
+          requesterUserId: 'agent-user',
+          currentUserId: 'member-1',
+        }),
+      ).toBe(true);
+    }
     expect(
       canDecideApproval({
         mode: 'CONFIRMATION',
@@ -137,20 +146,98 @@ describe('D16 store owner permissions', () => {
     expect(
       canDecideApproval({
         mode: 'CONFIRMATION',
-        storeRole: 'OPS',
+        storeRole: null,
         requesterUserId: 'agent-user',
-        currentUserId: 'ops-1',
+        currentUserId: 'member-1',
       }),
     ).toBe(false);
+  });
+
+  it('builds the D21 approval button matrix for PENDING and APPROVED states', () => {
     expect(
-      canDecideApproval({
-        mode: 'CONFIRMATION',
-        storeRole: 'OPS',
-        requesterUserId: 'agent-user',
-        currentUserId: 'ops-1',
-        allowedRoles: ['OPS'],
+      getApprovalActionPermissions({
+        mode: 'APPROVAL',
+        status: 'PENDING',
+        storeRole: 'STORE_ADMIN',
+        requesterUserId: 'requester-1',
+        currentUserId: 'owner-1',
       }),
-    ).toBe(true);
+    ).toMatchObject({
+      canDecide: true,
+      canReject: true,
+      canRequestRevision: true,
+      canCancel: false,
+      isSelfApprovalBlocked: false,
+    });
+    expect(
+      getApprovalActionPermissions({
+        mode: 'APPROVAL',
+        status: 'PENDING',
+        storeRole: 'STORE_ADMIN',
+        requesterUserId: 'same-user',
+        currentUserId: 'same-user',
+      }),
+    ).toMatchObject({
+      canDecide: false,
+      canReject: false,
+      canRequestRevision: false,
+      canCancel: true,
+      isSelfApprovalBlocked: true,
+    });
+    expect(
+      getApprovalActionPermissions({
+        mode: 'APPROVAL',
+        status: 'PENDING',
+        storeRole: 'OPS',
+        requesterUserId: 'requester-1',
+        currentUserId: 'ops-1',
+      }),
+    ).toMatchObject({ canDecide: false, canCancel: false });
+    expect(
+      getApprovalActionPermissions({
+        mode: 'CONFIRMATION',
+        status: 'PENDING',
+        storeRole: 'CS',
+        requesterUserId: 'requester-1',
+        currentUserId: 'cs-1',
+      }),
+    ).toMatchObject({ canDecide: true, canReject: true, canRequestRevision: true, canCancel: false });
+    expect(
+      getApprovalActionPermissions({
+        mode: 'CONFIRMATION',
+        status: 'PENDING',
+        storeRole: 'OPS',
+        requesterUserId: 'ops-1',
+        currentUserId: 'ops-1',
+      }),
+    ).toMatchObject({ canDecide: true, canCancel: true });
+    expect(
+      getApprovalActionPermissions({
+        mode: 'APPROVAL',
+        status: 'APPROVED',
+        storeRole: 'STORE_ADMIN',
+        requesterUserId: 'requester-1',
+        currentUserId: 'requester-1',
+      }),
+    ).toMatchObject({ canDecide: false, canCancel: true });
+    expect(
+      getApprovalActionPermissions({
+        mode: 'APPROVAL',
+        status: 'APPROVED',
+        storeRole: 'APPROVER',
+        requesterUserId: 'requester-1',
+        currentUserId: 'approver-1',
+      }),
+    ).toMatchObject({ canDecide: false, canCancel: false });
+    expect(
+      getApprovalActionPermissions({
+        mode: 'APPROVAL',
+        status: 'EXECUTED',
+        storeRole: 'STORE_ADMIN',
+        requesterUserId: 'requester-1',
+        currentUserId: 'requester-1',
+      }),
+    ).toMatchObject({ canDecide: false, canCancel: false });
   });
 
   it('restricts member management and store business writes to STORE_ADMIN when no job role is allowed', () => {

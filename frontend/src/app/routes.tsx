@@ -21,6 +21,8 @@ import { AgentRunPlaceholderPage } from '@/pages/ops/AgentRunPlaceholderPage';
 import { OpsDashboardPage } from '@/pages/ops/OpsDashboardPage';
 import { StoresPage } from '@/pages/ops/StoresPage';
 import { MembersPage } from '@/pages/ops/MembersPage';
+import { ApprovalsPage } from '@/pages/ops/ApprovalsPage';
+import { ApprovalDetailPage } from '@/pages/ops/ApprovalDetailPage';
 import { PublicOnly } from '@/components/guards/PublicOnly';
 import { RequireAccess } from '@/components/guards/RequireAccess';
 import { RequireAuth } from '@/components/guards/RequireAuth';
@@ -39,6 +41,8 @@ function pageForSpec(spec: RouteSpec): ReactNode {
   if (spec.path === '/ops/agent/runs/:runId') return <AgentRunPlaceholderPage />;
   if (spec.path === '/ops/stores') return <StoresPage />;
   if (spec.path === '/ops/members') return <MembersPage />;
+  if (spec.path === '/ops/approvals') return <ApprovalsPage />;
+  if (spec.path === '/ops/approvals/:id') return <ApprovalDetailPage />;
   return <PlaceholderPage route={spec} />;
 }
 

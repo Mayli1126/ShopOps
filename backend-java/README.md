@@ -178,6 +178,56 @@ Implemented authenticated consumer APIs per D20 (`specs/openapi/shopops-java.jso
   (`on_hand - reserved - locked >= qty`, `reserved >= qty`) sorted by `sku_id`; no Redis business
   rejection. `inventory.changed` Outbox events remain T14 scope; T08 writes `inventory_logs` only.
 
+## T11 approval / confirmation core
+
+Implemented per D21 (`specs/openapi/shopops-java.json`, `specs/actions/action-registry.json`):
+
+- Action Registry snapshot: classpath `contract/action-registry.json` (parity test); 29 actions +
+  direct actions. `GET /api/ops/actions/catalog` returns typed `ActionCatalog` with
+  `risk_level` (APPROVAL=HIGH, CONFIRMATION=MEDIUM), `params_schema`, `prehook_injected_fields`,
+  `pending_object_state`, and `executor_available`. Production registers **no** ActionHandler, so
+  `POST /api/ops/actions` for any action returns `501 NOT_IMPLEMENTED` without creating approvals or
+  pending objects. Tests register mock handlers only in `src/test` (`@Profile("test")`).
+- `POST /api/ops/actions`: required `Idempotency-Key`; action/mode/role checks including
+  `APPROVAL_REQUIRED`/`CONFIRMATION_REQUIRED`; recursive system-field rejection; lightweight
+  `params_schema` subset validation (raw params may omit injected fields); preHook injection/domain
+  validation/`biz_id`; full effective params validation; RFC 8785 controlled JCS + SHA-256
+  `params_hash`; deterministic unique `request_key`; `expires_at` from `store_configs(APPROVAL)`
+  with `SeedCatalog` fallback; `CREATED` event + audit in one transaction.
+- Queries: `GET /api/ops/approvals` (`status/mode/biz_type`, `page/page_size`, sort
+  `created_at`/`-created_at`, default `-created_at`, id ASC tie-break) and
+  `GET /api/ops/approvals/{id}` / `/events` (events fixed `created_at ASC, id ASC`). Active store
+  members get read-only access; cross-store approval IDs return `403 CROSS_STORE_ACCESS` + audit;
+  missing -> 404. Responses derive `requester_name`/`decided_by_name`/`actor_name` (`nickname`
+  then `username`) and sanitize params/evidence/summary/comments.
+- Decisions: `approve` (APPROVAL, STORE_ADMIN/APPROVER, never requester), `confirm`
+  (CONFIRMATION, active member including requester), `reject`/`request-revision` (reason required
+  trim 1..1024), `cancel` (requester only; PENDING or APPROVED before execution starts). All require
+  `Idempotency-Key`; row lock + version CAS guard concurrent transitions; terminal/expired mapping
+  returns `STATE_CONFLICT`/`APPROVAL_CONSUMED`/`APPROVAL_EXPIRED`/`SELF_APPROVAL_FORBIDDEN`.
+  Lazy expiry transitions `EXPIRED` in an independently committed transaction before
+  `APPROVAL_EXPIRED` is returned.
+- Two-phase execution: decision transaction commits `APPROVED` + events/Outbox/audit/onDecision;
+  synchronous fast-path dispatch outside the decision transaction (response is 200 with current
+  status; `executed=true` only when `EXECUTED` and `consumed_at` non-null), plus scheduled due
+  scan fallback. Phase 1 runs handler business effects + approval `EXECUTED` + `approval.executed`
+  in one transaction; any failure rolls it back. Phase 2 runs in a `REQUIRES_NEW` transaction:
+  retryable failures increment `execution_attempts` (<= `approval_execution_max_retries`) and write
+  `EXECUTION_RETRY_SCHEDULED` + audit only (no Outbox per D7); terminal failure writes
+  `EXECUTION_FAILED` + `approval.execution_failed` + pending writeback. Because there is no
+  `next_retry_at` column, next attempt is derived from the latest retry event `created_at` +
+  `approval_execution_backoff_seconds[min(attempt-1, len-1)]`; APPROVED without a retry event is
+  due immediately. Expiry takes precedence over execution/retry; scanner writes `approval.expired`.
+- `approval_events` is append-only with enum `CREATED/APPROVED/CONFIRMED/REJECTED/
+  REVISION_REQUESTED/CANCELLED/EXPIRED/EXECUTED/EXECUTION_RETRY_SCHEDULED/EXECUTION_FAILED`.
+  `processed_events(consumer_name='approval-executor')` makes repeated decision-event delivery
+  idempotent. Responses/audit/Outbox error messages mask secrets/phones/emails/addresses and never
+  expose stack traces; raw params stay in DB only for hash/execution.
+- Scheduler flags: `shopops.approval.execution-scan-enabled/interval-ms/batch-size` and
+  `expiry-scan-enabled/interval-ms/batch-size` (both disabled in test profile; tests call explicit
+  `now` methods and mock handlers using existing `anomaly_tickets`/`anomaly_actions` rows). No DDL
+  migration was added (53 business tables unchanged).
+
 ## Run tests
 
 Requires Docker (Testcontainers MySQL 8 and Redis 7). From `backend-java/`:

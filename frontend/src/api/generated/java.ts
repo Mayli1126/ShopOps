@@ -1097,7 +1097,7 @@ export interface paths {
         };
         /**
          * 动作目录（参数、模式、风险）
-         * @description 动作目录（参数、模式、风险）
+         * @description 动作目录（全部 29 个注册动作 + 直接动作；返回 params_schema/required_roles/mode/risk_level/executor_available；有效店铺成员只读）
          */
         get: operations["getOpsActionCatalog"];
         put?: never;
@@ -1299,7 +1299,7 @@ export interface paths {
         put?: never;
         /**
          * 创建动作提案（APPROVAL 高风险或他人代提 CONFIRMATION）
-         * @description 创建动作提案（APPROVAL 高风险或他人代提 CONFIRMATION）
+         * @description 创建动作提案（APPROVAL 高风险或他人代提 CONFIRMATION）；T11 生产仅允许已注册 ActionHandler 的动作，未注册 executor 返回 501 NOT_IMPLEMENTED，不创建审批单/pending 对象
          */
         post: operations["createOpsAction"];
         delete?: never;
@@ -2264,8 +2264,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 待处理/历史审批；按状态/模式/业务类型过滤
-         * @description 待处理/历史审批；按状态/模式/业务类型过滤
+         * 待处理/历史审批；按状态/模式/业务类型过滤（分页/排序）
+         * @description 待处理/历史审批；按状态/模式/业务类型过滤；仅当前店铺；按 created_at 排序（默认 -created_at，id ASC 次序），分页 page/page_size 默认 20 最大 100；响应脱敏
          */
         get: operations["listOpsApprovals"];
         put?: never;
@@ -2285,7 +2285,7 @@ export interface paths {
         };
         /**
          * 审批详情：参数/摘要/证据/风险/申请人/过期/事件/执行结果
-         * @description 审批详情：参数/摘要/证据/风险/申请人/过期/事件/执行结果
+         * @description 审批详情（参数/摘要/证据/风险/申请人/过期/决策/执行结果，服务端脱敏；事件通过 GET /api/ops/approvals/{id}/events 获取）
          */
         get: operations["getOpsApproval"];
         put?: never;
@@ -2405,7 +2405,7 @@ export interface paths {
         };
         /**
          * 审批事件
-         * @description 审批事件
+         * @description 审批事件（只追加，按 created_at ASC, id ASC 返回；可选 page/page_size，默认 20 最大 100；comment 脱敏）
          */
         get: operations["listOpsApprovalEvents"];
         put?: never;
@@ -2776,16 +2776,23 @@ export interface components {
         ActionProposalResponse: {
             /** Format: uuid */
             approval_id: string;
-            status: string;
+            /** @enum {string} */
+            status: "PENDING";
             approval_mode?: string;
             summary?: string;
         };
+        /** @description 决策响应返回决策提交后当前审批状态；批准/确认后同步执行快路径可能已置 EXECUTED/EXECUTION_FAILED，未完成时为 APPROVED，由调度器重试/兜底 */
         ApprovalDecisionResponse: {
             /** Format: uuid */
             approval_id: string;
-            status: string;
+            /** @enum {string} */
+            status: "PENDING" | "APPROVED" | "REJECTED" | "REVISION_REQUESTED" | "CANCELLED" | "EXPIRED" | "EXECUTED" | "EXECUTION_FAILED";
+            /** @description 仅当最终 status=EXECUTED 且 consumed_at 非空时为 true */
             executed?: boolean;
-            execution_result?: Record<string, never>;
+            /** @description 服务端脱敏后的执行结果（如有） */
+            execution_result?: {
+                [key: string]: unknown;
+            } | null;
         };
         ComplianceResult: {
             /** Format: uuid */
@@ -3466,62 +3473,82 @@ export interface components {
             /** Format: date-time */
             executed_at?: string;
         };
+        /** @description 审批/确认单；params_json/evidence_json/execution_result_json/summary/comment 为服务端脱敏后的只读响应；事件通过 GET /api/ops/approvals/{id}/events 获取 */
         ApprovalRequest: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             store_id: string;
-            approval_mode: string;
-            action_type: string;
-            biz_type?: string;
+            /** @enum {string} */
+            approval_mode: "APPROVAL" | "CONFIRMATION";
+            /** @enum {string} */
+            action_type: "PUBLISH_PRODUCT" | "UPDATE_PRODUCT_PRICE" | "OFFLINE_PRODUCT" | "ROLLBACK_PRODUCT_VERSION" | "CREATE_PURCHASE_ORDER" | "ADJUST_INVENTORY" | "RESHIP_ORDER" | "PAUSE_AD_CAMPAIGN" | "UPDATE_AD_CAMPAIGN_BUDGET" | "CREATE_REFUND" | "CREATE_COMPENSATION" | "PUBLISH_FLASH_SALE" | "INCREASE_FLASH_SALE_STOCK" | "PUBLISH_COUPON" | "INCREASE_COUPON_QUANTITY" | "CREATE_PRODUCT_DRAFT" | "UPDATE_PRODUCT_DRAFT" | "SEND_CUSTOMER_REPLY" | "IMPORT_ADS_CSV" | "PAUSE_FLASH_SALE" | "RESUME_FLASH_SALE" | "END_FLASH_SALE" | "PAUSE_COUPON" | "RESUME_COUPON" | "END_COUPON" | "RESUME_AD_CAMPAIGN" | "EXPEDITE_WAREHOUSE" | "CONTACT_CUSTOMER" | "MARK_ORDER_RISK";
+            /** @enum {string} */
+            biz_type?: "ad_campaign" | "ad_import_batch" | "coupon" | "flash_sale_activity" | "inventory" | "order" | "product" | "sku" | "support_ticket";
             /** Format: uuid */
-            biz_id?: string;
-            expected_biz_version?: number;
-            params_json?: Record<string, never>;
+            biz_id?: string | null;
+            expected_biz_version?: number | null;
+            params_json?: {
+                [key: string]: unknown;
+            };
             params_hash?: string;
             request_key: string;
-            risk_level?: string;
-            summary?: string;
-            evidence_json?: Record<string, never>;
+            /** @enum {string} */
+            risk_level?: "LOW" | "MEDIUM" | "HIGH";
+            summary?: string | null;
+            evidence_json?: {
+                [key: string]: unknown;
+            } | null;
             /** Format: uuid */
             requester_user_id?: string;
+            /** @description 申请人显示名：nickname 优先，缺失回退 username；服务端只读派生 */
+            requester_name?: string | null;
             /** Format: uuid */
-            agent_run_id?: string;
+            agent_run_id?: string | null;
             /** Format: uuid */
-            checkpoint_id?: string;
-            status: string;
+            checkpoint_id?: string | null;
+            /** @enum {string} */
+            status: "PENDING" | "APPROVED" | "REJECTED" | "REVISION_REQUESTED" | "CANCELLED" | "EXPIRED" | "EXECUTED" | "EXECUTION_FAILED";
             /** Format: date-time */
             expires_at?: string;
             /** Format: uuid */
-            decided_by?: string;
+            decided_by?: string | null;
+            /** @description 决策人显示名；服务端只读派生 */
+            decided_by_name?: string | null;
             /** Format: date-time */
-            decided_at?: string;
-            decision_comment?: string;
+            decided_at?: string | null;
+            decision_comment?: string | null;
             execution_attempts?: number;
-            execution_error_type?: string;
-            execution_error_message?: string;
-            execution_result_json?: Record<string, never>;
+            execution_error_type?: string | null;
+            execution_error_message?: string | null;
+            execution_result_json?: {
+                [key: string]: unknown;
+            } | null;
             /** Format: date-time */
-            executed_at?: string;
+            executed_at?: string | null;
             /** Format: date-time */
-            consumed_at?: string;
+            consumed_at?: string | null;
             version?: number;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
         };
+        /** @description 审批事件-只追加；按 created_at ASC, id ASC 返回；comment 为服务端脱敏后的内容 */
         ApprovalEvent: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             approval_id: string;
-            event_type: string;
+            /** @enum {string} */
+            event_type: "CREATED" | "APPROVED" | "CONFIRMED" | "REJECTED" | "REVISION_REQUESTED" | "CANCELLED" | "EXPIRED" | "EXECUTED" | "EXECUTION_RETRY_SCHEDULED" | "EXECUTION_FAILED";
             /** Format: uuid */
-            actor_id?: string;
-            comment?: string;
+            actor_id?: string | null;
+            comment?: string | null;
             /** Format: date-time */
             created_at?: string;
+            /** @description 操作人显示名：nickname 优先，缺失回退 username；系统事件可为 null */
+            actor_name?: string | null;
         };
         AuditLog: {
             /** Format: uuid */
@@ -3742,6 +3769,38 @@ export interface components {
             city: string;
             district?: string | null;
             detail: string;
+        };
+        /** @description 动作目录；风险等级由模式派生（APPROVAL=HIGH、CONFIRMATION=MEDIUM）；executor_available 表示当前实例是否注册了 ActionHandler */
+        ActionCatalog: {
+            actions: components["schemas"]["ActionCatalogItem"][];
+            direct_actions: components["schemas"]["ActionCatalogDirectItem"][];
+        };
+        ActionCatalogItem: {
+            /** @enum {string} */
+            action_type: "PUBLISH_PRODUCT" | "UPDATE_PRODUCT_PRICE" | "OFFLINE_PRODUCT" | "ROLLBACK_PRODUCT_VERSION" | "CREATE_PURCHASE_ORDER" | "ADJUST_INVENTORY" | "RESHIP_ORDER" | "PAUSE_AD_CAMPAIGN" | "UPDATE_AD_CAMPAIGN_BUDGET" | "CREATE_REFUND" | "CREATE_COMPENSATION" | "PUBLISH_FLASH_SALE" | "INCREASE_FLASH_SALE_STOCK" | "PUBLISH_COUPON" | "INCREASE_COUPON_QUANTITY" | "CREATE_PRODUCT_DRAFT" | "UPDATE_PRODUCT_DRAFT" | "SEND_CUSTOMER_REPLY" | "IMPORT_ADS_CSV" | "PAUSE_FLASH_SALE" | "RESUME_FLASH_SALE" | "END_FLASH_SALE" | "PAUSE_COUPON" | "RESUME_COUPON" | "END_COUPON" | "RESUME_AD_CAMPAIGN" | "EXPEDITE_WAREHOUSE" | "CONTACT_CUSTOMER" | "MARK_ORDER_RISK";
+            /** @enum {string} */
+            mode: "APPROVAL" | "CONFIRMATION";
+            required_roles: ("STORE_ADMIN" | "OPS" | "CS" | "APPROVER")[];
+            /** @enum {string} */
+            biz_type: "ad_campaign" | "ad_import_batch" | "coupon" | "flash_sale_activity" | "inventory" | "order" | "product" | "sku" | "support_ticket";
+            human_direct_allowed: boolean;
+            /** @enum {string} */
+            risk_level: "LOW" | "MEDIUM" | "HIGH";
+            params_schema?: {
+                [key: string]: unknown;
+            };
+            prehook_injected_fields?: string[];
+            pending_object_state?: {
+                [key: string]: unknown;
+            };
+            executor_available: boolean;
+        };
+        ActionCatalogDirectItem: {
+            id: string;
+            kind: string;
+            description: string;
+            required_roles: ("STORE_ADMIN" | "OPS" | "CS" | "APPROVER")[];
+            source_clause?: string;
         };
     };
     responses: {
@@ -9028,7 +9087,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuccessEnvelope"] & {
-                        data?: components["schemas"]["GenericObject"];
+                        data?: components["schemas"]["ActionCatalog"];
                     };
                 };
             };
@@ -9984,6 +10043,15 @@ export interface operations {
             };
             /** @description 错误响应 */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 动作尚未注册可执行 ActionHandler（NOT_IMPLEMENTED） */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14753,9 +14821,15 @@ export interface operations {
     listOpsApprovals: {
         parameters: {
             query?: {
-                status?: string;
-                mode?: string;
-                biz_type?: string;
+                status?: "PENDING" | "APPROVED" | "REJECTED" | "REVISION_REQUESTED" | "CANCELLED" | "EXPIRED" | "EXECUTED" | "EXECUTION_FAILED";
+                mode?: "APPROVAL" | "CONFIRMATION";
+                biz_type?: "ad_campaign" | "ad_import_batch" | "coupon" | "flash_sale_activity" | "inventory" | "order" | "product" | "sku" | "support_ticket";
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -15408,7 +15482,12 @@ export interface operations {
     };
     listOpsApprovalEvents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+            };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
                 "X-Store-Id": components["parameters"]["StoreIdHeader"];

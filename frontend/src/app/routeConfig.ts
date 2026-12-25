@@ -107,8 +107,8 @@ export const routeSpecs: RouteSpec[] = [
   opsRoute('/ops/coupons/:id', '优惠券详情', '优惠券详情骨架，待接入券规则与审批操作。', OPS_READ_ACCESS, false, '营销与异常'),
 
   // Ops approvals/audit/notifications
-  opsRoute('/ops/approvals', '审批与确认', '审批/确认列表骨架，仅展示入口，不伪造审批结果。', STORE_ACCESS, true, '审批与审计'),
-  opsRoute('/ops/approvals/:id', '审批详情', '审批/确认卡片骨架；STORE_ADMIN 与 APPROVER 可审批（均排除申请人自审），平台管理员不显示业务审批操作。', STORE_ACCESS, false, '审批与审计'),
+  opsRoute('/ops/approvals', '审批与确认', '审批/确认列表：按状态/模式/业务类型筛选与分页排序，展示后端授权返回的审批记录，不伪造审批结果。', STORE_ACCESS, true, '审批与审计'),
+  opsRoute('/ops/approvals/:id', '审批详情', '审批/确认详情：展示参数/证据/事件时间线/执行结果；按 D16/D21 权限决策并禁自审，平台管理员不进入。', STORE_ACCESS, false, '审批与审计'),
   opsRoute('/ops/audit-logs', '审计日志', '审计查询骨架，待接入审计接口。', AUDIT_ACCESS, true, '审批与审计'),
   opsRoute('/ops/notifications', '内部通知', '店铺内部通知骨架，待接入通知接口。', STORE_ACCESS, true, '审批与审计'),
 

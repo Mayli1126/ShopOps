@@ -19,3 +19,6 @@ shopops:
   service-token: test-service-token
   order:
     timeout-scan-enabled: false
+  approval:
+    execution-scan-enabled: false
+    expiry-scan-enabled: false

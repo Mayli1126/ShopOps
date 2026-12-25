@@ -19,8 +19,8 @@ export default defineConfig({
     css: true,
     restoreMocks: true,
     clearMocks: true,
-    // AntD Form + jsdom initial render is heavy under parallel workers; tests
-    // normally finish in a few seconds, so this is only a guard against slow CI.
-    testTimeout: 30000,
+    // AntD Form/Modal/Table + jsdom render is heavy under parallel workers; tests
+    // normally finish in seconds, so this is only a guard against slow CI.
+    testTimeout: 60000,
   },
 });

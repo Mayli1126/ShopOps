@@ -90,6 +90,13 @@ shopops:
     timeout-scan-enabled: ${ORDER_TIMEOUT_SCAN_ENABLED:true}
     timeout-scan-interval-ms: ${ORDER_TIMEOUT_SCAN_INTERVAL_MS:60000}
     timeout-scan-batch-size: ${ORDER_TIMEOUT_SCAN_BATCH_SIZE:100}
+  approval:
+    execution-scan-enabled: ${APPROVAL_EXECUTION_SCAN_ENABLED:true}
+    execution-scan-interval-ms: ${APPROVAL_EXECUTION_SCAN_INTERVAL_MS:5000}
+    execution-scan-batch-size: ${APPROVAL_EXECUTION_SCAN_BATCH_SIZE:100}
+    expiry-scan-enabled: ${APPROVAL_EXPIRY_SCAN_ENABLED:true}
+    expiry-scan-interval-ms: ${APPROVAL_EXPIRY_SCAN_INTERVAL_MS:60000}
+    expiry-scan-batch-size: ${APPROVAL_EXPIRY_SCAN_BATCH_SIZE:100}
   seed:
     version: ${SHOPOPS_SEED_VERSION:t05-base-v1}
     random-seed: ${SHOPOPS_SEED_RANDOM_SEED:20261225}

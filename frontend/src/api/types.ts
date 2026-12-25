@@ -24,6 +24,16 @@ export type OrderStatus = Order['status'];
 export type Payment = JavaComponents['schemas']['Payment'];
 export type Refund = JavaComponents['schemas']['Refund'];
 export type AddressSnapshot = JavaComponents['schemas']['AddressSnapshot'];
+export type ApprovalRequest = JavaComponents['schemas']['ApprovalRequest'];
+export type ApprovalEvent = JavaComponents['schemas']['ApprovalEvent'];
+export type ApprovalDecisionResponse = JavaComponents['schemas']['ApprovalDecisionResponse'];
+export type ApprovalMode = ApprovalRequest['approval_mode'];
+export type ApprovalStatus = ApprovalRequest['status'];
+export type ApprovalActionType = ApprovalRequest['action_type'];
+export type ApprovalBizType = NonNullable<ApprovalRequest['biz_type']>;
+export type ApprovalRiskLevel = NonNullable<ApprovalRequest['risk_level']>;
+export type ApprovalEventType = ApprovalEvent['event_type'];
+export type ActionCatalog = JavaComponents['schemas']['ActionCatalog'];
 export type PageData<T> = {
   items: T[];
   total: number;

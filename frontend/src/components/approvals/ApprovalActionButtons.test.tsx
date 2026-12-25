@@ -92,30 +92,57 @@ describe('ApprovalActionButtons (D16)', () => {
     expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument();
   });
 
-  it('allows job-role confirmation only for requester or explicitly allowed roles', () => {
+  it('D21 allows any active store member to confirm CONFIRMATION including the requester', () => {
     setActor('OPS', 'NONE', 'ops-1');
     const { rerender } = render(
       <ApprovalActionButtons mode="CONFIRMATION" status="PENDING" requesterUserId="other-user" />,
     );
-    expect(screen.queryByRole('button', { name: '确认' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '确认' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '拒绝' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '要求修改' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '取消' })).not.toBeInTheDocument();
 
     rerender(
-      <ApprovalActionButtons
-        mode="CONFIRMATION"
-        status="PENDING"
-        requesterUserId="other-user"
-        allowedRoles={['OPS']}
-      />,
+      <ApprovalActionButtons mode="CONFIRMATION" status="PENDING" requesterUserId="ops-1" />,
     );
     expect(screen.getByRole('button', { name: '确认' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument();
+  });
+
+  it('shows cancel only to the requester on APPROVED states and hides terminal actions', () => {
+    setActor('STORE_ADMIN', 'NONE', 'same-user');
+    const { rerender } = render(
+      <ApprovalActionButtons mode="APPROVAL" status="APPROVED" requesterUserId="same-user" />,
+    );
+    expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument();
 
     rerender(
-      <ApprovalActionButtons
-        mode="CONFIRMATION"
-        status="PENDING"
-        requesterUserId="ops-1"
-      />,
+      <ApprovalActionButtons mode="APPROVAL" status="APPROVED" requesterUserId="requester-1" />,
     );
-    expect(screen.getByRole('button', { name: '确认' })).toBeInTheDocument();
+    expect(screen.queryByTestId('approval-actions')).not.toBeInTheDocument();
+
+    for (const status of [
+      'EXECUTED',
+      'EXECUTION_FAILED',
+      'REJECTED',
+      'REVISION_REQUESTED',
+      'CANCELLED',
+      'EXPIRED',
+    ]) {
+      rerender(
+        <ApprovalActionButtons mode="APPROVAL" status={status} requesterUserId="requester-1" />,
+      );
+      expect(screen.queryByTestId('approval-actions')).not.toBeInTheDocument();
+    }
+  });
+
+  it('hides cancel from non-requesters while keeping decision actions', () => {
+    setActor('STORE_ADMIN');
+    render(
+      <ApprovalActionButtons mode="APPROVAL" status="PENDING" requesterUserId="requester-1" />,
+    );
+    expect(screen.getByRole('button', { name: '批准' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '取消' })).not.toBeInTheDocument();
   });
 });

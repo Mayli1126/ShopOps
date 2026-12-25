@@ -1,6 +1,6 @@
 import { Alert, Button, Space } from 'antd';
 import {
-  canDecideApproval,
+  getApprovalActionPermissions,
   selectedStoreRole,
   type ApprovalMode,
 } from '@/auth/access';
@@ -11,6 +11,7 @@ export interface ApprovalActionButtonsProps {
   mode: ApprovalMode;
   status: string;
   requesterUserId?: string | null;
+  /** Retained for compatibility; D21 CONFIRMATION allows any active store member. */
   allowedRoles?: StoreRole[];
   pending?: boolean;
   onApprove?: () => void;
@@ -21,15 +22,13 @@ export interface ApprovalActionButtonsProps {
 }
 
 /**
- * Permission-aware skeleton for Approval cards (D16).
- * STORE_ADMIN / APPROVER may act on APPROVAL unless they are the requester.
+ * Permission-aware actions for Approval/Confirmation cards (D16 + D21).
  * Platform admins never see business approval actions. Backend re-validates.
  */
 export function ApprovalActionButtons({
   mode,
   status,
   requesterUserId,
-  allowedRoles,
   pending = false,
   onApprove,
   onConfirm,
@@ -43,27 +42,26 @@ export function ApprovalActionButtons({
   const storeRole = selectedStoreRole(stores, selectedStoreId);
   const platformRole = user?.platform_role ?? null;
 
-  if (status !== 'PENDING') return null;
-
-  const isSelfApproval =
-    mode === 'APPROVAL' &&
-    Boolean(requesterUserId) &&
-    Boolean(user?.id) &&
-    requesterUserId === user?.id;
-
-  const allowed = canDecideApproval({
+  const permissions = getApprovalActionPermissions({
     mode,
+    status,
     storeRole,
     platformRole,
     requesterUserId,
     currentUserId: user?.id ?? null,
-    allowedRoles,
   });
 
-  if (!allowed) {
-    if (platformRole === 'PLATFORM_ADMIN') return null;
-    if (isSelfApproval) {
-      return (
+  const hasRowActions =
+    permissions.canDecide ||
+    permissions.canReject ||
+    permissions.canRequestRevision ||
+    permissions.canCancel;
+
+  if (!permissions.isSelfApprovalBlocked && !hasRowActions) return null;
+
+  return (
+    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      {permissions.isSelfApprovalBlocked ? (
         <Alert
           type="warning"
           showIcon
@@ -71,31 +69,37 @@ export function ApprovalActionButtons({
           description="高风险 APPROVAL 必须由其他具备 STORE_ADMIN 或 APPROVER 角色的店铺成员审批；后端会再次校验。"
           data-testid="self-approval-blocked"
         />
-      );
-    }
-    return null;
-  }
-
-  return (
-    <Space wrap data-testid="approval-actions">
-      {mode === 'APPROVAL' ? (
-        <Button type="primary" disabled={pending} onClick={onApprove} autoInsertSpace={false}>
-          批准
-        </Button>
-      ) : (
-        <Button type="primary" disabled={pending} onClick={onConfirm} autoInsertSpace={false}>
-          确认
-        </Button>
-      )}
-      <Button danger disabled={pending} onClick={onReject} autoInsertSpace={false}>
-        拒绝
-      </Button>
-      <Button disabled={pending} onClick={onRequestRevision}>
-        要求修改
-      </Button>
-      <Button disabled={pending} onClick={onCancel} autoInsertSpace={false}>
-        取消
-      </Button>
+      ) : null}
+      {hasRowActions ? (
+        <Space wrap data-testid="approval-actions">
+          {permissions.canDecide ? (
+            mode === 'APPROVAL' ? (
+              <Button type="primary" disabled={pending} onClick={onApprove} autoInsertSpace={false}>
+                批准
+              </Button>
+            ) : (
+              <Button type="primary" disabled={pending} onClick={onConfirm} autoInsertSpace={false}>
+                确认
+              </Button>
+            )
+          ) : null}
+          {permissions.canReject ? (
+            <Button danger disabled={pending} onClick={onReject} autoInsertSpace={false}>
+              拒绝
+            </Button>
+          ) : null}
+          {permissions.canRequestRevision ? (
+            <Button disabled={pending} onClick={onRequestRevision}>
+              要求修改
+            </Button>
+          ) : null}
+          {permissions.canCancel ? (
+            <Button disabled={pending} onClick={onCancel} autoInsertSpace={false}>
+              取消
+            </Button>
+          ) : null}
+        </Space>
+      ) : null}
     </Space>
   );
 }
