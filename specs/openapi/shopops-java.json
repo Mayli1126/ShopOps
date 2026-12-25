@@ -5030,7 +5030,7 @@
           "mall-order"
         ],
         "summary": "创建退款/退货申请并生成审批",
-        "description": "创建退款/退货申请并生成审批",
+        "description": "创建退款/退货申请并生成 CREATE_REFUND 审批（D24）：仅订单本人+Idempotency-Key；REFUND_ONLY 仅 PAID 未发货且必须选择全部订单明细；RETURN_REFUND 仅 SHIPPED/DELIVERED/COMPLETED 且在 return_window_days 内（从签收日/完成日起算）；同明细不得有进行中/成功退款；金额由后端计算（整项 paid_amount_cents，运费按 D24 口径）；写 refunds(PENDING_APPROVAL)+refund_items+approval_requests；202 返回 Refund（含 approval_id）",
         "security": [
           {
             "bearerAuth": []
@@ -5203,10 +5203,14 @@
                     }
                   },
                   "reason_code": {
-                    "type": "string"
+                    "$ref": "#/components/schemas/RefundReasonCode"
                   },
                   "reason_text": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 512
                   }
                 },
                 "required": [
@@ -5228,7 +5232,7 @@
           "mall-order"
         ],
         "summary": "退款单详情（状态/原因/质检/金额）",
-        "description": "退款单详情（状态/原因/质检/金额）",
+        "description": "退款单详情（状态/原因/金额/明细/退货物流/质检结果，仅订单本人；D24）",
         "security": [
           {
             "bearerAuth": []
@@ -5349,7 +5353,7 @@
           "mall-order"
         ],
         "summary": "取消尚未执行的退款申请",
-        "description": "取消尚未执行的退款申请",
+        "description": "取消尚未执行的退款申请（D24）：仅订单本人+Idempotency-Key；仅 PENDING_APPROVAL（同步终止审批，退款→CANCELLED）或 AWAITING_RETURN 且退货单尚未寄出（CREATED→CANCELLED）；寄出后/其他状态 409 REFUND_STATE_CONFLICT；同 key 重放首次响应",
         "security": [
           {
             "bearerAuth": []
@@ -5363,6 +5367,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
           }
         ],
         "responses": {
@@ -5461,15 +5468,17 @@
         },
         "x-error-catalog": "../errors/error-codes.json",
         "x-error-codes": [
-          "VALIDATION_ERROR",
-          "UNAUTHORIZED",
           "FORBIDDEN",
+          "IDEMPOTENCY_CONFLICT",
+          "INTERNAL_ERROR",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "INTERNAL_ERROR",
-          "REFUND_STATE_CONFLICT"
+          "REFUND_STATE_CONFLICT",
+          "REQUEST_IN_PROGRESS",
+          "UNAUTHORIZED",
+          "VALIDATION_ERROR"
         ],
-        "x-idempotency-required": false,
+        "x-idempotency-required": true,
         "x-store-header-required": false,
         "x-sort-whitelist": []
       }
@@ -5481,7 +5490,7 @@
           "mall-order"
         ],
         "summary": "提交退货物流单号",
-        "description": "提交退货物流单号",
+        "description": "提交退货物流单号（D24）：仅订单本人+Idempotency-Key；仅退款 AWAITING_RETURN 且 return_order CREATED；tracking_no trim 后 1-128；成功 return_order→IN_TRANSIT、写 shipped_at；同 key 重放首次 ReturnOrder",
         "security": [
           {
             "bearerAuth": []
@@ -5618,7 +5627,9 @@
                 "type": "object",
                 "properties": {
                   "tracking_no": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
                   }
                 },
                 "required": [
@@ -7327,7 +7338,7 @@
           "callbacks"
         ],
         "summary": "支付成功/失败/退款回调（验签、时间窗、callback_id 幂等、金额/订单/尝试号校验）",
-        "description": "支付成功/失败回调（无用户 JWT；D5 HMAC-SHA256：X-Callback-Id/X-Callback-Timestamp/X-Callback-Signature，签名原文 {timestamp}.{callback_id}.{raw_body}；时间窗取 payment_callback_window_minutes；callback_id 幂等；金额/订单/尝试号校验）。业务异常 200 ack outcome=PAYMENT_EXCEPTION 并记录异常工单，不复活终态订单；未知退款事件 400；未知 provider/未知订单/结构非法 400；签名或时间窗失败 401",
+        "description": "支付成功/失败回调（无用户 JWT；D5 HMAC-SHA256：X-Callback-Id/X-Callback-Timestamp/X-Callback-Signature，签名原文 {timestamp}.{callback_id}.{raw_body}；时间窗取 payment_callback_window_minutes；callback_id 幂等；金额/订单/尝试号校验）。业务异常 200 ack outcome=PAYMENT_EXCEPTION 并记录异常工单，不复活终态订单；未知退款事件 400；未知 provider/未知订单/结构非法 400；签名或时间窗失败 401；T12 扩展退款事件 refund.succeeded/refund.failed（payload refund_id/order_id/amount_cents/payment_refund_no，D24）：refund.succeeded→退款 SUCCEEDED、累计 refunded_cents、未发货全额退款成功后回库+订单 PAID→CANCELLED；refund.failed→REFUNDING→FAILED（不重复退款/回库）；同 callback 重复 DUPLICATE；跨支付/退款复用 400；业务异常 200 ack outcome=REFUND_EXCEPTION",
         "security": [],
         "parameters": [
           {
@@ -10779,7 +10790,7 @@
           "ops-order"
         ],
         "summary": "退款/退货/质检列表",
-        "description": "退款/退货/质检列表",
+        "description": "本店退款/退货/质检列表（D24）：active 店铺成员只读；支持 from/to/status/refund_type 过滤与 page/page_size/sort（排序白名单仅 created_at，默认 -created_at）；返回 PageData<Refund>",
         "security": [
           {
             "bearerAuth": []
@@ -10797,7 +10808,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/RefundStatus"
             }
           },
           {
@@ -10805,8 +10816,17 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/RefundType"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -10923,7 +10943,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/ops/refunds/{id}": {
@@ -10933,7 +10955,7 @@
           "ops-order"
         ],
         "summary": "退款/退货/质检详情",
-        "description": "退款/退货/质检详情",
+        "description": "本店退款/退货/质检详情（D24）：active 店铺成员只读；含退款金额/审批/明细/return_order/质检/失败原因",
         "security": [
           {
             "bearerAuth": []
@@ -11058,7 +11080,7 @@
           "ops-order"
         ],
         "summary": "标记退货收到",
-        "description": "标记退货收到",
+        "description": "标记退货收到（D24）：STORE_ADMIN/OPS/CS + X-Store-Id + Idempotency-Key；仅退款 AWAITING_RETURN 且 return_order CREATED/IN_TRANSIT；同事务写 received_at、return_order INSPECTING、refund INSPECTING；其他状态 409 REFUND_STATE_CONFLICT；同 key 重放首次 ReturnOrder",
         "security": [
           {
             "bearerAuth": []
@@ -11075,6 +11097,9 @@
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
           }
         ],
         "responses": {
@@ -11173,17 +11198,19 @@
         },
         "x-error-catalog": "../errors/error-codes.json",
         "x-error-codes": [
-          "VALIDATION_ERROR",
-          "UNAUTHORIZED",
-          "FORBIDDEN",
           "CROSS_STORE_ACCESS",
+          "FORBIDDEN",
+          "IDEMPOTENCY_CONFLICT",
+          "INTERNAL_ERROR",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "INTERNAL_ERROR",
+          "REFUND_STATE_CONFLICT",
+          "REQUEST_IN_PROGRESS",
           "STATE_CONFLICT",
-          "REFUND_STATE_CONFLICT"
+          "UNAUTHORIZED",
+          "VALIDATION_ERROR"
         ],
-        "x-idempotency-required": false,
+        "x-idempotency-required": true,
         "x-store-header-required": true,
         "x-sort-whitelist": []
       }
@@ -11195,7 +11222,7 @@
           "ops-order"
         ],
         "summary": "质检结果（PASS 才回库），不得重复覆盖",
-        "description": "质检结果（PASS 才回库），不得重复覆盖",
+        "description": "提交质检结果（D24）：STORE_ADMIN/OPS + X-Store-Id + Idempotency-Key；仅退款 INSPECTING 且 return_order INSPECTING；PASS → return_order PASSED、退款 REFUNDING、按明细仅一次回库（REFUND_RESTOCK 流水/审计）并发起支付退款；FAIL → return_order/退款 FAILED，不回库不退款；已质检不可覆盖（不同 key 409 REFUND_STATE_CONFLICT）；同 key 重放首次 Refund",
         "security": [
           {
             "bearerAuth": []
@@ -11212,6 +11239,9 @@
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
           }
         ],
         "responses": {
@@ -11310,18 +11340,20 @@
         },
         "x-error-catalog": "../errors/error-codes.json",
         "x-error-codes": [
-          "VALIDATION_ERROR",
-          "UNAUTHORIZED",
-          "FORBIDDEN",
           "CROSS_STORE_ACCESS",
+          "FORBIDDEN",
+          "IDEMPOTENCY_CONFLICT",
+          "INSPECTION_PENDING",
+          "INTERNAL_ERROR",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "INTERNAL_ERROR",
+          "REFUND_STATE_CONFLICT",
+          "REQUEST_IN_PROGRESS",
           "STATE_CONFLICT",
-          "INSPECTION_PENDING",
-          "REFUND_STATE_CONFLICT"
+          "UNAUTHORIZED",
+          "VALIDATION_ERROR"
         ],
-        "x-idempotency-required": false,
+        "x-idempotency-required": true,
         "x-store-header-required": true,
         "x-sort-whitelist": [],
         "requestBody": {
@@ -11329,27 +11361,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "result": {
-                    "type": "string",
-                    "enum": [
-                      "PASS",
-                      "FAIL"
-                    ]
-                  },
-                  "notes": {
-                    "type": "string"
-                  },
-                  "evidence": {
-                    "type": "object"
-                  }
-                },
-                "required": [
-                  "result",
-                  "notes"
-                ],
-                "additionalProperties": false
+                "$ref": "#/components/schemas/InspectionRequest"
               }
             }
           }
@@ -11363,7 +11375,7 @@
           "ops-order"
         ],
         "summary": "人工处理失败/异常退款（不修改金额）",
-        "description": "人工处理失败/异常退款（不修改金额）",
+        "description": "人工处理失败/异常退款（D24）：STORE_ADMIN/OPS/APPROVER + X-Store-Id + Idempotency-Key；仅 REFUNDING（→FAILED，failure_reason=reason）或 FAILED（返回当前退款单并审计）；不修改金额/订单/库存；其他状态 409 REFUND_STATE_CONFLICT；reason trim 必填≤512",
         "security": [
           {
             "bearerAuth": []
@@ -11380,6 +11392,9 @@
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
           }
         ],
         "responses": {
@@ -11478,17 +11493,19 @@
         },
         "x-error-catalog": "../errors/error-codes.json",
         "x-error-codes": [
-          "VALIDATION_ERROR",
-          "UNAUTHORIZED",
-          "FORBIDDEN",
           "CROSS_STORE_ACCESS",
+          "FORBIDDEN",
+          "IDEMPOTENCY_CONFLICT",
+          "INTERNAL_ERROR",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "INTERNAL_ERROR",
           "REFUND_STATE_CONFLICT",
-          "STATE_CONFLICT"
+          "REQUEST_IN_PROGRESS",
+          "STATE_CONFLICT",
+          "UNAUTHORIZED",
+          "VALIDATION_ERROR"
         ],
-        "x-idempotency-required": false,
+        "x-idempotency-required": true,
         "x-store-header-required": true,
         "x-sort-whitelist": [],
         "requestBody": {
@@ -11499,7 +11516,9 @@
                 "type": "object",
                 "properties": {
                   "reason": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
                   }
                 },
                 "required": [
@@ -23161,6 +23180,30 @@
               "$ref": "#/components/schemas/Review"
             },
             "description": "订单评价（仅订单详情返回；列表摘要不含 reviews）"
+          },
+          "refund_eligible": {
+            "type": "boolean",
+            "description": "当前是否可发起退款/退货申请（订单状态/窗口/无进行中退款等；列表与详情均返回，D24）"
+          },
+          "refundable_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "当前可退金额上限（payable_cents - 已成功/占用退款，至少 0；列表与详情均返回）"
+          },
+          "refund_window_ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "RETURN_REFUND 售后窗口截止时间（无签收/完成记录或不可退货时为 null；详情返回）"
+          },
+          "refundable_items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefundableItem"
+            },
+            "description": "可申请退款的订单明细（详情返回；列表不含）"
           }
         },
         "required": [
@@ -23435,16 +23478,20 @@
             "format": "uuid"
           },
           "refund_type": {
-            "type": "string"
+            "$ref": "#/components/schemas/RefundType"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/RefundStatus"
           },
           "reason_code": {
-            "type": "string"
+            "$ref": "#/components/schemas/RefundReasonCode"
           },
           "reason_text": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
           },
           "amount_cents": {
             "type": "integer",
@@ -23459,39 +23506,74 @@
             "minimum": 0
           },
           "approval_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "requester_user_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "payment_refund_no": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "failure_reason": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
           },
           "completed_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "items": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/RefundItem"
             }
           },
           "return_order": {
-            "$ref": "#/components/schemas/ReturnOrder"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReturnOrder"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "updated_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
+          },
+          "external_refund_no": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -23500,7 +23582,8 @@
           "refund_type",
           "status",
           "amount_cents"
-        ]
+        ],
+        "description": "退款/退货/补偿单；金额由后端计算，item_refund_cents/freight_refund_cents/amount_cents；RETURN_REFUND 携带 return_order；D24"
       },
       "ReturnOrder": {
         "type": "object",
@@ -23522,39 +23605,80 @@
             "format": "uuid"
           },
           "tracking_no": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/ReturnOrderStatus"
           },
           "shipped_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "received_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "inspection_result": {
-            "type": "string"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectionResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "inspected_by": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "inspected_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "notes": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [
           "id",
           "refund_id",
           "status"
-        ]
+        ],
+        "description": "退货单；created_at 等时间返回；D24"
       },
       "Review": {
         "type": "object",
@@ -25688,16 +25812,25 @@
                 "type": "string",
                 "enum": [
                   "payment.succeeded",
-                  "payment.failed"
+                  "payment.failed",
+                  "refund.succeeded",
+                  "refund.failed"
                 ]
               },
               "payload": {
-                "$ref": "#/components/schemas/PaymentCallbackPayload"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PaymentCallbackPayload"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RefundCallbackPayload"
+                  }
+                ]
               }
             }
           }
         ],
-        "description": "T09 支付回调信封：X-Callback-Id 为权威幂等键；body event_id 必填非空但不强制与 X-Callback-Id 相等；provider 若提供须与路径一致；T12 退款事件后续扩展"
+        "description": "T09/T12 支付与退款回调信封：X-Callback-Id 为权威幂等键；event_id 必填非空；provider 若提供须与路径一致；退款事件扩展见 D24"
       },
       "PaymentCallbackAck": {
         "type": "object",
@@ -25720,7 +25853,8 @@
             "enum": [
               "PROCESSED",
               "DUPLICATE",
-              "PAYMENT_EXCEPTION"
+              "PAYMENT_EXCEPTION",
+              "REFUND_EXCEPTION"
             ]
           },
           "callback_id": {
@@ -25776,9 +25910,26 @@
               "string",
               "null"
             ]
+          },
+          "refund_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "refund_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RefundStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
-        "description": "支付回调 ack（位于标准 SuccessEnvelope.data）；业务异常返回 200 + outcome=PAYMENT_EXCEPTION 并写 anomaly_tickets，签名/时间窗校验失败 401 WEBHOOK_SIGNATURE_INVALID，结构/未知 provider/未知订单 400 VALIDATION_ERROR"
+        "description": "支付/退款回调 ack（SuccessEnvelope.data）；支付事件 outcome=PROCESSED/DUPLICATE/PAYMENT_EXCEPTION；退款事件 outcome=PROCESSED/DUPLICATE/REFUND_EXCEPTION；签名/时间窗失败 401，结构/未知订单/未知退款 400；业务异常 200 ack + 审计"
       },
       "MockPaymentCallbackRequest": {
         "type": "object",
@@ -26188,6 +26339,208 @@
             ]
           }
         }
+      },
+      "RefundStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING_APPROVAL",
+          "APPROVED",
+          "AWAITING_RETURN",
+          "INSPECTING",
+          "REFUNDING",
+          "SUCCEEDED",
+          "FAILED",
+          "REJECTED",
+          "CANCELLED"
+        ]
+      },
+      "RefundType": {
+        "type": "string",
+        "enum": [
+          "REFUND_ONLY",
+          "RETURN_REFUND",
+          "COMPENSATION"
+        ]
+      },
+      "RefundReasonCode": {
+        "type": "string",
+        "enum": [
+          "BUYER_REMORSE",
+          "QUALITY_ISSUE",
+          "WRONG_ITEM",
+          "LATE_DELIVERY",
+          "MERCHANT_FAULT",
+          "OTHER"
+        ]
+      },
+      "ReturnOrderStatus": {
+        "type": "string",
+        "enum": [
+          "CREATED",
+          "IN_TRANSIT",
+          "RECEIVED",
+          "INSPECTING",
+          "PASSED",
+          "FAILED",
+          "CANCELLED"
+        ]
+      },
+      "InspectionResult": {
+        "type": "string",
+        "enum": [
+          "PASS",
+          "FAIL"
+        ]
+      },
+      "RefundItem": {
+        "type": "object",
+        "required": [
+          "order_item_id",
+          "quantity",
+          "amount_cents"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "order_item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "product_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "sku_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "spec_json": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "description": "退款明细；v1 按订单明细整项退款，amount_cents = order_item.paid_amount_cents"
+      },
+      "RefundableItem": {
+        "type": "object",
+        "required": [
+          "order_item_id",
+          "refundable_cents"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "order_item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "refundable_cents": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "description": "当前可申请退款的订单明细（无进行中/成功退款且未超窗口）"
+      },
+      "InspectionRequest": {
+        "type": "object",
+        "required": [
+          "result",
+          "notes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/InspectionResult"
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "evidence": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "质检证据（可选，脱敏/不含 secret）"
+          }
+        }
+      },
+      "RefundCallbackPayload": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "refund_id",
+          "order_id",
+          "amount_cents",
+          "payment_refund_no"
+        ],
+        "properties": {
+          "refund_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "payment_refund_no": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "external_refund_no": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "failure_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "description": "退款回调 payload；refund.succeeded 必填 payment_refund_no；refund.failed 可带 failure_reason"
       }
     },
     "parameters": {
