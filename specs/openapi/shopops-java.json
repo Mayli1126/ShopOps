@@ -642,7 +642,14 @@
             "bearerAuth": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -1169,6 +1176,12 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
           }
         ],
         "responses": {
@@ -1387,6 +1400,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "状态冲突（重复成员/最后一个 STORE_ADMIN 保护/成员变更冲突）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "x-error-catalog": "../errors/error-codes.json",
@@ -1539,6 +1562,16 @@
           },
           "500": {
             "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突（重复成员/最后一个 STORE_ADMIN 保护/成员变更冲突）",
             "content": {
               "application/json": {
                 "schema": {
@@ -21705,9 +21738,20 @@
                   "type": "string"
                 },
                 "role": {
-                  "type": "string"
+                  "type": "string",
+                  "enum": [
+                    "STORE_ADMIN",
+                    "OPS",
+                    "CS",
+                    "APPROVER"
+                  ]
                 }
-              }
+              },
+              "required": [
+                "store_id",
+                "name",
+                "role"
+              ]
             }
           }
         },
@@ -21792,7 +21836,11 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "DISABLED"
+            ]
           }
         },
         "required": [
