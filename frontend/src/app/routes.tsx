@@ -9,6 +9,9 @@ import { RegisterPage } from '@/pages/auth/RegisterPage';
 import { NotFoundPage } from '@/pages/common/NotFoundPage';
 import { PlaceholderPage } from '@/pages/common/PlaceholderPage';
 import { MallHomePage } from '@/pages/mall/MallHomePage';
+import { CategoryPage } from '@/pages/mall/CategoryPage';
+import { SearchPage } from '@/pages/mall/SearchPage';
+import { ProductDetailPage } from '@/pages/mall/ProductDetailPage';
 import { AgentRunPlaceholderPage } from '@/pages/ops/AgentRunPlaceholderPage';
 import { OpsDashboardPage } from '@/pages/ops/OpsDashboardPage';
 import { StoresPage } from '@/pages/ops/StoresPage';
@@ -19,6 +22,9 @@ import { RequireAuth } from '@/components/guards/RequireAuth';
 
 function pageForSpec(spec: RouteSpec): ReactNode {
   if (spec.path === '/') return <MallHomePage />;
+  if (spec.path === '/category/:categoryId') return <CategoryPage />;
+  if (spec.path === '/search') return <SearchPage />;
+  if (spec.path === '/products/:id') return <ProductDetailPage />;
   if (spec.path === '/ops') return <OpsDashboardPage />;
   if (spec.path === '/ops/agent/runs/:runId') return <AgentRunPlaceholderPage />;
   if (spec.path === '/ops/stores') return <StoresPage />;

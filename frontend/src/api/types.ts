@@ -8,6 +8,11 @@ export type StoreMember = JavaComponents['schemas']['StoreMember'];
 export type StoreMemberRole = StoreMember['role'];
 export type MemberStatus = StoreMember['status'];
 export type OperationAccepted = JavaComponents['schemas']['OperationAccepted'];
+export type MallStore = JavaComponents['schemas']['MallStore'];
+export type MallCategory = JavaComponents['schemas']['Category'];
+export type MallProduct = JavaComponents['schemas']['MallProduct'];
+export type MallProductDetail = JavaComponents['schemas']['MallProductDetail'];
+export type MallProductSku = JavaComponents['schemas']['MallProductSku'];
 export type PageData<T> = {
   items: T[];
   total: number;

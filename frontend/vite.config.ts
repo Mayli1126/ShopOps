@@ -4,6 +4,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
+const devApiTarget = process.env.VITE_DEV_API_TARGET ?? 'http://127.0.0.1:80';
 
 export default defineConfig({
   plugins: [react()],
@@ -17,7 +18,12 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: process.env.VITE_DEV_API_TARGET ?? 'http://127.0.0.1:80',
+        target: devApiTarget,
+        changeOrigin: false,
+      },
+      // Seed catalog images are served by backend-java static resources.
+      '/seed': {
+        target: devApiTarget,
         changeOrigin: false,
       },
     },

@@ -61,10 +61,10 @@ export const routeSpecs: RouteSpec[] = [
   authRoute('/register', '注册', '注册消费者账号；注册成功后返回登录页，不自动伪造登录态。'),
 
   // Public mall
-  mallRoute('/', 'ShopOps 商城', '商城首页骨架，展示入口与后续已上架商品接入位置。'),
-  mallRoute('/category/:categoryId', '商品分类', '分类商品浏览页骨架，待接入分类与已上架商品接口。'),
-  mallRoute('/search', '商品搜索', '商品搜索页骨架，待接入搜索与筛选接口。'),
-  mallRoute('/products/:id', '商品详情', '商品详情页骨架，待接入价格、库存、版本与上下架状态。'),
+  mallRoute('/', 'ShopOps 商城', '商城首页：店铺/类目入口与已上架商品分页列表，默认首个可浏览店铺。'),
+  mallRoute('/category/:categoryId', '商品分类', '类目商品列表：按类目查询已上架商品，支持分页与创建时间排序。'),
+  mallRoute('/search', '商品搜索', '商品搜索：关键词、类目、店铺筛选与分页排序，筛选状态同步 URL。'),
+  mallRoute('/products/:id', '商品详情', '商品详情：展示标题/品牌/描述/卖点/图片/SKU 规格、价格与库存可售状态；下架/不存在不可购买。'),
   mallRoute('/flash-sales', '秒杀活动', '秒杀活动列表骨架，待接入活动状态、剩余与时间。'),
   mallRoute('/flash-sales/:activityId', '秒杀详情', '秒杀活动详情与抢购入口骨架，待接入限购与库存状态。'),
   mallRoute('/coupons', '优惠券', '优惠券中心骨架，待接入券门槛、有效期与领取状态。'),

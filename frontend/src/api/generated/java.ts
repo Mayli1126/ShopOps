@@ -2893,6 +2893,7 @@ export interface components {
             cost_cents: number;
             status: string;
             version?: number;
+            available?: number;
         };
         ProductVersion: {
             /** Format: uuid */
@@ -3616,6 +3617,86 @@ export interface components {
         Health: {
             status: string;
             checks?: Record<string, never>;
+        };
+        MallStore: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            timezone?: string;
+            status: string;
+            /** @enum {string} */
+            store_type?: "DEMO" | "REAL";
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        Category: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            parent_id?: string | null;
+            sort_no?: number;
+            status: string;
+        };
+        MallProductSku: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            product_id: string;
+            sku_code: string;
+            spec_json?: Record<string, never>;
+            price_cents: number;
+            status: string;
+            available: number;
+        };
+        MallProduct: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            store_id: string;
+            /** Format: uuid */
+            category_id?: string;
+            title: string;
+            brand?: string;
+            description?: string;
+            selling_points_json?: string[];
+            images_json?: string[];
+            status: string;
+            min_price_cents?: number | null;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        MallProductDetail: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            store_id: string;
+            /** Format: uuid */
+            category_id?: string;
+            title: string;
+            brand?: string;
+            description?: string;
+            selling_points_json?: string[];
+            images_json?: string[];
+            status: string;
+            min_price_cents?: number | null;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+            skus: components["schemas"]["MallProductSku"][];
+        };
+        OpsProductDetail: components["schemas"]["Product"] & {
+            compliance?: {
+                [key: string]: unknown;
+            } | null;
+            current_approval?: {
+                [key: string]: unknown;
+            } | null;
         };
     };
     responses: {
@@ -4746,7 +4827,12 @@ export interface operations {
     };
     listMallStores: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4761,7 +4847,7 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SuccessEnvelope"] & {
                         data?: components["schemas"]["PageData"] & {
-                            items?: components["schemas"]["Store"][];
+                            items?: components["schemas"]["MallStore"][];
                         };
                     };
                 };
@@ -4812,7 +4898,7 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SuccessEnvelope"] & {
                         data?: components["schemas"]["PageData"] & {
-                            items?: components["schemas"]["GenericObject"][];
+                            items?: components["schemas"]["Category"][];
                         };
                     };
                 };
@@ -4852,6 +4938,12 @@ export interface operations {
                 store_id?: string;
                 category_id?: string;
                 keyword?: string;
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header?: never;
             path?: never;
@@ -4867,7 +4959,7 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SuccessEnvelope"] & {
                         data?: components["schemas"]["PageData"] & {
-                            items?: components["schemas"]["Product"][];
+                            items?: components["schemas"]["MallProduct"][];
                         };
                     };
                 };
@@ -4919,7 +5011,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuccessEnvelope"] & {
-                        data?: components["schemas"]["Product"];
+                        data?: components["schemas"]["MallProductDetail"];
                     };
                 };
             };
@@ -8288,6 +8380,12 @@ export interface operations {
                 status?: string;
                 category_id?: string;
                 keyword?: string;
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -8495,7 +8593,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuccessEnvelope"] & {
-                        data?: components["schemas"]["Product"];
+                        data?: components["schemas"]["OpsProductDetail"];
                     };
                 };
             };
@@ -8767,7 +8865,12 @@ export interface operations {
     };
     listOpsProductVersions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+            };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
                 "X-Store-Id": components["parameters"]["StoreIdHeader"];

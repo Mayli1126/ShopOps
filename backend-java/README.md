@@ -109,6 +109,31 @@ Actions include `AUTH_REGISTER`, `AUTH_LOGIN_SUCCESS`, `AUTH_LOGIN_FAILED`,
 `CROSS_STORE_ACCESS_DENIED`, `ACCESS_DENIED`. Payloads are masked and contain no passwords,
 tokens, cookies or key material.
 
+## T07 catalog reads
+
+Implemented read-only catalog APIs per D19 (`specs/openapi/shopops-java.json`):
+
+- Public mall: `GET /api/mall/stores` (paged, active DEMO/REAL only, excludes EVAL),
+  `GET /api/mall/categories` (flat ACTIVE list ordered by `sort_no,id`),
+  `GET /api/mall/products` (`store_id/category_id/keyword`, `page/page_size/sort` with
+  `created_at`/`-created_at` only), `GET /api/mall/products/{id}`.
+- Mall responses never include `cost_cents`, compliance/risk/version or other internal fields;
+  mall SKU includes `available = max(0, on_hand - reserved - locked)`. Display price is the
+  minimum price among ACTIVE, non-deleted SKUs (out-of-stock products still show price).
+- `category_id` filters include descendant categories; keyword matches title/brand/description
+  (ops additionally matches `spu_code`). Default order is `created_at DESC, id ASC`.
+- Mall detail: missing/invalid UUID, EVAL store or inactive store -> `404 NOT_FOUND`; visible
+  store product that is offline/deleted -> `404 PRODUCT_NOT_ONLINE`.
+- Ops: `GET /api/ops/products` (status/category/keyword/page/sort, excludes deleted and
+  `DELETED` filter returns empty), `GET /api/ops/products/{id}` (`OpsProductDetail` with
+  cost-bearing SKUs, `compliance` from latest check or null, `current_approval: null`),
+  `GET /api/ops/products/{id}/versions` (paged snapshots). Requires Bearer JWT + `X-Store-Id`
+  and `OPS_READ` (STORE_ADMIN/OPS/CS/APPROVER); cross-store product IDs return
+  `403 CROSS_STORE_ACCESS` with audit; platform admins/consumers are rejected.
+- Static placeholders: classpath `static/seed/**` is served at `/seed/**` and permitted for GET;
+  gateway Nginx proxies `/seed/` to backend-java so `/seed/placeholders/*.svg` is publicly
+  readable without exposing other resources.
+
 ## Run tests
 
 Requires Docker (Testcontainers MySQL 8 and Redis 7). From `backend-java/`:

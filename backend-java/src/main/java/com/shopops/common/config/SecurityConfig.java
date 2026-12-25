@@ -66,6 +66,13 @@ public class SecurityConfig {
                                 "/swagger-ui.html",
                                 "/error")
                         .permitAll()
+                        .requestMatchers(HttpMethod.GET, "/seed/**").permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/mall/stores",
+                                "/api/mall/categories",
+                                "/api/mall/products",
+                                "/api/mall/products/*")
+                        .permitAll()
                         .requestMatchers(
                                 "/api/auth/register",
                                 "/api/auth/login",

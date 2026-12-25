@@ -1,6 +1,6 @@
-# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员接入）
+# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录）
 
-React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。T06-F 已接入真实登录/刷新/退出、店铺管理与成员管理页面；其余业务页面仍为可构建、可测试的占位页，明确标识「占位 · 待接后端」，不展示伪造的商品、订单、指标、审批或 Agent 数据。
+React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理，以及商城首页/类目/搜索/商品详情目录页面；订单、购物车、秒杀、优惠券等后续业务页面仍为占位页，明确标识「占位 · 待接后端」，不展示伪造的商品、订单、指标、审批或 Agent 数据。
 
 ## 环境与命令
 
@@ -11,7 +11,7 @@ cd frontend
 pnpm install --frozen-lockfile
 pnpm test          # Vitest + Testing Library
 pnpm build         # tsc --noEmit && vite build
-pnpm dev           # Vite 开发服务器，/api 代理到 VITE_DEV_API_TARGET（默认 http://127.0.0.1:80）
+pnpm dev           # Vite 开发服务器，/api 与 /seed 代理到 VITE_DEV_API_TARGET（默认 http://127.0.0.1:80）
 pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 ```
 
@@ -66,6 +66,17 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - Vite 代理使用 `changeOrigin: false`，不会改写浏览器发出的 `Origin`/`Referer`；后端 `SameOriginGuard` 按 `CORS_ALLOW_ORIGINS` 精确校验来源。
 - 通过网关 `http://localhost` 访问时同源校验自然通过；若直接使用 Vite 开发服务器（`http://localhost:5173`），后端需配置 `CORS_ALLOW_ORIGINS=http://localhost:5173`（默认仅含 `http://localhost,http://127.0.0.1`），不得通过放宽后端校验或伪造 Origin 绕过。
 
+## 商城商品目录（T07-F / D19）
+
+- 数据接口：`GET /api/mall/stores`（分页）、`GET /api/mall/categories`（平铺 ACTIVE 类目）、`GET /api/mall/products`（`store_id/category_id/keyword/page/page_size/sort`，排序白名单仅 `created_at`/`-created_at`）、`GET /api/mall/products/{id}`。
+- 公共目录请求使用 `auth: false` 与 `storeScoped: false`，不携带 `Authorization`/`X-Store-Id`；响应继续走统一 envelope 与错误目录。
+- `/` 首页：默认使用首个可浏览店铺，URL `store_id` 优先；类目按 `parent_id/sort_no` 组树；商品分页使用 URL 参数；秒杀/优惠券仅通用入口占位（待 T15/T18）。
+- `/category/:categoryId`：类目商品分页与 `created_at` 排序，参数写入 URL。
+- `/search`：关键词/类目/店铺/分页/排序均以 URL 为唯一状态源，筛选变更重置 `page=1`，支持重置、空态、错误重试；筛选元数据失败不阻塞商品结果。
+- `/products/:id`：展示标题/品牌/描述/卖点/图片、SKU 规格/价格/`available` 库存状态；不展示成本或其他内部字段；`PRODUCT_NOT_ONLINE`/`NOT_FOUND` 与 200 非 `ONLINE` 均显示不可购买状态；图片为空或加载失败显示占位图；加购/立即购买按钮仅禁用占位并标注“待 T08 接入”。
+- 页面通过 `usePageTitle` 设置 `document.title` 与 `meta description`，提供 SPA 基础 SEO；不实现 SSR/Open Graph。
+- 种子商品图片保持 `/seed/placeholders/*.svg` 原路径；生产/网关由 `/seed/` 代理处理后端，Vite dev 已增加 `/seed` 代理；图片加载失败时使用内联占位。
+
 ## 请求层
 
 `src/api/client.ts`：
@@ -108,5 +119,5 @@ scripts/healthcheck core
 ## 明确不包含（当前边界）
 
 - 不伪造登录成功或业务数据；认证/店铺/成员接口失败时展示真实接口错误与可恢复状态。
-- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；不实现店铺 owner 转让、其他店铺配置编辑，也不实现商品/订单/审批/下单/秒杀等业务页面逻辑。
+- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 只实现商城目录只读页面（首页/类目/搜索/详情）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现购物车/结算/订单/支付/物流/审批/秒杀/优惠券等 T08+ 业务逻辑。
 - 不接真实 Run/SSE 后端（T21/T24），不引入 Playwright E2E（T29 负责）。
