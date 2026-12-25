@@ -14,9 +14,18 @@ vi.mock('@/api/consumer', () => ({
   },
 }));
 
+vi.mock('@/api/payments', () => ({
+  paymentsApi: {
+    payOrder: vi.fn(),
+    triggerMockCallback: vi.fn(),
+  },
+}));
+
 import { consumerApi } from '@/api/consumer';
+import { paymentsApi } from '@/api/payments';
 
 const consumerMock = vi.mocked(consumerApi);
+const paymentsMock = vi.mocked(paymentsApi);
 
 const addresses: Address[] = [
   {
@@ -104,20 +113,108 @@ describe('OrderDetailPage', () => {
 
   afterEach(() => cleanup());
 
-  it('renders detail fields, backend amounts and payment/refund placeholders without fake success', async () => {
+  it('renders detail fields, backend amounts, real pay action and refund placeholder', async () => {
     renderDetail();
     expect(await screen.findByTestId('order-detail')).toBeInTheDocument();
     expect(screen.getByTestId('order-status')).toHaveTextContent('待支付');
     expect(screen.getByText('订单号：order-1')).toBeInTheDocument();
     expect(screen.getByText('星曜 X1 轻薄智能手机')).toBeInTheDocument();
     expect(screen.getByText('颜色：雾海蓝')).toBeInTheDocument();
-    expect(screen.getByText('应付金额：¥104.00')).toBeInTheDocument();
+    expect(screen.getAllByText('应付金额：¥104.00').length).toBeGreaterThan(0);
     expect(screen.getByText('浙江省 杭州市 西湖区 文三路 1 号')).toBeInTheDocument();
-    expect(screen.getByText(/支付功能待 T09 接入/)).toBeInTheDocument();
+    expect(screen.getByTestId('payment-status-tag')).toHaveTextContent('尚未发起支付');
+    expect(screen.getByTestId('pay-order-button')).toBeEnabled();
+    expect(screen.queryByText(/支付功能待 T09 接入/)).not.toBeInTheDocument();
     expect(screen.getByText(/退款功能待 T12 接入/)).toBeInTheDocument();
-    expect(screen.getByTestId('pay-placeholder')).toBeDisabled();
     expect(screen.getByTestId('refund-placeholder')).toBeDisabled();
     expect(consumerMock.listAddresses).not.toHaveBeenCalled();
+  });
+
+  it('pays and completes mock success callback then refreshes detail to PAID without exposing secrets', async () => {
+    const pendingOrder: Order = {
+      ...baseOrder,
+      payment_deadline_at: '2999-01-01T00:00:00Z',
+      latest_payment: {
+        id: 'payment-1',
+        order_id: 'order-1',
+        amount_cents: 10400,
+        attempt_no: 1,
+        status: 'PENDING',
+        channel: 'MOCK',
+        paid_at: null,
+        mock_payment: { available: true, provider: 'mock', outcomes: ['SUCCESS', 'FAILED'] },
+      },
+    };
+    const paidOrder: Order = {
+      ...pendingOrder,
+      status: 'PAID',
+      paid_at: '2026-12-25T10:05:00',
+      latest_payment: {
+        ...pendingOrder.latest_payment!,
+        status: 'SUCCEEDED',
+        paid_at: '2026-12-25T10:05:00',
+      },
+      payments: [
+        {
+          id: 'payment-1',
+          order_id: 'order-1',
+          amount_cents: 10400,
+          attempt_no: 1,
+          status: 'SUCCEEDED',
+          channel: 'MOCK',
+          paid_at: '2026-12-25T10:05:00',
+          external_payment_no: 'EXT-SECRET',
+          callback_id: 'CB-SECRET',
+          mock_payment: null,
+        },
+      ],
+    };
+    consumerMock.getOrder
+      .mockResolvedValueOnce({ ...baseOrder, payment_deadline_at: '2999-01-01T00:00:00Z' })
+      .mockResolvedValueOnce(pendingOrder)
+      .mockResolvedValueOnce(paidOrder);
+    paymentsMock.payOrder.mockResolvedValueOnce({
+      id: 'payment-1',
+      order_id: 'order-1',
+      amount_cents: 10400,
+      attempt_no: 1,
+      status: 'PENDING',
+      channel: 'MOCK',
+      mock_payment: { available: true, provider: 'mock', outcomes: ['SUCCESS', 'FAILED'] },
+    });
+    paymentsMock.triggerMockCallback.mockResolvedValueOnce({
+      callback_id: 'CB-SECRET',
+      order_id: 'order-1',
+      payment_id: 'payment-1',
+      attempt_no: 1,
+      payment_status: 'SUCCEEDED',
+      order_status: 'PAID',
+      outcome: 'PROCESSED',
+    });
+
+    renderDetail();
+    await screen.findByTestId('order-detail');
+    fireEvent.click(screen.getByTestId('pay-order-button'));
+    await waitFor(() => expect(paymentsMock.payOrder).toHaveBeenCalledTimes(1));
+    expect(paymentsMock.payOrder.mock.calls[0][0]).toBe('order-1');
+    expect(paymentsMock.payOrder.mock.calls[0][1][14]).toBe('7');
+
+    expect(await screen.findByTestId('mock-pay-success')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('mock-pay-success'));
+    await waitFor(() => expect(paymentsMock.triggerMockCallback).toHaveBeenCalledTimes(1));
+    expect(paymentsMock.triggerMockCallback.mock.calls[0].slice(0, 2)).toEqual([
+      'order-1',
+      'SUCCESS',
+    ]);
+
+    await waitFor(() => expect(screen.getByTestId('order-status')).toHaveTextContent('已支付'));
+    expect(screen.queryByTestId('pay-order-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mock-pay-success')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mock-pay-failed')).not.toBeInTheDocument();
+    expect(screen.getByTestId('payment-status-tag')).toHaveTextContent('支付成功');
+    expect(document.body.textContent).not.toContain('EXT-SECRET');
+    expect(document.body.textContent).not.toContain('CB-SECRET');
+    expect(consumerMock.getOrder).toHaveBeenCalledTimes(3);
   });
 
   it('cancels a pending order with confirmation and refreshes detail', async () => {

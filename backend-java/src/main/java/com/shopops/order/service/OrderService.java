@@ -23,6 +23,10 @@ import com.shopops.order.repository.OrderRepository;
 import com.shopops.order.repository.OrderRows.AddressRow;
 import com.shopops.order.repository.OrderRows.OrderItemRow;
 import com.shopops.order.repository.OrderRows.OrderRow;
+import com.shopops.payment.repository.PaymentRepository;
+import com.shopops.payment.repository.PaymentRows.PaymentRow;
+import com.shopops.payment.service.PaymentLifecycleService;
+import com.shopops.payment.service.PaymentViewMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -54,6 +58,9 @@ public class OrderService {
     private final SecurityAuditService securityAuditService;
     private final ProductJsonSupport jsonSupport;
     private final ObjectMapper objectMapper;
+    private final PaymentRepository paymentRepository;
+    private final PaymentLifecycleService paymentLifecycleService;
+    private final PaymentViewMapper paymentViewMapper;
     private final TransactionTemplate transactionTemplate;
 
     public OrderService(OrderRepository orderRepository,
@@ -68,6 +75,9 @@ public class OrderService {
                         SecurityAuditService securityAuditService,
                         ProductJsonSupport jsonSupport,
                         ObjectMapper objectMapper,
+                        PaymentRepository paymentRepository,
+                        PaymentLifecycleService paymentLifecycleService,
+                        PaymentViewMapper paymentViewMapper,
                         PlatformTransactionManager transactionManager) {
         this.orderRepository = orderRepository;
         this.addressRepository = addressRepository;
@@ -81,6 +91,9 @@ public class OrderService {
         this.securityAuditService = securityAuditService;
         this.jsonSupport = jsonSupport;
         this.objectMapper = objectMapper;
+        this.paymentRepository = paymentRepository;
+        this.paymentLifecycleService = paymentLifecycleService;
+        this.paymentViewMapper = paymentViewMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -270,6 +283,7 @@ public class OrderService {
                     Map.of("status", latest.status()));
         }
         List<OrderItemRow> items = orderRepository.listOrderItems(orderId);
+        paymentLifecycleService.cancelPendingPaymentOnOrderCancel(order.storeId(), orderId, userId, now);
         inventoryService.release(order.storeId(), orderId, userId, "MALL_CANCEL",
                 items.stream().map(item -> new OrderInventoryService.Line(
                         item.skuId(), item.quantity())).toList(), now);
@@ -299,6 +313,7 @@ public class OrderService {
                 return false;
             }
             List<OrderItemRow> items = orderRepository.listOrderItems(orderId);
+            paymentLifecycleService.timeoutPendingPaymentOnOrderTimeout(order.storeId(), orderId, now);
             inventoryService.release(order.storeId(), orderId, null, "ORDER_TIMEOUT",
                     items.stream().map(item -> new OrderInventoryService.Line(
                             item.skuId(), item.quantity())).toList(), now);
@@ -393,7 +408,10 @@ public class OrderService {
 
     private OrderResponse toDetailResponse(OrderRow row, List<OrderItemRow> items) {
         List<OrderItemResponse> itemResponses = items.stream().map(this::toItemResponse).toList();
-        return baseResponse(row, itemResponses, List.of(), List.of(), true);
+        List<Object> payments = new ArrayList<>();
+        paymentRepository.findByOrderId(row.id()).ifPresent(payment ->
+                payments.add(paymentViewMapper.toResponse(payment)));
+        return baseResponse(row, itemResponses, payments, List.of(), true);
     }
 
     private OrderResponse baseResponse(OrderRow row, List<OrderItemResponse> items,
@@ -403,6 +421,8 @@ public class OrderService {
         if (detail) {
             address = jsonSupport.readObject(row.shippingAddressJson());
         }
+        PaymentRow payment = paymentRepository.findByOrderId(row.id()).orElse(null);
+        Object latestPayment = payment == null ? null : paymentViewMapper.toSummary(payment);
         return new OrderResponse(
                 row.id(),
                 row.storeId(),
@@ -430,7 +450,8 @@ public class OrderService {
                 detail ? payments : null,
                 detail ? refunds : null,
                 row.createdAt(),
-                row.updatedAt());
+                row.updatedAt(),
+                latestPayment);
     }
 
     private OrderItemResponse toItemResponse(OrderItemRow item) {

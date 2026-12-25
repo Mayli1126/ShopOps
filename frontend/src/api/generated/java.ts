@@ -507,7 +507,7 @@ export interface paths {
         put?: never;
         /**
          * 发起/重试支付
-         * @description 发起/重试支付
+         * @description 发起/重试支付（D22）：仅订单本人、PENDING_PAYMENT 且未过 payment_deadline_at；缺省 channel=MOCK；已有 PENDING 且新幂等键返回当前 PENDING 支付不递增 attempt；FAILED/TIMEOUT 在有效期内重试 attempt_no+1 并重置 PENDING；已 SUCCEEDED/CANCELLED 拒绝；金额恒等于 order.payable_cents
          */
         post: operations["payMallOrder"];
         delete?: never;
@@ -951,7 +951,7 @@ export interface paths {
         put?: never;
         /**
          * 支付成功/失败/退款回调（验签、时间窗、callback_id 幂等、金额/订单/尝试号校验）
-         * @description 支付成功/失败/退款回调（验签、时间窗、callback_id 幂等、金额/订单/尝试号校验）
+         * @description 支付成功/失败回调（无用户 JWT；D5 HMAC-SHA256：X-Callback-Id/X-Callback-Timestamp/X-Callback-Signature，签名原文 {timestamp}.{callback_id}.{raw_body}；时间窗取 payment_callback_window_minutes；callback_id 幂等；金额/订单/尝试号校验）。业务异常 200 ack outcome=PAYMENT_EXCEPTION 并记录异常工单，不复活终态订单；未知退款事件 400；未知 provider/未知订单/结构非法 400；签名或时间窗失败 401
          */
         post: operations["handlePaymentCallback"];
         delete?: never;
@@ -2720,6 +2720,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mall/orders/{id}/pay/mock-callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * dev/test-only 模拟支付回调触发
+         * @description 仅订单本人、仅 dev/test/demo 环境且 mock-trigger 开关开启时可用（否则 404 NOT_FOUND，不暴露接口存在性）。内部由后端生成符合 D5 的签名回调并调用真实支付回调处理链路（验签/时间窗/幂等/状态机/库存/Outbox/审计）；请求/响应/错误不得返回 secret 或签名。
+         */
+        post: operations["triggerMockPaymentCallback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3082,12 +3102,15 @@ export interface components {
             cancel_reason?: string;
             version?: number;
             items?: components["schemas"]["OrderItem"][];
+            /** @description 完整支付记录（一订单一条；仅订单详情返回，列表摘要不含 payments） */
             payments?: components["schemas"]["Payment"][];
             refunds?: components["schemas"]["Refund"][];
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
+            /** @description 最近支付摘要；订单列表与详情均返回（无支付记录时为 null/缺失） */
+            latest_payment?: components["schemas"]["PaymentSummary"] | null;
         };
         OrderItem: {
             /** Format: uuid */
@@ -3112,6 +3135,7 @@ export interface components {
             /** Format: uuid */
             flash_sale_record_id?: string;
         };
+        /** @description 支付记录；一订单最多一条，重试递增 attempt_no（D22） */
         Payment: {
             /** Format: uuid */
             id: string;
@@ -3123,12 +3147,20 @@ export interface components {
             user_id?: string;
             amount_cents: number;
             attempt_no: number;
-            status: string;
-            channel?: string;
-            external_payment_no?: string;
-            callback_id?: string;
+            status: components["schemas"]["PaymentStatus"];
+            channel?: string | null;
+            /** @description 内部支付渠道单号；前端默认不展示 */
+            external_payment_no?: string | null;
+            /** @description 最近处理回调 ID；内部字段，前端不展示 */
+            callback_id?: string | null;
             /** Format: date-time */
-            paid_at?: string;
+            paid_at?: string | null;
+            /** Format: date-time */
+            created_at?: string | null;
+            /** Format: date-time */
+            updated_at?: string | null;
+            /** @description dev/test Mock 支付信息；dev/test 可据此展示模拟支付按钮，生产为 null/缺失 */
+            mock_payment?: components["schemas"]["MockPaymentInfo"] | null;
         };
         Logistics: {
             /** Format: uuid */
@@ -3801,6 +3833,84 @@ export interface components {
             description: string;
             required_roles: ("STORE_ADMIN" | "OPS" | "CS" | "APPROVER")[];
             source_clause?: string;
+        };
+        /** @enum {string} */
+        PaymentStatus: "PENDING" | "SUCCEEDED" | "FAILED" | "TIMEOUT" | "CANCELLED";
+        /** @description dev/test Mock 支付能力信息；仅 Mock Adapter 且 mock 触发开关与环境允许时返回 available=true；不含任何 secret/签名；生产不启用 */
+        MockPaymentInfo: {
+            available: boolean;
+            /** @description 支付适配器标识，v1 为 mock */
+            provider: string;
+            /** @description 可模拟的支付结果 */
+            outcomes: ("SUCCESS" | "FAILED")[];
+        };
+        /** @description 订单列表/详情中的最近支付摘要（安全字段） */
+        PaymentSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            order_id: string;
+            amount_cents: number;
+            attempt_no: number;
+            status: components["schemas"]["PaymentStatus"];
+            channel?: string | null;
+            /** Format: date-time */
+            paid_at?: string | null;
+            mock_payment?: components["schemas"]["MockPaymentInfo"] | null;
+        };
+        /** @description 支付回调 payload；业务异常/金额不匹配等由后端记录 PAYMENT_EXCEPTION */
+        PaymentCallbackPayload: {
+            /** Format: uuid */
+            order_id: string;
+            attempt_no: number;
+            amount_cents: number;
+            /** Format: uuid */
+            payment_id?: string;
+            external_payment_no?: string;
+            failure_reason?: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description T09 支付回调信封：X-Callback-Id 为权威幂等键；body event_id 必填非空但不强制与 X-Callback-Id 相等；provider 若提供须与路径一致；T12 退款事件后续扩展 */
+        PaymentCallbackEnvelope: components["schemas"]["CallbackEnvelope"] & {
+            /** @enum {string} */
+            event_type?: "payment.succeeded" | "payment.failed";
+            payload?: components["schemas"]["PaymentCallbackPayload"];
+        };
+        /** @description 支付回调 ack（位于标准 SuccessEnvelope.data）；业务异常返回 200 + outcome=PAYMENT_EXCEPTION 并写 anomaly_tickets，签名/时间窗校验失败 401 WEBHOOK_SIGNATURE_INVALID，结构/未知 provider/未知订单 400 VALIDATION_ERROR */
+        PaymentCallbackAck: {
+            received: boolean;
+            duplicate: boolean;
+            /** @enum {string} */
+            outcome: "PROCESSED" | "DUPLICATE" | "PAYMENT_EXCEPTION";
+            callback_id: string;
+            /** Format: uuid */
+            order_id?: string | null;
+            /** Format: uuid */
+            payment_id?: string | null;
+            attempt_no?: number | null;
+            payment_status?: components["schemas"]["PaymentStatus"] | null;
+            /** @enum {string|null} */
+            order_status?: "PENDING_PAYMENT" | "PAID" | "SHIPPED" | "DELIVERED" | "COMPLETED" | "CANCELLED" | null;
+            reason?: string | null;
+        };
+        MockPaymentCallbackRequest: {
+            /** @enum {string} */
+            outcome: "SUCCESS" | "FAILED";
+        };
+        MockPaymentCallbackResponse: {
+            callback_id: string;
+            /** Format: uuid */
+            order_id: string;
+            /** Format: uuid */
+            payment_id: string;
+            attempt_no: number;
+            payment_status: components["schemas"]["PaymentStatus"];
+            /** @enum {string} */
+            order_status: "PENDING_PAYMENT" | "PAID" | "SHIPPED" | "DELIVERED" | "COMPLETED" | "CANCELLED";
+            /** @enum {string} */
+            outcome: "PROCESSED" | "PAYMENT_EXCEPTION";
+            reason?: string | null;
         };
     };
     responses: {
@@ -6328,7 +6438,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    channel?: string;
+                    /**
+                     * @description v1 仅 mock；省略由后端默认 MOCK
+                     * @default MOCK
+                     * @enum {string}
+                     */
+                    channel?: "MOCK";
                 };
             };
         };
@@ -8290,13 +8405,14 @@ export interface operations {
                 "X-Callback-Signature": components["parameters"]["CallbackSignatureHeader"];
             };
             path: {
+                /** @description 支付适配器标识；v1 仅 mock；未知 provider 返回 400 VALIDATION_ERROR */
                 provider: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CallbackEnvelope"];
+                "application/json": components["schemas"]["PaymentCallbackEnvelope"];
             };
         };
         responses: {
@@ -8307,7 +8423,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuccessEnvelope"] & {
-                        data?: components["schemas"]["GenericObject"];
+                        data?: components["schemas"]["PaymentCallbackAck"];
                     };
                 };
             };
@@ -16877,6 +16993,100 @@ export interface operations {
             };
             /** @description 错误响应 */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    triggerMockPaymentCallback: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 幂等键：8-128 字符；作用域=端点+认证主体 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MockPaymentCallbackRequest"];
+            };
+        };
+        responses: {
+            /** @description 模拟回调已处理 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessEnvelope"] & {
+                        data?: components["schemas"]["MockPaymentCallbackResponse"];
+                    };
+                };
+            };
+            /** @description 错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 错误响应 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

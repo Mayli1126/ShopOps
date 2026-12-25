@@ -16,11 +16,13 @@ import {
   formatSkuSpecs,
   orderStatusColor,
   orderStatusLabel,
+  paymentStatusColor,
   paymentStatusLabel,
   refundStatusLabel,
 } from './consumerUtils';
 import { OrderAddressModal } from './components/OrderAddressModal';
 import { OrderCancelButton } from './components/OrderCancelButton';
+import { OrderPaymentPanel } from './components/OrderPaymentPanel';
 import { useConsumerResource } from './useConsumerResource';
 
 export function OrderDetailPage() {
@@ -233,27 +235,35 @@ export function OrderDetailPage() {
       <Card title="支付与退款" size="small">
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <div>
+            <OrderPaymentPanel order={order} onChanged={orderResource.retry} />
             <Typography.Text strong>支付记录</Typography.Text>
             {payments.length > 0 ? (
               <Space direction="vertical" size="small" style={{ marginTop: 8 }}>
                 {payments.map((payment) => (
                   <Space key={payment.id} wrap>
-                    <Tag>{paymentStatusLabel(payment.status)}</Tag>
+                    <Tag color={paymentStatusColor(payment.status)}>
+                      {paymentStatusLabel(payment.status)}
+                    </Tag>
                     <Typography.Text>金额：{formatPriceCents(payment.amount_cents)}</Typography.Text>
                     <Typography.Text type="secondary">
                       第 {payment.attempt_no} 次尝试
                     </Typography.Text>
+                    {payment.channel ? (
+                      <Typography.Text type="secondary">渠道：{payment.channel}</Typography.Text>
+                    ) : null}
+                    {payment.paid_at ? (
+                      <Typography.Text type="secondary">
+                        支付时间：{formatDateTime(payment.paid_at)}
+                      </Typography.Text>
+                    ) : null}
                   </Space>
                 ))}
               </Space>
             ) : (
               <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
-                暂无支付记录（支付功能待 T09 接入，本页不伪造支付成功）。
+                暂无支付记录。
               </Typography.Paragraph>
             )}
-            <Button disabled data-testid="pay-placeholder">
-              去支付（待 T09 接入）
-            </Button>
           </div>
 
           <div>

@@ -22,3 +22,8 @@ shopops:
   approval:
     execution-scan-enabled: false
     expiry-scan-enabled: false
+  payment:
+    mock-trigger-enabled: true
+    mock:
+      secret: test-mock-payment-secret
+    stuck-scan-enabled: false

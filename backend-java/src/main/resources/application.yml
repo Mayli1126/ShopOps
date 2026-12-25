@@ -97,6 +97,13 @@ shopops:
     expiry-scan-enabled: ${APPROVAL_EXPIRY_SCAN_ENABLED:true}
     expiry-scan-interval-ms: ${APPROVAL_EXPIRY_SCAN_INTERVAL_MS:60000}
     expiry-scan-batch-size: ${APPROVAL_EXPIRY_SCAN_BATCH_SIZE:100}
+  payment:
+    adapter: ${PAYMENT_ADAPTER:mock}
+    mock-trigger-enabled: ${PAYMENT_MOCK_TRIGGER_ENABLED:true}
+    mock:
+      secret: ${PAYMENT_MOCK_CALLBACK_SECRET:mock-dev-callback-secret-change-me}
+    stuck-scan-enabled: ${PAYMENT_STUCK_SCAN_ENABLED:true}
+    stuck-scan-interval-ms: ${PAYMENT_STUCK_SCAN_INTERVAL_MS:60000}
   seed:
     version: ${SHOPOPS_SEED_VERSION:t05-base-v1}
     random-seed: ${SHOPOPS_SEED_RANDOM_SEED:20261225}

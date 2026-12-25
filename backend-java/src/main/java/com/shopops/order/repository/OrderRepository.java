@@ -119,6 +119,20 @@ public class OrderRepository {
                 .stream().findFirst();
     }
 
+    public Optional<OrderRow> findByIdForUpdate(String orderId) {
+        return jdbcTemplate.query(
+                        "SELECT " + ORDER_COLUMNS + " FROM orders WHERE id = ? FOR UPDATE",
+                        ORDER_MAPPER, orderId)
+                .stream().findFirst();
+    }
+
+    public Optional<OrderRow> findOwnedByIdForUpdate(String orderId, String userId) {
+        return jdbcTemplate.query(
+                        "SELECT " + ORDER_COLUMNS + " FROM orders WHERE id = ? AND user_id = ? FOR UPDATE",
+                        ORDER_MAPPER, orderId, userId)
+                .stream().findFirst();
+    }
+
     public List<OrderRow> listOwnedOrders(String userId, LocalDateTime from, LocalDateTime to,
                                           String status, String sort, int limit, long offset) {
         Filter filter = buildFilter(userId, from, to, status);
@@ -173,6 +187,13 @@ public class OrderRepository {
                         + "version = version + 1, updated_at = ? "
                         + "WHERE id = ? AND status = 'PENDING_PAYMENT' AND payment_deadline_at <= ?",
                 ts(now), reason, ts(now), orderId, ts(now));
+    }
+
+    public int markPaid(String orderId, long expectedVersion, LocalDateTime now) {
+        return jdbcTemplate.update(
+                "UPDATE orders SET status = 'PAID', paid_at = ?, version = version + 1, updated_at = ? "
+                        + "WHERE id = ? AND status = 'PENDING_PAYMENT' AND version = ?",
+                ts(now), ts(now), orderId, expectedVersion);
     }
 
     public List<String> findExpiredPendingIds(LocalDateTime now, int limit) {

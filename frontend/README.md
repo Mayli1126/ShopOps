@@ -1,6 +1,6 @@
-# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易 + T11-F 审批中心）
+# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易 + T09-F 支付模拟 + T11-F 审批中心）
 
-React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录、消费者购物车/地址/结算/订单页面（含商品详情真实加购），以及运营端审批/确认中心；支付、退款、物流、秒杀、优惠券等 T09+ 业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
+React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录、消费者购物车/地址/结算/订单页面（含商品详情真实加购）、消费者支付/模拟支付交互，以及运营端审批/确认中心；退款、物流、秒杀、优惠券等后续业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
 
 ## 环境与命令
 
@@ -87,6 +87,14 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - 购物车角标：`cartStore` 统计当前 URL/最近操作店铺的**有效条目数量合计**（`valid !== false` 的 `quantity` 求和）；无店铺上下文不请求/不显示，加购/购物车操作/订单成功后刷新；消费接口 `storeScoped: false`、按契约传 `store_id`，不发送 `X-Store-Id`。
 - 支付、退款、物流、售后等 T09+ 真实操作未实现；不伪造支付/退款成功。
 
+## 支付与模拟支付（T09-F / D22）
+
+- API：`src/api/payments.ts` 封装 `POST /api/mall/orders/{id}/pay`（body 为空 `{}`，后端默认 `MOCK` 渠道，显式 `Idempotency-Key`、无 `X-Store-Id`）与 `POST /api/mall/orders/{id}/pay/mock-callback`（body `{outcome: "SUCCESS" | "FAILED"}`，显式 `Idempotency-Key`）；前端绝不直接调用 `/api/callbacks/payments/{provider}`，不构造签名、不读取/保存/展示任何 secret/签名/回调头。
+- `/orders/:id` 与 `/orders` 共用 `OrderPaymentPanel`：展示最新支付（来自 `Order.latest_payment`，详情同时展示 `payments` 安全字段）状态、金额、尝试次数、截止时间、渠道与支付时间；`PENDING_PAYMENT` 且未过 `payment_deadline_at` 显示“去支付/重新支付”；`FAILED`/`TIMEOUT` 未过期显示“重新支付”；`PENDING` 等待回调；`SUCCEEDED` 但订单仍未支付显示刷新提示；过期显示超时提示；`PAID`/`SHIPPED`/`DELIVERED`/`COMPLETED`/`CANCELLED` 均不显示支付/模拟按钮。
+- 模拟支付按钮仅在 `latest_payment.mock_payment.available === true`、订单 `PENDING_PAYMENT`、当前支付 `PENDING` 且未过期时显示后端声明的 `SUCCESS`/`FAILED` 按钮；不基于前端环境变量猜测，不提供模拟超时按钮（超时由截止时间/后端扫描驱动）。
+- 支付发起与模拟触发分别使用 `useIdempotentAction`：防双击、失败重试复用 UUIDv7 key、成功后新 key；同步触发后重新 GET 订单详情/列表确认，不乐观伪造支付成功；`PAYMENT_TIMEOUT` 等冲突错误刷新订单并展示 errorCatalog 文案。
+- 安全展示边界：只展示 `status/amount_cents/attempt_no/paid_at/channel/mock_payment.available/outcomes` 等安全字段；不展示 `callback_id`、`external_payment_no`、任何 secret/签名/raw body；不写 localStorage/sessionStorage。退款仍为 T12 占位。
+
 ## 审批与确认中心（T11-F / D21）
 
 - `/ops/approvals`：真实接入 `GET /api/ops/approvals`（`X-Store-Id`，`status/mode/biz_type/page/page_size/sort`，排序白名单仅 `created_at`，默认 `-created_at`）；URL 为筛选/分页/排序状态源，筛选变更重置 `page=1`；展示模式/动作/摘要/申请人显示名（缺失回退 UUID）/状态/风险/过期时间/Agent run；加载/空/错误重试/无权限状态完整；平台管理员继续由 `STORE_ACCESS` 拒绝，不进入审批页面。
@@ -137,5 +145,5 @@ scripts/healthcheck core
 ## 明确不包含（当前边界）
 
 - 不伪造登录成功或业务数据；认证/店铺/成员接口失败时展示真实接口错误与可恢复状态。
-- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；T11-F 实现审批/确认中心页面与 D16/D21 决策交互（不实现后端业务执行）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现支付/物流/退款/秒杀/优惠券等 T09+ 业务逻辑。
+- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；T09-F 实现消费者支付/模拟支付交互（不接真实第三方支付、不持有签名 secret）；T11-F 实现审批/确认中心页面与 D16/D21 决策交互（不实现后端业务执行）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现物流/退款/秒杀/优惠券等 T10/T12/T15/T18 业务逻辑。
 - 不接真实 Run/SSE 后端（T21/T24），不引入 Playwright E2E（T29 负责）。

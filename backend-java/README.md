@@ -228,6 +228,63 @@ Implemented per D21 (`specs/openapi/shopops-java.json`, `specs/actions/action-re
   `now` methods and mock handlers using existing `anomaly_tickets`/`anomaly_actions` rows). No DDL
   migration was added (53 business tables unchanged).
 
+## T09 payment adapter / callbacks
+
+Implemented per D22 (`specs/openapi/shopops-java.json`), v1 Mock Payment Adapter:
+
+- `POST /api/mall/orders/{id}/pay`: Bearer JWT owner-only; required `Idempotency-Key`; body
+  `{channel?}` (omitted/default/only `MOCK`, others 400). Order must be `PENDING_PAYMENT` and
+  `now < payment_deadline_at`. First pay creates the single `payments` row (`attempt_no=1`,
+  `amount_cents=orders.payable_cents`); new key while `PENDING` returns current payment without
+  incrementing; `FAILED/TIMEOUT` before deadline increments `attempt_no`, resets `PENDING`, clears
+  `callback_id/paid_at` and generates a new mock provider no; `SUCCEEDED/CANCELLED` -> 409
+  `PAYMENT_NOT_ALLOWED`; order non-pending -> 409 `ORDER_NOT_PAYABLE`; expired -> 409
+  `PAYMENT_TIMEOUT`. Payment response includes `mock_payment` only when the mock adapter is active,
+  the trigger property is true and environment is dev/test/demo; `Order.latest_payment` summary is
+  returned in both list and detail, full `payments` only in detail.
+- `POST /api/callbacks/payments/{provider}`: no user JWT (`SecurityConfig` permits only POST
+  `/api/callbacks/payments/**`); v1 provider `mock`. D5 HMAC-SHA256 is verified over the exact raw
+  body bytes with signature input `{timestamp}.{callback_id}.{raw_body}` (hex case-insensitive);
+  `X-Callback-Timestamp` accepts epoch seconds or ISO-8601 and is checked against
+  `payment_callback_window_minutes` from `store_configs(ORDER)` (SeedCatalog fallback);
+  malformed/missing headers or invalid signature/window -> 401 `WEBHOOK_SIGNATURE_INVALID`;
+  malformed envelope/unknown provider/unknown order/unknown event type -> 400 `VALIDATION_ERROR`.
+  Supported event types are `payment.succeeded` and `payment.failed`; payload requires
+  `order_id/attempt_no/amount_cents` and optional `payment_id/external_payment_no/failure_reason`.
+  `X-Callback-Id` is the authoritative idempotency key; body `event_id` is required but not required
+  to equal it. Deterministic UUID + `processed_events(consumer_name='payment-callback:<paymentId>')`
+  and `payments.callback_id` UNIQUE make duplicates idempotent (`200 ack DUPLICATE`) and detect
+  callback-id reuse across payments (`PAYMENT_EXCEPTION` anomaly, no state change). No DDL changes.
+- Success callback transaction locks order then payment, verifies current attempt/amount/order/
+  deadline/optional payment_id/external no, sets payment `SUCCEEDED` + `paid_at` and order `PAID`,
+  confirms inventory (`on_hand-=qty, reserved-=qty`, `ORDER_CONFIRM_SALE`), writes Outbox `order.paid`
+  (`paid_at` ISO-8601 UTC) and `payment.callback.processed{status:SUCCEEDED}`, and audit
+  `PAYMENT_SUCCEEDED/ORDER_PAID`. Failure callback only transitions current `PENDING` payment to
+  `FAILED`, keeps order `PENDING_PAYMENT` retryable, and writes `payment.callback.processed{status:FAILED}`.
+  Business mismatches (amount/attempt/payment_id/external no, stale/duplicate success, cancelled
+  order, success after deadline, cross-payment callback id, failure after success) return 200
+  `PaymentCallbackAck{outcome:PAYMENT_EXCEPTION}` and upsert `anomaly_tickets(PAYMENT_EXCEPTION,
+  HIGH, P1, active_key=PAYMENT_EXCEPTION:ORDER:<orderId>)` + audit, without changing order/payment/
+  inventory; `PAYMENT_EXCEPTION` is an anomaly type, not an HTTP error code. Signature/secret/raw
+  body are never logged or returned; audit/evidence/external payment numbers are masked.
+- T08 cancel/timeout transactions update `PENDING` payments to `CANCELLED` (user cancel) / `TIMEOUT`
+  (timeout scanner) via `PaymentLifecycleService` under the same order->payment lock order; existing
+  `ORDER_RELEASE` is written once; paid orders cannot be cancelled (`ORDER_NOT_CANCELLABLE`); late
+  callbacks never revive terminal orders. Cancel/timeout emit no synthetic
+  `payment.callback.processed`.
+- `POST /api/mall/orders/{id}/pay/mock-callback` (dev/test only): Bearer JWT owner-only, required
+  `Idempotency-Key`, body `{outcome:"SUCCESS"|"FAILED"}`; returns `MockPaymentCallbackResponse`.
+  Enabled only when `shopops.payment.mock-trigger-enabled=true` and
+  `shopops.auth.environment` is dev/test/demo; otherwise 404 `NOT_FOUND`. Internally builds a D5
+  signed callback and runs the real callback processor (signature/window/idempotency/state machine/
+  inventory/Outbox/audit); secret/signature/raw body never leave the service.
+- Mock secret: `shopops.payment.mock.secret` (`PAYMENT_MOCK_CALLBACK_SECRET`), test profile uses an
+  independent test secret; production deployments must override the placeholder. Adapter selection:
+  `shopops.payment.adapter` (default `mock`). Stuck PENDING scan:
+  `shopops.payment.stuck-scan-enabled/interval-ms` (disabled in test), threshold
+  `payment_pending_stuck_hours` from ORDER config / SeedCatalog, writes/updates
+  `anomaly_tickets(PAYMENT_EXCEPTION)` + audit only (no `anomaly.detected` Outbox in T09).
+
 ## Run tests
 
 Requires Docker (Testcontainers MySQL 8 and Redis 7). From `backend-java/`:

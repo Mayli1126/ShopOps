@@ -29,6 +29,8 @@ public abstract class OrderTestBase extends AuthTestBase {
     @AfterEach
     void cleanOrderFixture() {
         for (String storeId : createdStoreIds) {
+            jdbcTemplate.update("DELETE FROM payments WHERE store_id = ?", storeId);
+            jdbcTemplate.update("DELETE FROM anomaly_tickets WHERE store_id = ?", storeId);
             jdbcTemplate.update("DELETE FROM order_items WHERE store_id = ?", storeId);
             jdbcTemplate.update("DELETE FROM orders WHERE store_id = ?", storeId);
             jdbcTemplate.update("DELETE FROM inventory_logs WHERE store_id = ?", storeId);
@@ -45,6 +47,7 @@ public abstract class OrderTestBase extends AuthTestBase {
             jdbcTemplate.update("DELETE FROM users WHERE id = ?", userId);
         }
         jdbcTemplate.update("DELETE FROM idempotency_records");
+        jdbcTemplate.update("DELETE FROM processed_events");
         jdbcTemplate.update("DELETE FROM audit_logs");
         if (fixture != null) {
             fixture.cleanup();

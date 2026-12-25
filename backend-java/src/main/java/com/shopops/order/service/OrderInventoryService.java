@@ -73,6 +73,33 @@ public class OrderInventoryService {
         }
     }
 
+    /**
+     * Payment success confirmation: reserved -> consumed on_hand (ORDER_CONFIRM_SALE). Available
+     * stock is unchanged; rows must be non-negative before and after.
+     */
+    public void confirmSale(String storeId, String orderId, String operatorId, String source,
+                            List<Line> lines, LocalDateTime now) {
+        List<Line> ordered = sorted(lines);
+        for (Line line : ordered) {
+            int updated = jdbcTemplate.update(
+                    "UPDATE inventory SET on_hand = on_hand - ?, reserved = reserved - ?, "
+                            + "version = version + 1, updated_at = ? "
+                            + "WHERE store_id = ? AND sku_id = ? AND reserved >= ? AND on_hand >= ? "
+                            + "AND on_hand - reserved - locked >= 0",
+                    line.quantity(), line.quantity(), Timestamp.valueOf(now), storeId, line.skuId(),
+                    line.quantity(), line.quantity());
+            if (updated != 1) {
+                throw new ApiException(ErrorCode.INVENTORY_INCONSISTENT, "库存预占状态不一致",
+                        Map.of("sku_id", line.skuId()));
+            }
+            InventoryState after = readState(storeId, line.skuId());
+            InventoryState before = new InventoryState(after.onHand() + line.quantity(),
+                    after.reserved() + line.quantity(), after.locked());
+            insertLog(storeId, line.skuId(), "ORDER_CONFIRM_SALE", -line.quantity(),
+                    -line.quantity(), 0L, before, after, orderId, operatorId, source, now);
+        }
+    }
+
     private InventoryState readState(String storeId, String skuId) {
         Map<String, Object> row = jdbcTemplate.queryForMap(
                 "SELECT on_hand, reserved, locked FROM inventory WHERE store_id = ? AND sku_id = ?",

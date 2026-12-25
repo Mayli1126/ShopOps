@@ -14,6 +14,7 @@ import {
   orderStatusLabel,
 } from './consumerUtils';
 import { OrderCancelButton } from './components/OrderCancelButton';
+import { OrderPaymentPanel } from './components/OrderPaymentPanel';
 import { useConsumerResource } from './useConsumerResource';
 
 const STATUS_OPTIONS = [
@@ -81,7 +82,7 @@ export function OrdersPage() {
         <div>
           <Typography.Title level={2}>我的订单</Typography.Title>
           <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            仅展示当前登录用户的订单；支付、退款操作将在后续任务接入。
+            仅展示当前登录用户的订单；支付与模拟支付已接入，退款操作待 T12 接入。
           </Typography.Paragraph>
         </div>
         <Select
@@ -171,6 +172,9 @@ function OrderListCard({ order, onChanged }: { order: Order; onChanged: () => vo
             <OrderCancelButton orderId={order.id} onCancelled={onChanged} />
           ) : null}
         </Space>
+      </div>
+      <div style={{ marginTop: 12 }}>
+        <OrderPaymentPanel order={order} onChanged={onChanged} compact />
       </div>
     </Card>
   );
