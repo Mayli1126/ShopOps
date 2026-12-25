@@ -2818,7 +2818,14 @@
             "bearerAuth": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -3610,7 +3617,8 @@
           "INVENTORY_INSUFFICIENT",
           "COUPON_UNAVAILABLE",
           "COUPON_EXPIRED",
-          "COUPON_LIMIT_EXCEEDED"
+          "COUPON_LIMIT_EXCEEDED",
+          "PRODUCT_NOT_ONLINE"
         ],
         "x-idempotency-required": false,
         "x-store-header-required": false,
@@ -3631,7 +3639,8 @@
                     "items": {
                       "type": "string",
                       "format": "uuid"
-                    }
+                    },
+                    "description": "Optional cart item ids; omitted means selected valid cart items for store_id; all must belong to same store/user."
                   },
                   "address_id": {
                     "type": "string",
@@ -3790,7 +3799,8 @@
           "INVENTORY_INSUFFICIENT",
           "COUPON_UNAVAILABLE",
           "COUPON_EXPIRED",
-          "COUPON_LIMIT_EXCEEDED"
+          "COUPON_LIMIT_EXCEEDED",
+          "PRODUCT_NOT_ONLINE"
         ],
         "x-idempotency-required": true,
         "x-store-header-required": false,
@@ -3811,7 +3821,8 @@
                     "items": {
                       "type": "string",
                       "format": "uuid"
-                    }
+                    },
+                    "description": "Optional cart item ids; omitted means selected valid cart items for store_id; all must belong to same store/user."
                   },
                   "address_id": {
                     "type": "string",
@@ -3858,6 +3869,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           }
         ],
         "responses": {
@@ -3970,7 +3990,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": false,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/mall/orders/{id}": {
@@ -22266,6 +22288,18 @@
             "items": {
               "$ref": "#/components/schemas/CartItem"
             }
+          },
+          "total_item_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "selected_amount_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "item_count": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -22302,6 +22336,38 @@
             "type": "boolean"
           },
           "invalid_reason": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "spec_json": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_price_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "line_amount_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "available": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "product_status": {
             "type": "string"
           }
         },
@@ -22380,7 +22446,7 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/CheckoutPreviewItem"
             }
           },
           "coupon_id": {
@@ -22422,7 +22488,15 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "PENDING_PAYMENT",
+              "PAID",
+              "SHIPPED",
+              "DELIVERED",
+              "COMPLETED",
+              "CANCELLED"
+            ]
           },
           "risk_level": {
             "type": "string"
@@ -22456,7 +22530,7 @@
             "minimum": 0
           },
           "shipping_address_json": {
-            "type": "object"
+            "$ref": "#/components/schemas/AddressSnapshot"
           },
           "payment_deadline_at": {
             "type": "string",
@@ -22545,7 +22619,8 @@
             "type": "string"
           },
           "spec_snapshot_json": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": true
           },
           "unit_price_cents": {
             "type": "integer",
@@ -24355,6 +24430,109 @@
               }
             }
           }
+        ]
+      },
+      "CheckoutPreviewItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "cart_item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sku_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "spec_json": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_price_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "line_amount_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "discount_share_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "available": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "invalid_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cart_item_id",
+          "sku_id",
+          "title",
+          "unit_price_cents",
+          "quantity",
+          "line_amount_cents",
+          "valid"
+        ]
+      },
+      "AddressSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recipient": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "province": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "district": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipient",
+          "phone",
+          "province",
+          "city",
+          "detail"
         ]
       }
     },
