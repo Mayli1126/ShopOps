@@ -82,6 +82,15 @@ public class SecurityConfig {
                         .permitAll()
                         .requestMatchers("/api/auth/logout", "/api/auth/me", "/api/stores/**")
                         .authenticated()
+                        .requestMatchers(
+                                "/api/mall/cart",
+                                "/api/mall/cart/**",
+                                "/api/mall/addresses",
+                                "/api/mall/addresses/**",
+                                "/api/mall/checkout/**",
+                                "/api/mall/orders",
+                                "/api/mall/orders/**")
+                        .authenticated()
                         .requestMatchers("/api/ops/simulator/**").hasAuthority("ROLE_PLATFORM_ADMIN")
                         .requestMatchers("/api/ops/**").authenticated()
                         .requestMatchers("/api/internal/**").denyAll()

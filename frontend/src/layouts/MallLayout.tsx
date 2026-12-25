@@ -1,15 +1,34 @@
-import { useState, type FormEvent } from 'react';
-import { Button, Input, Layout, Space, Typography } from 'antd';
-import { Link, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Badge, Button, Input, Layout, Space, Typography } from 'antd';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/auth/authStore';
 import { UserMenu } from '@/components/layout/UserMenu';
+import { useCartStore } from '@/stores/cartStore';
 
 const { Header, Content, Footer } = Layout;
 
 export function MallLayout() {
   const status = useAuthStore((state) => state.status);
+  const location = useLocation();
   const navigate = useNavigate();
   const [keyword, setKeyword] = useState('');
+  const urlStoreId = (new URLSearchParams(location.search).get('store_id') ?? '').trim();
+  const cartStoreId = useCartStore((state) => state.storeId);
+  const cartCount = useCartStore((state) => state.count);
+  const clearCart = useCartStore((state) => state.clearCart);
+  const refreshCart = useCartStore((state) => state.refreshCart);
+  const effectiveStoreId = urlStoreId || cartStoreId;
+  const cartHref = urlStoreId ? `/cart?store_id=${encodeURIComponent(urlStoreId)}` : '/cart';
+
+  useEffect(() => {
+    if (status !== 'authenticated') {
+      clearCart();
+      return;
+    }
+    if (effectiveStoreId) {
+      void refreshCart(effectiveStoreId).catch(() => undefined);
+    }
+  }, [clearCart, effectiveStoreId, refreshCart, status]);
 
   const handleSearch = (event: FormEvent) => {
     event.preventDefault();
@@ -42,7 +61,21 @@ export function MallLayout() {
             <Link to="/search">搜索</Link>
             <Link to="/flash-sales">秒杀</Link>
             <Link to="/coupons">优惠券</Link>
-            <Link to="/cart">购物车</Link>
+            <Link to={cartHref} data-testid="cart-link">
+              {status === 'authenticated' && effectiveStoreId ? (
+                <Badge count={cartCount} size="small" overflowCount={99}>
+                  <span>购物车</span>
+                </Badge>
+              ) : (
+                '购物车'
+              )}
+            </Link>
+            {status === 'authenticated' ? (
+              <>
+                <Link to="/orders">我的订单</Link>
+                <Link to="/addresses">地址</Link>
+              </>
+            ) : null}
           </Space>
           <form onSubmit={handleSearch} style={{ display: 'flex', gap: 8 }}>
             <Input

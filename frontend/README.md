@@ -1,6 +1,6 @@
-# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录）
+# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易）
 
-React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理，以及商城首页/类目/搜索/商品详情目录页面；订单、购物车、秒杀、优惠券等后续业务页面仍为占位页，明确标识「占位 · 待接后端」，不展示伪造的商品、订单、指标、审批或 Agent 数据。
+React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录，以及消费者购物车/地址/结算/订单页面（含商品详情真实加购）；支付、退款、物流、秒杀、优惠券等 T09+ 业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
 
 ## 环境与命令
 
@@ -77,6 +77,16 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - 页面通过 `usePageTitle` 设置 `document.title` 与 `meta description`，提供 SPA 基础 SEO；不实现 SSR/Open Graph。
 - 种子商品图片保持 `/seed/placeholders/*.svg` 原路径；生产/网关由 `/seed/` 代理处理后端，Vite dev 已增加 `/seed` 代理；图片加载失败时使用内联占位。
 
+## 消费者购物车/地址/结算/订单（T08-F / D20）
+
+- `/cart?store_id=`：按 URL 店铺上下文加载单店铺购物车（无 `store_id` 显示店铺选择器，不本地持久化）；数量增减、选中/取消、删除后刷新；失效/库存不足/跨店提示；金额仅展示后端 `total_item_cents/selected_amount_cents`，不前端自算；无有效选中项禁用结算。
+- `/addresses`：本人地址列表/新增/编辑/删除（确认）/设为默认；手机号 trim 后按 `^1[3-9]\d{9}$` 校验；只操作后端返回的本人地址。
+- `/checkout?store_id=&address_id=`：地址必选、无地址提示新增；优惠券仅 T18 占位且不发送 `coupon_id`；`POST /api/mall/checkout/preview` 展示后端 `total_item_cents/discount_cents/freight_cents/payable_cents` 与 `CheckoutPreviewItem`；提交 `POST /api/mall/orders` 显式传 `cart_item_ids`，使用 `useIdempotentAction` + UUIDv7 `Idempotency-Key` 防重复并复用失败 key；成功后跳 `/orders/:id`。
+- `/orders` / `/orders/:id`：仅展示当前登录用户本人订单（服务端强制）；列表含状态筛选/分页但摘要不含 items/payments/refunds；详情含明细、地址快照、金额汇总与支付/退款摘要；`PENDING_PAYMENT` 可取消（幂等确认）；`PENDING_PAYMENT/PAID` 未发货可改址，已发货/终态隐藏，409/422 错误可读展示；支付/退款按钮仅禁用占位（待 T09/T12）。
+- 商品详情页加购：登录用户调用真实 `POST /api/mall/cart/items`（下架/缺货禁用，M-01 下架商品不显示加购）；未登录跳 `/login?next=/products/<id>`；“立即购买”保持禁用占位“待后续接入”。
+- 购物车角标：`cartStore` 统计当前 URL/最近操作店铺的**有效条目数量合计**（`valid !== false` 的 `quantity` 求和）；无店铺上下文不请求/不显示，加购/购物车操作/订单成功后刷新；消费接口 `storeScoped: false`、按契约传 `store_id`，不发送 `X-Store-Id`。
+- 支付、退款、物流、售后等 T09+ 真实操作未实现；不伪造支付/退款成功。
+
 ## 请求层
 
 `src/api/client.ts`：
@@ -119,5 +129,5 @@ scripts/healthcheck core
 ## 明确不包含（当前边界）
 
 - 不伪造登录成功或业务数据；认证/店铺/成员接口失败时展示真实接口错误与可恢复状态。
-- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 只实现商城目录只读页面（首页/类目/搜索/详情）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现购物车/结算/订单/支付/物流/审批/秒杀/优惠券等 T08+ 业务逻辑。
+- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；不实现店铺 owner 转让、其他店铺配置编辑，也不实现支付/物流/退款/审批/秒杀/优惠券等 T09+ 业务逻辑。
 - 不接真实 Run/SSE 后端（T21/T24），不引入 Playwright E2E（T29 负责）。

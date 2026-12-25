@@ -134,6 +134,50 @@ Implemented read-only catalog APIs per D19 (`specs/openapi/shopops-java.json`):
   gateway Nginx proxies `/seed/` to backend-java so `/seed/placeholders/*.svg` is publicly
   readable without exposing other resources.
 
+## T08 cart / address / checkout / orders
+
+Implemented authenticated consumer APIs per D20 (`specs/openapi/shopops-java.json`):
+
+- Addresses: `GET/POST /api/mall/addresses`, `PATCH/DELETE /api/mall/addresses/{id}`,
+  `POST /api/mall/addresses/{id}/default`. Owner-only, soft delete, one default address per
+  user (first address auto-default; deleting default does not auto-promote), CN mobile
+  `^1[3-9]\d{9}$`, response returns full address to owner while logs/audit/trace mask phone
+  and never store full detail. Pagination default 20/max 100.
+- Cart: `GET /api/mall/cart?store_id=`, `POST /api/mall/cart/items`,
+  `PATCH/DELETE /api/mall/cart/items/{itemId}`. One cart per `(user_id, store_id)`; same SKU
+  merges; invalid SKU/product/stock items stay with `valid=false` + `invalid_reason`;
+  `PATCH` invalid/insufficient -> `422 CART_ITEM_INVALID`; cross-store SKU -> `MIXED_STORE_CART`.
+  Cart includes product title/spec/image/price/line amount/available/product status and totals
+  (`total_item_cents` valid items, `selected_amount_cents` valid+selected, `item_count` valid qty).
+- Checkout preview: `POST /api/mall/checkout/preview` validates address/items/store/config and
+  returns backend-computed amounts (freight: `total_item_cents >= free_shipping_threshold_cents`
+  ? 0 : freight_flat_cents; discount 0; coupon_id non-empty -> `409 COUPON_UNAVAILABLE`), no
+  order/inventory mutation. Items shape follows `CheckoutPreviewItem`.
+- Orders: `POST /api/mall/orders` requires `Idempotency-Key` (8-128 chars) and creates one
+  store order atomically: order + item snapshots + conditional inventory reserve
+  (`ORDER_RESERVE` logs) + Outbox `order.created` + audit + ordered cart items removal.
+  `GET /api/mall/orders` (from/to/status/page/page_size/sort=created_at, default -created_at)
+  returns summaries without items/payments/refunds; `GET /api/mall/orders/{id}` returns full
+  items plus `payments: []` / `refunds: []` placeholders. `POST /api/mall/orders/{id}/cancel`
+  requires `Idempotency-Key`; `PENDING_PAYMENT -> CANCELLED` releases reserve once via CAS
+  (`ORDER_RELEASE` + Outbox `order.cancelled` + audit); repeated cancel returns 200 idempotent;
+  PAID+ returns `409 ORDER_NOT_CANCELLABLE`. `PATCH /api/mall/orders/{id}/address` allowed in
+  `PENDING_PAYMENT/PAID` only, snapshots new address + audit masked; otherwise
+  `409 ADDRESS_NOT_CHANGEABLE`.
+- Idempotency: `idempotency_records` states `IN_PROGRESS/COMPLETED/FAILED`; same key+same
+  canonical request hash replays first Order response; different hash -> `IDEMPOTENCY_CONFLICT`;
+  concurrent in-progress -> `REQUEST_IN_PROGRESS` (with Retry-After); FAILED records can be
+  retried with same key+hash; TTL 24h. Cancel release idempotency is additionally guarded by
+  order state CAS (`order_id + CANCELLED` semantics).
+- Timeout scan: `OrderTimeoutService.scanExpiredOrders(now)` cancels expired `PENDING_PAYMENT`
+  orders per order in its own transaction using `payment_timeout_minutes` from
+  `store_configs(ORDER)`, falling back to bundled `seed/config-defaults.json` (REAL stores
+  without config rows). Scheduler enabled via `shopops.order.timeout-scan-enabled` (disabled in
+  test profile); tests call the explicit-now method.
+- Inventory write path relies only on MySQL conditional updates
+  (`on_hand - reserved - locked >= qty`, `reserved >= qty`) sorted by `sku_id`; no Redis business
+  rejection. `inventory.changed` Outbox events remain T14 scope; T08 writes `inventory_logs` only.
+
 ## Run tests
 
 Requires Docker (Testcontainers MySQL 8 and Redis 7). From `backend-java/`:

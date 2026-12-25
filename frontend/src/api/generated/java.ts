@@ -2984,6 +2984,9 @@ export interface components {
             /** Format: uuid */
             user_id?: string;
             items: components["schemas"]["CartItem"][];
+            total_item_cents?: number;
+            selected_amount_cents?: number;
+            item_count?: number;
         };
         CartItem: {
             /** Format: uuid */
@@ -2998,6 +3001,17 @@ export interface components {
             selected: boolean;
             valid?: boolean;
             invalid_reason?: string;
+            /** Format: uuid */
+            product_id?: string;
+            title?: string;
+            spec_json?: {
+                [key: string]: unknown;
+            };
+            image_url?: string | null;
+            unit_price_cents?: number;
+            line_amount_cents?: number;
+            available?: number;
+            product_status?: string;
         };
         Address: {
             /** Format: uuid */
@@ -3019,7 +3033,7 @@ export interface components {
             discount_cents: number;
             freight_cents: number;
             payable_cents: number;
-            items?: Record<string, never>[];
+            items?: components["schemas"]["CheckoutPreviewItem"][];
             /** Format: uuid */
             coupon_id?: string;
             /** Format: uuid */
@@ -3034,7 +3048,8 @@ export interface components {
             user_id?: string;
             /** @enum {string} */
             order_source: "NORMAL" | "FLASH_SALE";
-            status: string;
+            /** @enum {string} */
+            status: "PENDING_PAYMENT" | "PAID" | "SHIPPED" | "DELIVERED" | "COMPLETED" | "CANCELLED";
             risk_level?: string;
             total_item_cents?: number;
             discount_cents?: number;
@@ -3044,7 +3059,7 @@ export interface components {
             /** Format: uuid */
             coupon_id?: string;
             coupon_discount_cents?: number;
-            shipping_address_json?: Record<string, never>;
+            shipping_address_json?: components["schemas"]["AddressSnapshot"];
             /** Format: date-time */
             payment_deadline_at?: string;
             /** Format: date-time */
@@ -3077,7 +3092,9 @@ export interface components {
             /** Format: uuid */
             sku_id: string;
             title_snapshot?: string;
-            spec_snapshot_json?: Record<string, never>;
+            spec_snapshot_json?: {
+                [key: string]: unknown;
+            };
             unit_price_cents?: number;
             quantity: number;
             line_amount_cents: number;
@@ -3697,6 +3714,34 @@ export interface components {
             current_approval?: {
                 [key: string]: unknown;
             } | null;
+        };
+        CheckoutPreviewItem: {
+            /** Format: uuid */
+            cart_item_id: string;
+            /** Format: uuid */
+            product_id?: string;
+            /** Format: uuid */
+            sku_id: string;
+            title: string;
+            spec_json?: {
+                [key: string]: unknown;
+            };
+            image_url?: string | null;
+            unit_price_cents: number;
+            quantity: number;
+            line_amount_cents: number;
+            discount_share_cents?: number;
+            available?: number;
+            valid: boolean;
+            invalid_reason?: string | null;
+        };
+        AddressSnapshot: {
+            recipient: string;
+            phone: string;
+            province: string;
+            city: string;
+            district?: string | null;
+            detail: string;
         };
     };
     responses: {
@@ -5409,7 +5454,12 @@ export interface operations {
     };
     listMallAddresses: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5831,6 +5881,7 @@ export interface operations {
                 "application/json": {
                     /** Format: uuid */
                     store_id: string;
+                    /** @description Optional cart item ids; omitted means selected valid cart items for store_id; all must belong to same store/user. */
                     cart_item_ids?: string[];
                     /** Format: uuid */
                     address_id: string;
@@ -5933,6 +5984,12 @@ export interface operations {
                 /** @description 日期范围止（ISO 8601，闭区间；最长 366 天） */
                 to?: components["parameters"]["To"];
                 status?: string;
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header?: never;
             path?: never;
@@ -6024,6 +6081,7 @@ export interface operations {
                 "application/json": {
                     /** Format: uuid */
                     store_id: string;
+                    /** @description Optional cart item ids; omitted means selected valid cart items for store_id; all must belong to same store/user. */
                     cart_item_ids?: string[];
                     /** Format: uuid */
                     address_id: string;

@@ -13,6 +13,7 @@ import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -41,6 +42,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ErrorResponse> handleApiException(ApiException ex) {
+        if (ex.getDetails().get("retry_after_seconds") instanceof Number retryAfter) {
+            return ResponseEntity.status(ex.getErrorCode().httpStatus())
+                    .header("Retry-After", String.valueOf(Math.max(1L, retryAfter.longValue())))
+                    .body(ErrorResponse.of(ex.getErrorCode(), ex.getMessage(), ex.getDetails()));
+        }
         return build(ex.getErrorCode(), ex.getMessage(), ex.getDetails());
     }
 
@@ -67,7 +73,8 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler({HttpMessageNotReadableException.class, MissingServletRequestParameterException.class,
-            MethodArgumentTypeMismatchException.class, IllegalArgumentException.class})
+            MissingRequestHeaderException.class, MethodArgumentTypeMismatchException.class,
+            IllegalArgumentException.class})
     public ResponseEntity<ErrorResponse> handleBadRequest(Exception ex) {
         return build(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.description(), Map.of());
     }

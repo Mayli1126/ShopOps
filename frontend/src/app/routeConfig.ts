@@ -70,11 +70,11 @@ export const routeSpecs: RouteSpec[] = [
   mallRoute('/coupons', '优惠券', '优惠券中心骨架，待接入券门槛、有效期与领取状态。'),
 
   // Consumer
-  consumerRoute('/cart', '购物车', '购物车骨架，待接入单店铺购物车与失效商品提示。'),
-  consumerRoute('/checkout', '结算', '结算页骨架，金额、优惠与运费以后端响应为准。'),
-  consumerRoute('/addresses', '收货地址', '收货地址管理骨架，待接入地址接口。'),
-  consumerRoute('/orders', '我的订单', '消费者订单列表骨架，待接入本人订单数据。'),
-  consumerRoute('/orders/:id', '订单详情', '订单详情骨架，待接入支付、物流、退款与评价状态。'),
+  consumerRoute('/cart', '购物车', '单店铺购物车：数量/选中/删除、失效与库存提示，金额以后端返回为准。'),
+  consumerRoute('/checkout', '结算', '结算页：地址选择、后端金额预览与幂等提交订单；优惠券入口待 T18 接入。'),
+  consumerRoute('/addresses', '收货地址', '收货地址管理：本人地址列表、新增/编辑/删除/设默认与手机号校验。'),
+  consumerRoute('/orders', '我的订单', '消费者本人订单列表：状态筛选、分页与未支付订单取消。'),
+  consumerRoute('/orders/:id', '订单详情', '订单详情：履约/金额/地址/明细与支付退款占位摘要，支持取消及发货前改址。'),
   consumerRoute('/my-coupons', '我的优惠券', '我的优惠券骨架，待接入领取与核销状态。'),
   consumerRoute('/notifications', '消息通知', '消费者通知列表骨架，待接入通知接口。'),
   consumerRoute('/support', '客服支持', '客服工单列表骨架，待接入工单与消息。'),

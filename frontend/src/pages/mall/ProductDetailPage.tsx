@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Divider, Space, Tag, Typography } from 'antd';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   isProductNotFoundError,
   isProductOfflineError,
 } from '@/api/catalog';
+import { consumerApi } from '@/api/consumer';
 import { errorMessage } from '@/api/errors';
+import { useAuthStore } from '@/auth/authStore';
+import { useCartStore } from '@/stores/cartStore';
 import type { MallProductSku } from '@/api/types';
 import { StateView } from '@/components/states/StateView';
 import { ProductImage } from './components/ProductImage';
@@ -31,10 +34,16 @@ function StockTag({ sku }: { sku?: MallProductSku }) {
 
 export function ProductDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const authStatus = useAuthStore((state) => state.status);
   const resource = useMallProductDetail(id);
   const product = resource.data;
   const [selectedSkuId, setSelectedSkuId] = useState<string | undefined>();
   const [activeImage, setActiveImage] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const [cartSuccess, setCartSuccess] = useState<string | null>(null);
+  const [cartError, setCartError] = useState<unknown>(null);
 
   usePageTitle(
     product ? `${product.title} - ShopOps 商城` : '商品详情 - ShopOps 商城',
@@ -55,6 +64,36 @@ export function ProductDetailPage() {
       skus[0]
     );
   }, [product, selectedSkuId, skus]);
+  const purchasable = selectedSku ? isSkuPurchasable(selectedSku) : false;
+
+  const handleAddToCart = async () => {
+    if (!product || !selectedSku || !purchasable || adding) return;
+    if (authStatus !== 'authenticated') {
+      const next = `${location.pathname}${location.search}`;
+      navigate(`/login?next=${encodeURIComponent(next)}`);
+      return;
+    }
+    setAdding(true);
+    setCartError(null);
+    setCartSuccess(null);
+    try {
+      await consumerApi.addCartItem({
+        store_id: product.store_id,
+        sku_id: selectedSku.id,
+        quantity: 1,
+      });
+      setCartSuccess('已加入购物车');
+      try {
+        await useCartStore.getState().refreshCart(product.store_id);
+      } catch {
+        // Add succeeded; badge refresh failure must not be reported as add failure.
+      }
+    } catch (caught) {
+      setCartError(caught);
+    } finally {
+      setAdding(false);
+    }
+  };
 
   if (resource.loading) {
     return <StateView kind="loading" description="正在加载商品详情…" />;
@@ -135,7 +174,6 @@ export function ProductDetailPage() {
   const images = product.images_json?.filter((item) => Boolean(item)) ?? [];
   const currentImage = images[activeImage] ?? images[0];
   const specs = selectedSku ? formatSkuSpecs(selectedSku.spec_json) : [];
-  const purchasable = selectedSku ? isSkuPurchasable(selectedSku) : false;
   const sellingPoints = product.selling_points_json ?? [];
 
   return (
@@ -220,13 +258,42 @@ export function ProductDetailPage() {
             <Alert type="warning" showIcon message="该商品暂无可选规格" />
           )}
 
+          {cartSuccess ? (
+            <Alert
+              type="success"
+              showIcon
+              data-testid="add-to-cart-success"
+              message={cartSuccess}
+              action={
+                <Link to={`/cart?store_id=${encodeURIComponent(product.store_id)}`}>
+                  <Button size="small">去购物车</Button>
+                </Link>
+              }
+            />
+          ) : null}
+          {cartError ? (
+            <Alert
+              type="error"
+              showIcon
+              data-testid="add-to-cart-error"
+              message="加入购物车失败"
+              description={errorMessage(cartError)}
+            />
+          ) : null}
+
           {selectedSku && purchasable ? (
             <Space wrap>
-              <Button type="primary" disabled data-testid="add-to-cart-disabled">
-                加入购物车（待 T08 接入）
+              <Button
+                type="primary"
+                loading={adding}
+                disabled={adding}
+                data-testid="add-to-cart"
+                onClick={() => void handleAddToCart()}
+              >
+                加入购物车
               </Button>
               <Button disabled data-testid="buy-now-disabled">
-                立即购买（待 T08 接入）
+                立即购买（待后续接入）
               </Button>
             </Space>
           ) : (
@@ -237,16 +304,16 @@ export function ProductDetailPage() {
                 message="当前规格暂时缺货"
                 description="请选择其他有货规格，或稍后再来查看。"
               />
-              <Button type="primary" disabled data-testid="add-to-cart-disabled">
-                加入购物车（待 T08 接入）
+              <Button type="primary" disabled data-testid="add-to-cart">
+                加入购物车
               </Button>
               <Button disabled data-testid="buy-now-disabled">
-                立即购买（待 T08 接入）
+                立即购买（待后续接入）
               </Button>
             </Space>
           )}
           <Typography.Text type="secondary">
-            加入购物车与立即购买将在 T08 接入，本页不会伪造下单或加购成功。
+            加入购物车调用真实接口，价格与库存以服务端为准；立即购买暂未开放，本页不会伪造下单成功。
           </Typography.Text>
         </Space>
       </div>
