@@ -5917,7 +5917,7 @@
           "mall-marketing"
         ],
         "summary": "可领取/活动中的优惠券",
-        "description": "可领取/活动中的优惠券",
+        "description": "可领取/活动中的优惠券（D27）：store_id 必填；仅当前用户可领取的 ACTIVE 券；分页/sort(created_at)；不返回未发布/结束券",
         "security": [],
         "parameters": [
           {
@@ -5928,6 +5928,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           }
         ],
         "responses": {
@@ -6007,7 +6016,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": false,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/mall/coupons/{couponId}/claim": {
@@ -6017,7 +6028,7 @@
           "mall-marketing"
         ],
         "summary": "领取优惠券（累计领取口径）",
-        "description": "领取优惠券（累计领取口径）",
+        "description": "领取优惠券（D27）：登录用户+Idempotency-Key；仅 ACTIVE 且在 claim 窗口；累计领取上限 per_user_limit（UNUSED+LOCKED+USED，不含 EXPIRED）；总量 claimed_quantity<total_quantity；数据库条件更新权威，Redis 仅限流/占位且失败释放；同幂等键重复返回首次领取结果，不重复计数；返回 200 UserCoupon",
         "security": [
           {
             "bearerAuth": []
@@ -6157,13 +6168,23 @@
           "mall-marketing"
         ],
         "summary": "我的券",
-        "description": "我的券",
+        "description": "我的券（D27）：仅本人；分页/sort(created_at)；含 UNUSED/LOCKED/USED/EXPIRED 状态",
         "security": [
           {
             "bearerAuth": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -6274,7 +6295,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": false,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/mall/flash-sales": {
@@ -6284,7 +6307,7 @@
           "mall-marketing"
         ],
         "summary": "秒杀活动列表",
-        "description": "秒杀活动列表",
+        "description": "秒杀活动列表（D27）：store_id 必填；仅返回 SCHEDULED/ACTIVE/PAUSED 且未结束活动；分页/sort(created_at)",
         "security": [],
         "parameters": [
           {
@@ -6295,6 +6318,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           }
         ],
         "responses": {
@@ -6374,7 +6406,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": false,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/mall/flash-sales/{activityId}": {
@@ -6516,7 +6550,7 @@
           "mall-marketing"
         ],
         "summary": "抢购（幂等、数据库权威）",
-        "description": "抢购（幂等、数据库权威）",
+        "description": "秒杀抢购（D27）：登录用户+Idempotency-Key；仅 ACTIVE 且 [start_at,end_at)；quantity>=1 且累计限购（PENDING_ORDER+ORDER_CREATED+PAID）<=per_user_limit；数据库事务条件更新 remaining_stock（Redis 只限流/幂等占位，不做业务拒绝，失败 DEL 释放）；写 flash_sale_records(PENDING_ORDER)+Outbox flash_sale.order.requested，202 返回 FlashSaleRecord；后台 worker 异步建单/失败归还",
         "security": [
           {
             "bearerAuth": []
@@ -6696,7 +6730,7 @@
           "mall-marketing"
         ],
         "summary": "抢购结果/订单号",
-        "description": "抢购结果/订单号",
+        "description": "抢购结果/订单号（D27）：仅本人；返回 FlashSaleRecord（PENDING_ORDER/ORDER_CREATED/PAID/FAILED/EXPIRED/CANCELLED 与 order_id）",
         "security": [
           {
             "bearerAuth": []
@@ -16116,7 +16150,7 @@
           "ops-marketing"
         ],
         "summary": "秒杀活动列表",
-        "description": "秒杀活动列表",
+        "description": "秒杀活动列表（D27）：active 店铺成员只读；status 过滤；分页/sort(created_at)",
         "security": [
           {
             "bearerAuth": []
@@ -16128,11 +16162,20 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/FlashSaleStatus"
             }
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           }
         ],
         "responses": {
@@ -16246,7 +16289,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       },
       "post": {
         "operationId": "createOpsFlashSale",
@@ -16254,7 +16299,7 @@
           "ops-marketing"
         ],
         "summary": "创建秒杀活动草稿（含活动商品）",
-        "description": "创建秒杀活动草稿（含活动商品）",
+        "description": "创建秒杀活动草稿（D27）：STORE_ADMIN/OPS；start_at<end_at、items≥1（SKU 归属本店、sale_price<=当前有效 SKU 价格、activity_stock>0、per_user_limit>=1、活动商品不重复）；创建 DRAFT+items+审计；发布/加库存/暂停/恢复/结束只能通过审批/确认动作",
         "security": [
           {
             "bearerAuth": []
@@ -16384,7 +16429,7 @@
                     "type": "array",
                     "minItems": 1,
                     "items": {
-                      "type": "object"
+                      "$ref": "#/components/schemas/FlashSaleItemInput"
                     }
                   }
                 },
@@ -16408,7 +16453,7 @@
           "ops-marketing"
         ],
         "summary": "活动/条目/记录/统计",
-        "description": "活动/条目/记录/统计",
+        "description": "秒杀活动详情/条目/记录/统计（D27）：仅当前店铺；含 items/记录摘要/统计",
         "security": [
           {
             "bearerAuth": []
@@ -16531,7 +16576,7 @@
           "ops-marketing"
         ],
         "summary": "编辑 DRAFT/REJECTED 核心条款",
-        "description": "编辑 DRAFT/REJECTED 核心条款",
+        "description": "编辑秒杀活动条款（D27）：STORE_ADMIN/OPS；仅 DRAFT/REJECTED（REJECTED 编辑后回 DRAFT）；SCHEDULED/ACTIVE/PAUSED/ENDED 不可编辑；expected_version 乐观锁；重算核心条款需重新审批；审计",
         "security": [
           {
             "bearerAuth": []
@@ -16680,7 +16725,7 @@
                   "items": {
                     "type": "array",
                     "items": {
-                      "type": "object"
+                      "$ref": "#/components/schemas/FlashSaleItemInput"
                     }
                   },
                   "expected_version": {
@@ -16702,7 +16747,7 @@
           "ops-marketing"
         ],
         "summary": "人工暂停秒杀活动",
-        "description": "人工暂停秒杀活动",
+        "description": "人工暂停秒杀活动（D27）：STORE_ADMIN/OPS；仅 ACTIVE→PAUSED，写审计；不释放已锁定库存",
         "security": [
           {
             "bearerAuth": []
@@ -16838,7 +16883,7 @@
           "ops-marketing"
         ],
         "summary": "人工恢复秒杀活动",
-        "description": "人工恢复秒杀活动",
+        "description": "人工恢复秒杀活动（D27）：STORE_ADMIN/OPS；仅 PAUSED→ACTIVE（仅 end_at 前），写审计",
         "security": [
           {
             "bearerAuth": []
@@ -16975,7 +17020,7 @@
           "ops-marketing"
         ],
         "summary": "人工结束秒杀活动并释放未分配库存",
-        "description": "人工结束秒杀活动并释放未分配库存",
+        "description": "人工结束秒杀活动（D27）：STORE_ADMIN/OPS；ACTIVE/PAUSED/SCHEDULED→ENDED，停止新抢购，释放未分配锁定库存并写 FLASH_UNLOCK 流水/审计；已支付义务继续",
         "security": [
           {
             "bearerAuth": []
@@ -17111,7 +17156,7 @@
           "ops-marketing"
         ],
         "summary": "优惠券列表",
-        "description": "优惠券列表",
+        "description": "优惠券列表（D27）：active 店铺成员只读；status 过滤；分页/sort(created_at)",
         "security": [
           {
             "bearerAuth": []
@@ -17123,11 +17168,20 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/CouponStatus"
             }
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           }
         ],
         "responses": {
@@ -17241,7 +17295,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       },
       "post": {
         "operationId": "createOpsCoupon",
@@ -17249,7 +17305,7 @@
           "ops-marketing"
         ],
         "summary": "创建优惠券 DRAFT",
-        "description": "创建优惠券 DRAFT",
+        "description": "创建优惠券 DRAFT（D27）：STORE_ADMIN/OPS；AMOUNT_OFF 需 discount_amount_cents>=0；PERCENT_OFF 需 discount_rate_bps 0..10000；scope_type ALL_STORE_PRODUCTS/PRODUCT_LIST（后者 scope_ids 必填且归属本店）；total_quantity>0、per_user_limit>=1、claim/use 时间窗合法；创建 DRAFT+审计；发布/加发行量走审批动作",
         "security": [
           {
             "bearerAuth": []
@@ -17383,14 +17439,19 @@
                     "minimum": 0
                   },
                   "discount_rate_bps": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
                   },
                   "max_discount_cents": {
-                    "type": "integer",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
                     "minimum": 0
                   },
                   "scope_type": {
-                    "type": "string"
+                    "$ref": "#/components/schemas/CouponScopeType"
                   },
                   "scope_ids_json": {
                     "type": "array",
@@ -17446,7 +17507,7 @@
           "ops-marketing"
         ],
         "summary": "优惠券/领取/核销/统计",
-        "description": "优惠券/领取/核销/统计",
+        "description": "优惠券/领取/核销/统计（D27）：仅当前店铺；含数量/已领取/使用统计，不泄露其他用户明细",
         "security": [
           {
             "bearerAuth": []
@@ -17569,7 +17630,7 @@
           "ops-marketing"
         ],
         "summary": "编辑 DRAFT/REJECTED 条款",
-        "description": "编辑 DRAFT/REJECTED 条款",
+        "description": "编辑优惠券条款（D27）：STORE_ADMIN/OPS；仅 DRAFT/REJECTED（REJECTED 编辑后回 DRAFT）；ACTIVE/PAUSED/ENDED 不可修改核心条款（增发行量走 INCREASE_COUPON_QUANTITY 审批）；expected_version 乐观锁；审计",
         "security": [
           {
             "bearerAuth": []
@@ -17715,13 +17776,17 @@
                     "minimum": 0
                   },
                   "discount_rate_bps": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
                   },
                   "total_quantity": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 1
                   },
                   "per_user_limit": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 1
                   },
                   "claim_start_at": {
                     "type": "string",
@@ -17758,7 +17823,7 @@
           "ops-marketing"
         ],
         "summary": "人工暂停优惠券",
-        "description": "人工暂停优惠券",
+        "description": "人工暂停优惠券（D27）：STORE_ADMIN/OPS；仅 ACTIVE→PAUSED，停止新领取，已领券仍可用；写审计",
         "security": [
           {
             "bearerAuth": []
@@ -17894,7 +17959,7 @@
           "ops-marketing"
         ],
         "summary": "人工恢复优惠券",
-        "description": "人工恢复优惠券",
+        "description": "人工恢复优惠券（D27）：STORE_ADMIN/OPS；仅 PAUSED→ACTIVE（仅 use_end_at 前），写审计",
         "security": [
           {
             "bearerAuth": []
@@ -18030,7 +18095,7 @@
           "ops-marketing"
         ],
         "summary": "人工结束优惠券",
-        "description": "人工结束优惠券",
+        "description": "人工结束优惠券（D27）：STORE_ADMIN/OPS；ACTIVE/PAUSED→ENDED，停止新领取，已领券仍可用到期；写审计",
         "security": [
           {
             "bearerAuth": []
@@ -18166,7 +18231,7 @@
           "ops-marketing"
         ],
         "summary": "活动/券/库存/价格风险证据",
-        "description": "活动/券/库存/价格风险证据",
+        "description": "活动/券/库存/价格风险（D27）：active 店铺成员只读；确定性风险提示，不伪造指标",
         "security": [
           {
             "bearerAuth": []
@@ -19781,7 +19846,7 @@
           "ops-config"
         ],
         "summary": "查看本店指定类型阈值配置",
-        "description": "查看本店指定类型阈值配置",
+        "description": "查看店铺阈值配置（D27）：active 店铺成员只读；返回 StoreConfig（config_type enum，config_json/version/updated_by）",
         "security": [
           {
             "bearerAuth": []
@@ -19793,7 +19858,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/StoreConfigType"
             }
           },
           {
@@ -19904,7 +19969,7 @@
           "ops-config"
         ],
         "summary": "修改阈值配置（写审计、版本递增）",
-        "description": "修改阈值配置（写审计、版本递增）",
+        "description": "修改店铺阈值配置（D27）：STORE_ADMIN；config_json 覆盖/合并对应 config_type；版本递增+审计；非法配置/阈值越界 VALIDATION_ERROR；不直接修改业务状态",
         "security": [
           {
             "bearerAuth": []
@@ -19916,7 +19981,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/StoreConfigType"
             }
           },
           {
@@ -20048,7 +20113,7 @@
           "ops-config"
         ],
         "summary": "配置列表",
-        "description": "配置列表",
+        "description": "配置列表（D27）：active 店铺成员只读；分页返回当前店铺 StoreConfig",
         "security": [
           {
             "bearerAuth": []
@@ -20057,6 +20122,15 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           }
         ],
         "responses": {
@@ -20170,7 +20244,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/ops/simulator/reset": {
@@ -20180,7 +20256,7 @@
           "ops-config"
         ],
         "summary": "重置演示数据阶段 A（仅 shopops；创建/更新 reset_batches）",
-        "description": "重置演示数据阶段 A（仅 shopops；创建/更新 reset_batches）",
+        "description": "重置演示数据阶段 A（D27）：PLATFORM_ADMIN + 环境开关（仅 DEMO，禁止 EVAL）；只清理/重建 shopops DEMO 业务数据并创建/更新 reset_batches(STARTED→AGENT_PENDING)；返回 202 ResetBatch；不删除 EVAL/种子政策文件；固定种子可复现；审计",
         "security": [
           {
             "bearerAuth": []
@@ -20305,14 +20381,18 @@
                     "type": "string"
                   },
                   "scope": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                      "DEMO"
+                    ]
                   },
                   "store_ids": {
                     "type": "array",
                     "items": {
                       "type": "string",
                       "format": "uuid"
-                    }
+                    },
+                    "description": "可选，仅允许 DEMO 店铺"
                   }
                 },
                 "required": [
@@ -20333,7 +20413,7 @@
           "ops-config"
         ],
         "summary": "阶段 B 结果回调（服务凭证 + PLATFORM_ADMIN JWT）",
-        "description": "阶段 B 结果回调（服务凭证 + PLATFORM_ADMIN JWT）",
+        "description": "重置阶段 B 结果回调（D27）：X-Service-Token + PLATFORM_ADMIN 用户 JWT；仅 phase=AGENT；按 batch_id 幂等写 reset_batches(COMPLETED 或 FAILED/AGENT_PENDING 错误)；服务网段",
         "security": [
           {
             "bearerAuth": [],
@@ -20436,12 +20516,14 @@
         },
         "x-error-catalog": "../errors/error-codes.json",
         "x-error-codes": [
-          "VALIDATION_ERROR",
-          "UNAUTHORIZED",
           "FORBIDDEN",
-          "RATE_LIMITED",
+          "IDEMPOTENCY_CONFLICT",
           "INTERNAL_ERROR",
-          "STATE_CONFLICT"
+          "NOT_FOUND",
+          "RATE_LIMITED",
+          "STATE_CONFLICT",
+          "UNAUTHORIZED",
+          "VALIDATION_ERROR"
         ],
         "x-idempotency-required": false,
         "x-store-header-required": false,
@@ -20488,7 +20570,7 @@
           "ops-config"
         ],
         "summary": "查询重置批次状态；status != COMPLETED 即半重置",
-        "description": "查询重置批次状态；status != COMPLETED 即半重置",
+        "description": "查询重置批次状态（D27）：PLATFORM_ADMIN；batch_id 必填；status != COMPLETED 即半重置；返回 ResetBatch",
         "security": [
           {
             "bearerAuth": []
@@ -20609,7 +20691,7 @@
           "ops-config"
         ],
         "summary": "注入异常（仅 DEMO/EVAL 授权 profile）",
-        "description": "注入异常（仅 DEMO/EVAL 授权 profile）",
+        "description": "注入异常（D27）：PLATFORM_ADMIN/测试运行器，仅 DEMO/EVAL 授权 profile；按 type 注入确定性异常数据（LOW_STOCK/OUT_OF_STOCK/STOCK_INCONSISTENT/PAYMENT_TIMEOUT/LOGISTICS_STALL/AD_SPEND_SPIKE_NO_CONVERSION/REFUND_SURGE/SUPPORT_COMPLAINT_BURST/STATE_INCONSISTENT）+审计，返回 202 OperationAccepted；不伪造已支付/已退款状态",
         "security": [
           {
             "bearerAuth": []
@@ -24199,7 +24281,7 @@
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/FlashSaleStatus"
           },
           "start_at": {
             "type": "string",
@@ -24210,7 +24292,10 @@
             "format": "date-time"
           },
           "approval_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "version": {
@@ -24223,7 +24308,10 @@
             }
           },
           "created_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         },
@@ -24234,7 +24322,8 @@
           "status",
           "start_at",
           "end_at"
-        ]
+        ],
+        "description": "秒杀活动（D27）；DRAFT→PENDING_REVIEW 通过 PUBLISH_FLASH_SALE 提案；审批通过后 SCHEDULED，到 start_at 或发布执行 ACTIVE；ACTIVE→PAUSED 通过 PAUSE_FLASH_SALE；END 释放未分配锁定库存；SOLD_OUT 由 remaining_stock=0 派生不落状态"
       },
       "FlashSaleItem": {
         "type": "object",
@@ -24256,19 +24345,25 @@
             "minimum": 0
           },
           "activity_stock": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1
           },
           "remaining_stock": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "per_user_limit": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1
           },
           "allow_coupon": {
             "type": "boolean"
           },
           "sold_out_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "version": {
@@ -24283,7 +24378,8 @@
           "activity_stock",
           "remaining_stock",
           "per_user_limit"
-        ]
+        ],
+        "description": "秒杀活动商品（D27）；发布时锁 inventory.locked；remaining_stock 到 0 记 sold_out_at；不超卖"
       },
       "FlashSaleRecord": {
         "type": "object",
@@ -24293,7 +24389,10 @@
             "format": "uuid"
           },
           "store_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "activity_id": {
@@ -24305,17 +24404,23 @@
             "format": "uuid"
           },
           "user_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "quantity": {
             "type": "integer"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/FlashSaleRecordStatus"
           },
           "order_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "idempotency_key": {
@@ -24328,7 +24433,8 @@
           "activity_item_id",
           "quantity",
           "status"
-        ]
+        ],
+        "description": "抢购记录（D27）；PENDING_ORDER→ORDER_CREATED/FAILED，支付后 PAID，取消/超时 CANCELLED/EXPIRED；限购统计 PENDING_ORDER+ORDER_CREATED+PAID；同幂等键失败后重试不受占位阻挡"
       },
       "Coupon": {
         "type": "object",
@@ -24345,7 +24451,7 @@
             "type": "string"
           },
           "coupon_type": {
-            "type": "string"
+            "$ref": "#/components/schemas/CouponType"
           },
           "threshold_cents": {
             "type": "integer",
@@ -24359,14 +24465,20 @@
             "type": "integer"
           },
           "max_discount_cents": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 0
           },
           "scope_type": {
-            "type": "string"
+            "$ref": "#/components/schemas/CouponScopeType"
           },
           "scope_ids_json": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "type": "string",
               "format": "uuid"
@@ -24398,10 +24510,13 @@
             "format": "date-time"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/CouponStatus"
           },
           "approval_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "version": {
@@ -24416,7 +24531,8 @@
           "status",
           "total_quantity",
           "claimed_quantity"
-        ]
+        ],
+        "description": "优惠券（D27）；AMOUNT_OFF/PERCENT_OFF；累计领取口径 per_user_limit 计 UNUSED+LOCKED+USED，EXPIRED 不计；total_quantity 只能增加"
       },
       "UserCoupon": {
         "type": "object",
@@ -24441,22 +24557,31 @@
             "type": "integer"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/UserCouponStatus"
           },
           "claimed_at": {
             "type": "string",
             "format": "date-time"
           },
           "locked_order_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "used_order_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "used_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "expire_at": {
@@ -24468,7 +24593,8 @@
           "id",
           "coupon_id",
           "status"
-        ]
+        ],
+        "description": "用户券（D27）；UNUSED→LOCKED→USED/EXPIRED；同一订单一张券；退款券退回留 T18 联调规则（全额退款）"
       },
       "AdCampaign": {
         "type": "object",
@@ -25410,10 +25536,11 @@
             "format": "uuid"
           },
           "config_type": {
-            "type": "string"
+            "$ref": "#/components/schemas/StoreConfigType"
           },
           "config_json": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": true
           },
           "version": {
             "type": "integer"
@@ -25455,37 +25582,54 @@
             }
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/ResetBatchStatus"
           },
           "requested_by": {
             "type": "string",
             "format": "uuid"
           },
           "phase_a_started_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "phase_a_finished_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "phase_b_started_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "phase_b_finished_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "error_json": {
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
           }
         },
         "required": [
           "batch_id",
           "scope",
           "status"
-        ]
+        ],
+        "description": "演示重置批次（D27）；status 只能由 Java 写；!= COMPLETED 即半重置；阶段 A 只清 shopops DEMO，阶段 B 由 Python 清理并回调"
       },
       "DelegationResult": {
         "type": "object",
@@ -27395,6 +27539,132 @@
           "revenue_cents": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "FlashSaleStatus": {
+        "type": "string",
+        "enum": [
+          "DRAFT",
+          "PENDING_REVIEW",
+          "APPROVED",
+          "REJECTED",
+          "SCHEDULED",
+          "ACTIVE",
+          "PAUSED",
+          "ENDED"
+        ]
+      },
+      "FlashSaleRecordStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING_ORDER",
+          "ORDER_CREATED",
+          "PAID",
+          "FAILED",
+          "EXPIRED",
+          "CANCELLED"
+        ]
+      },
+      "CouponType": {
+        "type": "string",
+        "enum": [
+          "AMOUNT_OFF",
+          "PERCENT_OFF"
+        ]
+      },
+      "CouponScopeType": {
+        "type": "string",
+        "enum": [
+          "ALL_STORE_PRODUCTS",
+          "PRODUCT_LIST"
+        ]
+      },
+      "CouponStatus": {
+        "type": "string",
+        "enum": [
+          "DRAFT",
+          "PENDING_REVIEW",
+          "APPROVED",
+          "REJECTED",
+          "ACTIVE",
+          "PAUSED",
+          "ENDED"
+        ]
+      },
+      "UserCouponStatus": {
+        "type": "string",
+        "enum": [
+          "UNUSED",
+          "LOCKED",
+          "USED",
+          "EXPIRED"
+        ]
+      },
+      "CouponUsageStatus": {
+        "type": "string",
+        "enum": [
+          "LOCKED",
+          "USED",
+          "RELEASED",
+          "RETURNED"
+        ]
+      },
+      "ResetBatchStatus": {
+        "type": "string",
+        "enum": [
+          "STARTED",
+          "FAILED",
+          "AGENT_PENDING",
+          "COMPLETED"
+        ]
+      },
+      "StoreConfigType": {
+        "type": "string",
+        "enum": [
+          "INVENTORY",
+          "AD",
+          "DISPLAY",
+          "ORDER",
+          "REFUND",
+          "ANOMALY",
+          "APPROVAL",
+          "AGENT",
+          "IMPORT",
+          "RAG",
+          "EVAL",
+          "OBSERVABILITY"
+        ]
+      },
+      "FlashSaleItemInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sku_id",
+          "sale_price_cents",
+          "activity_stock",
+          "per_user_limit"
+        ],
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sale_price_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "activity_stock": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "per_user_limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "allow_coupon": {
+            "type": "boolean",
+            "default": false
           }
         }
       }
