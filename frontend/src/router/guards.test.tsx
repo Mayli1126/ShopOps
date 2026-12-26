@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/providers';
 import { buildOpsMenuItems, accessContextFromAuth } from '@/app/menu';
 import { routeObjects } from '@/app/routes';
+import { opsProductsApi } from '@/api/opsProducts';
 import {
   resetAuthStoreForTests,
   useAuthStore,
@@ -66,6 +67,7 @@ describe('route guards and role menus', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     resetAuthStoreForTests();
   });
 
@@ -142,15 +144,28 @@ describe('route guards and role menus', () => {
     expect(await screen.findByText('无权限访问')).toBeInTheDocument();
   });
 
-  it('renders placeholder marker for a permitted ops page and 404 for unknown route', async () => {
+  it('renders a permitted real ops page and 404 for unknown route', async () => {
     setAuth({
       stores: [{ storeId: 'store-1', name: 'A', role: 'OPS' }],
       selectedStoreId: 'store-1',
     });
+    const listSpy = vi.spyOn(opsProductsApi, 'list').mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 20,
+    });
     const first = renderAt('/ops/products');
     expect(await screen.findByRole('heading', { name: '商品管理' })).toBeInTheDocument();
-    expect(screen.getAllByText('占位 · 待接后端').length).toBeGreaterThan(0);
+    expect(await screen.findByText('暂无商品')).toBeInTheDocument();
+    expect(screen.getByTestId('create-product-draft')).toBeInTheDocument();
+    expect(screen.queryByText('占位 · 待接后端')).not.toBeInTheDocument();
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 1, page_size: 20, sort: '-created_at' }),
+      expect.anything(),
+    );
     first.view.unmount();
+    listSpy.mockRestore();
 
     renderAt('/not-a-real-page');
     expect(await screen.findByText(/404 · 页面不存在/)).toBeInTheDocument();
@@ -194,7 +209,8 @@ describe('route guards and role menus', () => {
     );
     const csKeys = csMenu.flatMap((group) => group.children?.map((item) => item.key) ?? []);
     expect(csKeys).toContain('/ops/support');
-    expect(csKeys).not.toContain('/ops/audit-logs');
+    expect(csKeys).toContain('/ops/audit-logs');
+    expect(csKeys).not.toContain('/ops/eval');
 
     const adminMenu = buildOpsMenuItems(
       accessContextFromAuth({

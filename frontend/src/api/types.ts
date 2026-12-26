@@ -106,6 +106,18 @@ export type AnomalyPriority = AnomalyTicket['priority'];
 export type AnomalyAction = JavaComponents['schemas']['AnomalyAction'];
 export type AnomalyActionStatus = JavaComponents['schemas']['AnomalyActionStatus'];
 export type AuditLog = JavaComponents['schemas']['AuditLog'];
+export type FlashSaleActivity = JavaComponents['schemas']['FlashSaleActivity'];
+export type FlashSaleStatus = JavaComponents['schemas']['FlashSaleStatus'];
+export type FlashSaleItem = JavaComponents['schemas']['FlashSaleItem'];
+export type FlashSaleItemInput = JavaComponents['schemas']['FlashSaleItemInput'];
+export type FlashSaleRecord = JavaComponents['schemas']['FlashSaleRecord'];
+export type FlashSaleRecordStatus = JavaComponents['schemas']['FlashSaleRecordStatus'];
+export type Coupon = JavaComponents['schemas']['Coupon'];
+export type CouponType = JavaComponents['schemas']['CouponType'];
+export type CouponScopeType = JavaComponents['schemas']['CouponScopeType'];
+export type CouponStatus = JavaComponents['schemas']['CouponStatus'];
+export type UserCoupon = JavaComponents['schemas']['UserCoupon'];
+export type UserCouponStatus = JavaComponents['schemas']['UserCouponStatus'];
 export type PageData<T> = {
   items: T[];
   total: number;

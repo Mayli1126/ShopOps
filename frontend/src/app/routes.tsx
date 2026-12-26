@@ -43,6 +43,14 @@ import { OpsAuditLogsPage } from '@/pages/ops/OpsAuditLogsPage';
 import { SupportPage } from '@/pages/consumer/SupportPage';
 import { SupportDetailPage } from '@/pages/consumer/SupportDetailPage';
 import { NotificationsPage } from '@/pages/consumer/NotificationsPage';
+import { FlashSalesPage } from '@/pages/mall/FlashSalesPage';
+import { FlashSaleDetailPage } from '@/pages/mall/FlashSaleDetailPage';
+import { CouponsPage } from '@/pages/mall/CouponsPage';
+import { MyCouponsPage } from '@/pages/consumer/MyCouponsPage';
+import { OpsFlashSalesPage } from '@/pages/ops/OpsFlashSalesPage';
+import { OpsFlashSaleDetailPage } from '@/pages/ops/OpsFlashSaleDetailPage';
+import { OpsCouponsPage } from '@/pages/ops/OpsCouponsPage';
+import { OpsCouponDetailPage } from '@/pages/ops/OpsCouponDetailPage';
 import { PublicOnly } from '@/components/guards/PublicOnly';
 import { RequireAccess } from '@/components/guards/RequireAccess';
 import { RequireAuth } from '@/components/guards/RequireAuth';
@@ -53,11 +61,15 @@ function pageForSpec(spec: RouteSpec): ReactNode {
   if (spec.path === '/category/:categoryId') return <CategoryPage />;
   if (spec.path === '/search') return <SearchPage />;
   if (spec.path === '/products/:id') return <ProductDetailPage />;
+  if (spec.path === '/flash-sales') return <FlashSalesPage />;
+  if (spec.path === '/flash-sales/:activityId') return <FlashSaleDetailPage />;
+  if (spec.path === '/coupons') return <CouponsPage />;
   if (spec.path === '/cart') return <CartPage />;
   if (spec.path === '/addresses') return <AddressPage />;
   if (spec.path === '/checkout') return <CheckoutPage />;
   if (spec.path === '/orders') return <OrdersPage />;
   if (spec.path === '/orders/:id') return <OrderDetailPage />;
+  if (spec.path === '/my-coupons') return <MyCouponsPage />;
   if (spec.path === '/notifications') return <NotificationsPage />;
   if (spec.path === '/support') return <SupportPage />;
   if (spec.path === '/support/:ticketId') return <SupportDetailPage />;
@@ -84,6 +96,10 @@ function pageForSpec(spec: RouteSpec): ReactNode {
   if (spec.path === '/ops/anomalies') return <OpsAnomaliesPage />;
   if (spec.path === '/ops/anomalies/:id') return <OpsAnomalyDetailPage />;
   if (spec.path === '/ops/audit-logs') return <OpsAuditLogsPage />;
+  if (spec.path === '/ops/flash-sales') return <OpsFlashSalesPage />;
+  if (spec.path === '/ops/flash-sales/:id') return <OpsFlashSaleDetailPage />;
+  if (spec.path === '/ops/coupons') return <OpsCouponsPage />;
+  if (spec.path === '/ops/coupons/:id') return <OpsCouponDetailPage />;
   return <PlaceholderPage route={spec} />;
 }
 

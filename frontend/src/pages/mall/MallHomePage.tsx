@@ -216,14 +216,14 @@ export function MallHomePage() {
         </Typography.Title>
         <Space wrap>
           <Link to="/flash-sales">
-            <Button>秒杀活动（待 T15 接入）</Button>
+            <Button>秒杀活动</Button>
           </Link>
           <Link to="/coupons">
-            <Button>优惠券（待 T18 接入）</Button>
+            <Button>优惠券</Button>
           </Link>
         </Space>
         <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
-          秒杀与优惠券暂为入口占位，不展示伪造活动或优惠数据。
+          秒杀与优惠券页按店铺展示后端返回的活动与可领券，不伪造活动或优惠数据。
         </Typography.Paragraph>
       </section>
     </Space>

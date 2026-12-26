@@ -219,16 +219,17 @@ public class AnomalyScanService {
         long refundedOrders = countRefundsWindow(storeId, windowStart, now, true);
         long baselineRefunds = countRefundsWindow(storeId, baselineStart, windowStart, true);
         long refundAmount = sumRefundAmount(storeId, windowStart, now);
-        if (paidOrders < config.refundSurgeMinPaidOrders() || paidOrders <= 0) {
-            return;
-        }
-        double rate = refundedOrders / (double) paidOrders;
+        double rate = paidOrders > 0 ? refundedOrders / (double) paidOrders : 0.0;
         double baselineRate = baselinePaid > 0 ? baselineRefunds / (double) baselinePaid : 0.0;
         double effectiveBaseline = Math.max(baselineRate,
                 config.refundSurgeBaselineMinRate().doubleValue());
         double ratioThreshold = config.refundSurgeRatio().doubleValue();
         double rateThreshold = config.refundSurgeRate().doubleValue();
-        if (rate < rateThreshold || rate < effectiveBaseline * ratioThreshold) {
+        boolean rateSurge = paidOrders >= config.refundSurgeMinPaidOrders() && paidOrders > 0
+                && rate >= rateThreshold && rate >= effectiveBaseline * ratioThreshold;
+        boolean countSurge = refundedOrders >= config.refundSurgeMinPaidOrders()
+                && refundedOrders > baselineRefunds;
+        if (!rateSurge && !countSurge) {
             return;
         }
         Risk risk = classify(config, refundAmount, refundedOrders,
@@ -248,6 +249,8 @@ public class AnomalyScanService {
         evidence.put("threshold_ratio", ratioThreshold);
         evidence.put("min_paid_orders", config.refundSurgeMinPaidOrders());
         evidence.put("total_refund_amount_cents", refundAmount);
+        evidence.put("surge_basis", rateSurge ? "RATE" : "COUNT");
+        evidence.put("refunded_order_count_surge", countSurge);
         add(out, new Detection("REFUND_SURGE", "STORE", storeId, null, risk.risk(),
                 risk.priority(), evidence));
     }
@@ -263,7 +266,8 @@ public class AnomalyScanService {
     private long countRefundsWindow(String storeId, LocalDateTime from, LocalDateTime to,
                                     boolean distinctOrders) {
         String sql = "SELECT COUNT(" + (distinctOrders ? "DISTINCT order_id" : "1")
-                + ") FROM refunds WHERE store_id = ? AND status = 'SUCCEEDED' "
+                + ") FROM refunds WHERE store_id = ? "
+                + "AND status IN ('PENDING_APPROVAL','APPROVED','AWAITING_RETURN','INSPECTING','REFUNDING','SUCCEEDED') "
                 + "AND COALESCE(completed_at, updated_at) >= ? "
                 + "AND COALESCE(completed_at, updated_at) < ?";
         Long value = jdbcTemplate.queryForObject(sql, Long.class, storeId,
@@ -274,7 +278,8 @@ public class AnomalyScanService {
     private long sumRefundAmount(String storeId, LocalDateTime from, LocalDateTime to) {
         Long value = jdbcTemplate.queryForObject(
                 "SELECT COALESCE(SUM(amount_cents), 0) FROM refunds WHERE store_id = ? "
-                        + "AND status = 'SUCCEEDED' AND COALESCE(completed_at, updated_at) >= ? "
+                        + "AND status IN ('PENDING_APPROVAL','APPROVED','AWAITING_RETURN','INSPECTING','REFUNDING','SUCCEEDED') "
+                        + "AND COALESCE(completed_at, updated_at) >= ? "
                         + "AND COALESCE(completed_at, updated_at) < ?",
                 Long.class, storeId, Timestamp.valueOf(from), Timestamp.valueOf(to));
         return value == null ? 0L : value;

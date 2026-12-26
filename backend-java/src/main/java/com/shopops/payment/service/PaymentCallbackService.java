@@ -15,6 +15,8 @@ import com.shopops.order.service.OrderInventoryService;
 import com.shopops.payment.dto.PaymentCallbackAck;
 import com.shopops.payment.repository.PaymentRepository;
 import com.shopops.payment.repository.PaymentRows.PaymentRow;
+import com.shopops.promotion.service.CouponCheckoutService;
+import com.shopops.promotion.service.FlashSaleOrderLifecycle;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -44,6 +46,8 @@ public class PaymentCallbackService {
     private final PaymentAnomalyService anomalyService;
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final FlashSaleOrderLifecycle flashSaleOrderLifecycle;
+    private final CouponCheckoutService couponCheckoutService;
     private final TransactionTemplate transactionTemplate;
 
     public PaymentCallbackService(OrderRepository orderRepository,
@@ -55,6 +59,8 @@ public class PaymentCallbackService {
                                   PaymentAnomalyService anomalyService,
                                   JdbcTemplate jdbcTemplate,
                                   ObjectMapper objectMapper,
+                                  FlashSaleOrderLifecycle flashSaleOrderLifecycle,
+                                  CouponCheckoutService couponCheckoutService,
                                   PlatformTransactionManager transactionManager) {
         this.orderRepository = orderRepository;
         this.paymentRepository = paymentRepository;
@@ -65,6 +71,8 @@ public class PaymentCallbackService {
         this.anomalyService = anomalyService;
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
+        this.flashSaleOrderLifecycle = flashSaleOrderLifecycle;
+        this.couponCheckoutService = couponCheckoutService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -156,6 +164,8 @@ public class PaymentCallbackService {
         inventoryService.confirmSale(order.storeId(), order.id(), null, "PAYMENT_CALLBACK",
                 items.stream().map(item -> new OrderInventoryService.Line(
                         item.skuId(), item.quantity())).toList(), now);
+        flashSaleOrderLifecycle.markPaidInTx(order.storeId(), order.id(), now);
+        couponCheckoutService.redeemForOrderInTx(order.storeId(), order.id(), now);
 
         Map<String, Object> orderPaidPayload = new LinkedHashMap<>();
         orderPaidPayload.put("order_id", order.id());

@@ -16,6 +16,8 @@ import com.shopops.order.repository.OrderRows.OrderRow;
 import com.shopops.payment.dto.PaymentCallbackAck;
 import com.shopops.payment.service.PaymentSupport;
 import com.shopops.payment.spi.RefundCallbackExtension;
+import com.shopops.promotion.service.CouponCheckoutService;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -42,6 +44,8 @@ public class RefundCallbackServiceImpl implements RefundCallbackExtension {
     private final ProcessedEventService processedEventService;
     private final OutboxEventService outboxEventService;
     private final SecurityAuditService securityAuditService;
+    private final CouponCheckoutService couponCheckoutService;
+    private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
 
     public RefundCallbackServiceImpl(OrderRepository orderRepository,
@@ -50,6 +54,8 @@ public class RefundCallbackServiceImpl implements RefundCallbackExtension {
                                      ProcessedEventService processedEventService,
                                      OutboxEventService outboxEventService,
                                      SecurityAuditService securityAuditService,
+                                     CouponCheckoutService couponCheckoutService,
+                                     JdbcTemplate jdbcTemplate,
                                      PlatformTransactionManager transactionManager) {
         this.orderRepository = orderRepository;
         this.refundRepository = refundRepository;
@@ -57,6 +63,8 @@ public class RefundCallbackServiceImpl implements RefundCallbackExtension {
         this.processedEventService = processedEventService;
         this.outboxEventService = outboxEventService;
         this.securityAuditService = securityAuditService;
+        this.couponCheckoutService = couponCheckoutService;
+        this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.transactionTemplate.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
@@ -170,6 +178,7 @@ public class RefundCallbackServiceImpl implements RefundCallbackExtension {
                     RefundActionSupport.SOURCE_REFUND_CALLBACK, "ORDER", order.id(),
                     "ORDER_CANCELLED", before, after);
             restockService.restockOnce(refund, null, RefundActionSupport.SOURCE_REFUND_CALLBACK, now);
+            couponCheckoutService.returnOnFullRefundInTx(order, now);
         } else {
             int orderUpdated = orderRepository.addRefundedCents(order.id(), order.version(),
                     refund.amountCents(), now);
@@ -185,6 +194,9 @@ public class RefundCallbackServiceImpl implements RefundCallbackExtension {
             securityAuditService.recordStore(order.storeId(), "SYSTEM", null,
                     RefundActionSupport.SOURCE_REFUND_CALLBACK, "ORDER", order.id(),
                     "ORDER_REFUNDED", before, after);
+            if (!"COMPENSATION".equals(refund.refundType()) && allOrderItemsRefunded(order.id())) {
+                couponCheckoutService.returnOnFullRefundInTx(order, now);
+            }
         }
         Map<String, Object> payloadOut = new LinkedHashMap<>();
         payloadOut.put("refund_id", refund.id());
@@ -212,6 +224,20 @@ public class RefundCallbackServiceImpl implements RefundCallbackExtension {
                 "REFUND_SUCCEEDED", before, after);
         return new PaymentCallbackAck(true, false, "PROCESSED", callbackId, order.id(), null, null,
                 null, orderStatus, null, refund.id(), "SUCCEEDED");
+    }
+
+    private boolean allOrderItemsRefunded(String orderId) {
+        Integer total = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM order_items WHERE order_id = ?", Integer.class, orderId);
+        if (total == null || total == 0) {
+            return false;
+        }
+        Integer remaining = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = ? AND NOT EXISTS ("
+                        + "SELECT 1 FROM refund_items ri JOIN refunds r ON r.id = ri.refund_id "
+                        + "WHERE ri.order_item_id = oi.id AND r.status = 'SUCCEEDED' "
+                        + "AND r.refund_type <> 'COMPENSATION')", Integer.class, orderId);
+        return remaining != null && remaining == 0;
     }
 
     private PaymentCallbackAck processFailure(String callbackId, OrderRow order, RefundRow refund,

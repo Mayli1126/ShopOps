@@ -34,6 +34,8 @@ import com.shopops.payment.repository.PaymentRepository;
 import com.shopops.payment.repository.PaymentRows.PaymentRow;
 import com.shopops.payment.service.PaymentLifecycleService;
 import com.shopops.payment.service.PaymentViewMapper;
+import com.shopops.promotion.service.CouponCheckoutService;
+import com.shopops.promotion.service.FlashSaleOrderLifecycle;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -74,6 +76,8 @@ public class OrderService {
     private final OrderRefundSummaryService orderRefundSummaryService;
     private final ReviewRepository reviewRepository;
     private final LogisticsViewMapper logisticsViewMapper;
+    private final CouponCheckoutService couponCheckoutService;
+    private final FlashSaleOrderLifecycle flashSaleOrderLifecycle;
     private final TransactionTemplate transactionTemplate;
 
     public OrderService(OrderRepository orderRepository,
@@ -97,6 +101,8 @@ public class OrderService {
                         OrderRefundSummaryService orderRefundSummaryService,
                         ReviewRepository reviewRepository,
                         LogisticsViewMapper logisticsViewMapper,
+                        CouponCheckoutService couponCheckoutService,
+                        FlashSaleOrderLifecycle flashSaleOrderLifecycle,
                         PlatformTransactionManager transactionManager) {
         this.orderRepository = orderRepository;
         this.addressRepository = addressRepository;
@@ -119,6 +125,8 @@ public class OrderService {
         this.orderRefundSummaryService = orderRefundSummaryService;
         this.reviewRepository = reviewRepository;
         this.logisticsViewMapper = logisticsViewMapper;
+        this.couponCheckoutService = couponCheckoutService;
+        this.flashSaleOrderLifecycle = flashSaleOrderLifecycle;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -132,10 +140,6 @@ public class OrderService {
         }
         String storeId = OrderValidation.requireUuid(request.storeId(), "store_id");
         OrderValidation.requireUuid(request.addressId(), "address_id");
-        if (request.couponId() != null && !request.couponId().isBlank()) {
-            throw new ApiException(ErrorCode.COUPON_UNAVAILABLE, "T08 暂不支持优惠券，请在 T18 后使用",
-                    Map.of("field", "coupon_id"));
-        }
         String scope = "POST:/api/mall/orders:" + userId;
         String requestHash = createRequestHash(request);
         OrderIdempotencyCoordinator.Claim claim = idempotencyCoordinator.claim(
@@ -173,40 +177,83 @@ public class OrderService {
                 address.recipient(), address.phone(), address.province(), address.city(),
                 address.district(), address.detail());
         String shippingJson = toJson(snapshot);
-        OrderRow order = new OrderRow(orderId, storeId, userId, "NORMAL", "PENDING_PAYMENT", "NONE",
-                amounts.totalItemCents(), amounts.discountCents(), amounts.freightCents(),
-                amounts.payableCents(), 0L, null, 0L, shippingJson, deadline,
+        List<String> itemIds = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) {
+            itemIds.add(UuidV7.nextString());
+        }
+        CouponCheckoutService.Evaluation couponEvaluation = null;
+        long couponDiscount = 0L;
+        Map<String, Long> discountShares = Map.of();
+        if (request.couponId() != null && !request.couponId().isBlank()) {
+            couponEvaluation = couponCheckoutService.evaluate(userId, storeId,
+                    lines.stream().map(line -> new CouponCheckoutService.QuoteLine(
+                            line.cartItemId(), line.productId(), line.lineAmountCents(),
+                            line.allowCoupon())).toList(), request.couponId(), now);
+            couponDiscount = couponEvaluation.discountCents();
+            discountShares = couponCheckoutService.allocate(couponEvaluation, itemIds);
+        }
+        long payableCents = amounts.totalItemCents() - couponDiscount + amounts.freightCents();
+        if (payableCents < 0) {
+            payableCents = 0L;
+        }
+        String appliedCouponId = couponEvaluation == null ? null : couponEvaluation.coupon().id();
+        String orderSource = lines.stream().anyMatch(line -> line.activityId() != null)
+                ? "FLASH_SALE" : "NORMAL";
+        OrderRow order = new OrderRow(orderId, storeId, userId, orderSource, "PENDING_PAYMENT", "NONE",
+                amounts.totalItemCents(), couponDiscount, amounts.freightCents(),
+                payableCents, 0L, appliedCouponId, couponDiscount, shippingJson, deadline,
                 null, null, null, null, null, null, 0L, now, now);
         orderRepository.insertOrder(order);
 
         List<OrderItemRow> items = new ArrayList<>();
-        for (OrderItemResolver.ResolvedLine line : lines) {
-            items.add(new OrderItemRow(UuidV7.nextString(), orderId, storeId, line.productId(),
+        for (int i = 0; i < lines.size(); i++) {
+            OrderItemResolver.ResolvedLine line = lines.get(i);
+            String itemId = itemIds.get(i);
+            long share = discountShares.getOrDefault(itemId, 0L);
+            items.add(new OrderItemRow(itemId, orderId, storeId, line.productId(),
                     line.skuId(), line.title(), line.rawSpecJson(), line.unitPriceCents(),
-                    line.quantity(), line.lineAmountCents(), 0L, line.lineAmountCents(), null, null));
+                    line.quantity(), line.lineAmountCents(), share,
+                    line.lineAmountCents() - share, line.activityId(), line.flashSaleRecordId()));
         }
         orderRepository.insertOrderItems(items);
-        inventoryService.reserve(storeId, orderId, userId,
-                lines.stream().map(line -> new OrderInventoryService.Line(
-                        line.skuId(), line.quantity())).toList(), now);
+        List<OrderInventoryService.Line> normalReserveLines = lines.stream()
+                .filter(line -> line.activityId() == null)
+                .map(line -> new OrderInventoryService.Line(line.skuId(), line.quantity()))
+                .toList();
+        if (!normalReserveLines.isEmpty()) {
+            inventoryService.reserve(storeId, orderId, userId, normalReserveLines, now);
+        }
+        for (OrderItemResolver.ResolvedLine line : lines) {
+            if (line.activityId() != null && line.flashSaleRecordId() == null) {
+                flashSaleOrderLifecycle.reserveCartFlashLineInTx(storeId, orderId, userId,
+                        line.flashActivityItemId(), line.skuId(), line.quantity(), now);
+            }
+        }
+        if (couponEvaluation != null) {
+            couponCheckoutService.lockForOrderInTx(couponEvaluation, orderId, now);
+        }
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("order_id", orderId);
         payload.put("user_id", userId);
-        payload.put("order_source", "NORMAL");
-        payload.put("payable_cents", amounts.payableCents());
+        payload.put("order_source", orderSource);
+        payload.put("payable_cents", payableCents);
         outboxEventService.append(new OutboxEventCommand(UuidV7.nextString(), "order.created", storeId,
                 "ORDER", orderId, 0L, payload, null));
 
         Map<String, Object> auditAfter = new LinkedHashMap<>();
         auditAfter.put("order_id", orderId);
         auditAfter.put("status", "PENDING_PAYMENT");
-        auditAfter.put("order_source", "NORMAL");
+        auditAfter.put("order_source", orderSource);
         auditAfter.put("total_item_cents", amounts.totalItemCents());
-        auditAfter.put("discount_cents", amounts.discountCents());
+        auditAfter.put("discount_cents", couponDiscount);
         auditAfter.put("freight_cents", amounts.freightCents());
-        auditAfter.put("payable_cents", amounts.payableCents());
+        auditAfter.put("payable_cents", payableCents);
         auditAfter.put("item_count", items.size());
+        if (appliedCouponId != null) {
+            auditAfter.put("coupon_id", appliedCouponId);
+            auditAfter.put("coupon_discount_cents", couponDiscount);
+        }
         auditAfter.put("payment_deadline_at", deadline.toString());
         securityAuditService.recordStore(storeId, "USER", userId, "MALL_API", "ORDER", orderId,
                 "ORDER_CREATED", null, auditAfter);
@@ -361,9 +408,22 @@ public class OrderService {
         }
         List<OrderItemRow> items = orderRepository.listOrderItems(orderId);
         paymentLifecycleService.cancelPendingPaymentOnOrderCancel(order.storeId(), orderId, userId, now);
-        inventoryService.release(order.storeId(), orderId, userId, "MALL_CANCEL",
-                items.stream().map(item -> new OrderInventoryService.Line(
-                        item.skuId(), item.quantity())).toList(), now);
+        List<OrderItemRow> normalItems = items.stream()
+                .filter(item -> item.flashSaleRecordId() == null && item.activityId() == null)
+                .toList();
+        List<OrderItemRow> flashItems = items.stream()
+                .filter(item -> item.flashSaleRecordId() != null || item.activityId() != null)
+                .toList();
+        if (!normalItems.isEmpty()) {
+            inventoryService.release(order.storeId(), orderId, userId, "MALL_CANCEL",
+                    normalItems.stream().map(item -> new OrderInventoryService.Line(
+                            item.skuId(), item.quantity())).toList(), now);
+        }
+        if (!flashItems.isEmpty()) {
+            flashSaleOrderLifecycle.releaseOnCancelOrTimeoutInTx(order, flashItems, "CANCELLED",
+                    userId, "MALL_CANCEL", now);
+        }
+        couponCheckoutService.releaseForOrderInTx(order.storeId(), orderId, now);
         writeCancelledOutbox(order, reason, now, order.version() + 1);
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("status", "PENDING_PAYMENT");
@@ -391,9 +451,22 @@ public class OrderService {
             }
             List<OrderItemRow> items = orderRepository.listOrderItems(orderId);
             paymentLifecycleService.timeoutPendingPaymentOnOrderTimeout(order.storeId(), orderId, now);
-            inventoryService.release(order.storeId(), orderId, null, "ORDER_TIMEOUT",
-                    items.stream().map(item -> new OrderInventoryService.Line(
-                            item.skuId(), item.quantity())).toList(), now);
+            List<OrderItemRow> normalItems = items.stream()
+                    .filter(item -> item.flashSaleRecordId() == null && item.activityId() == null)
+                    .toList();
+            List<OrderItemRow> flashItems = items.stream()
+                    .filter(item -> item.flashSaleRecordId() != null || item.activityId() != null)
+                    .toList();
+            if (!normalItems.isEmpty()) {
+                inventoryService.release(order.storeId(), orderId, null, "ORDER_TIMEOUT",
+                        normalItems.stream().map(item -> new OrderInventoryService.Line(
+                                item.skuId(), item.quantity())).toList(), now);
+            }
+            if (!flashItems.isEmpty()) {
+                flashSaleOrderLifecycle.releaseOnCancelOrTimeoutInTx(order, flashItems, "EXPIRED",
+                        null, "ORDER_TIMEOUT", now);
+            }
+            couponCheckoutService.releaseForOrderInTx(order.storeId(), orderId, now);
             writeCancelledOutbox(order, "PAYMENT_TIMEOUT", now, order.version() + 1);
             Map<String, Object> before = new LinkedHashMap<>();
             before.put("status", "PENDING_PAYMENT");

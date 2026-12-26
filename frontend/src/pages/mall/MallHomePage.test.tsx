@@ -89,8 +89,8 @@ describe('MallHomePage', () => {
     expect(screen.getByText('星曜 X1 轻薄智能手机')).toBeInTheDocument();
     expect(screen.getByTestId('category-link-cat-root')).toHaveTextContent('数码电器');
     expect(screen.getByTestId('category-link-cat-phone')).toHaveTextContent('手机');
-    expect(screen.getByText('秒杀活动（待 T15 接入）')).toBeInTheDocument();
-    expect(screen.getByText('优惠券（待 T18 接入）')).toBeInTheDocument();
+    expect(screen.getByText('秒杀活动')).toBeInTheDocument();
+    expect(screen.getByText('优惠券')).toBeInTheDocument();
     expect(screen.getByText('¥1,299.00 起')).toBeInTheDocument();
 
     expect(catalogMock.listStores).toHaveBeenCalledWith(

@@ -745,7 +745,7 @@ export interface paths {
         };
         /**
          * 可领取/活动中的优惠券
-         * @description 可领取/活动中的优惠券
+         * @description 可领取/活动中的优惠券（D27）：store_id 必填；仅当前用户可领取的 ACTIVE 券；分页/sort(created_at)；不返回未发布/结束券
          */
         get: operations["listMallCoupons"];
         put?: never;
@@ -767,7 +767,7 @@ export interface paths {
         put?: never;
         /**
          * 领取优惠券（累计领取口径）
-         * @description 领取优惠券（累计领取口径）
+         * @description 领取优惠券（D27）：登录用户+Idempotency-Key；仅 ACTIVE 且在 claim 窗口；累计领取上限 per_user_limit（UNUSED+LOCKED+USED，不含 EXPIRED）；总量 claimed_quantity<total_quantity；数据库条件更新权威，Redis 仅限流/占位且失败释放；同幂等键重复返回首次领取结果，不重复计数；返回 200 UserCoupon
          */
         post: operations["claimMallCoupon"];
         delete?: never;
@@ -785,7 +785,7 @@ export interface paths {
         };
         /**
          * 我的券
-         * @description 我的券
+         * @description 我的券（D27）：仅本人；分页/sort(created_at)；含 UNUSED/LOCKED/USED/EXPIRED 状态
          */
         get: operations["listMallMyCoupons"];
         put?: never;
@@ -805,7 +805,7 @@ export interface paths {
         };
         /**
          * 秒杀活动列表
-         * @description 秒杀活动列表
+         * @description 秒杀活动列表（D27）：store_id 必填；仅返回 SCHEDULED/ACTIVE/PAUSED 且未结束活动；分页/sort(created_at)
          */
         get: operations["listMallFlashSales"];
         put?: never;
@@ -847,7 +847,7 @@ export interface paths {
         put?: never;
         /**
          * 抢购（幂等、数据库权威）
-         * @description 抢购（幂等、数据库权威）
+         * @description 秒杀抢购（D27）：登录用户+Idempotency-Key；仅 ACTIVE 且 [start_at,end_at)；quantity>=1 且累计限购（PENDING_ORDER+ORDER_CREATED+PAID）<=per_user_limit；数据库事务条件更新 remaining_stock（Redis 只限流/幂等占位，不做业务拒绝，失败 DEL 释放）；写 flash_sale_records(PENDING_ORDER)+Outbox flash_sale.order.requested，202 返回 FlashSaleRecord；后台 worker 异步建单/失败归还
          */
         post: operations["grabMallFlashSaleItem"];
         delete?: never;
@@ -865,7 +865,7 @@ export interface paths {
         };
         /**
          * 抢购结果/订单号
-         * @description 抢购结果/订单号
+         * @description 抢购结果/订单号（D27）：仅本人；返回 FlashSaleRecord（PENDING_ORDER/ORDER_CREATED/PAID/FAILED/EXPIRED/CANCELLED 与 order_id）
          */
         get: operations["getMallFlashSaleRecord"];
         put?: never;
@@ -2029,13 +2029,13 @@ export interface paths {
         };
         /**
          * 秒杀活动列表
-         * @description 秒杀活动列表
+         * @description 秒杀活动列表（D27）：active 店铺成员只读；status 过滤；分页/sort(created_at)
          */
         get: operations["listOpsFlashSales"];
         put?: never;
         /**
          * 创建秒杀活动草稿（含活动商品）
-         * @description 创建秒杀活动草稿（含活动商品）
+         * @description 创建秒杀活动草稿（D27）：STORE_ADMIN/OPS；start_at<end_at、items≥1（SKU 归属本店、sale_price<=当前有效 SKU 价格、activity_stock>0、per_user_limit>=1、活动商品不重复）；创建 DRAFT+items+审计；发布/加库存/暂停/恢复/结束只能通过审批/确认动作
          */
         post: operations["createOpsFlashSale"];
         delete?: never;
@@ -2053,12 +2053,12 @@ export interface paths {
         };
         /**
          * 活动/条目/记录/统计
-         * @description 活动/条目/记录/统计
+         * @description 秒杀活动详情/条目/记录/统计（D27）：仅当前店铺；含 items/记录摘要/统计
          */
         get: operations["getOpsFlashSale"];
         /**
          * 编辑 DRAFT/REJECTED 核心条款
-         * @description 编辑 DRAFT/REJECTED 核心条款
+         * @description 编辑秒杀活动条款（D27）：STORE_ADMIN/OPS；仅 DRAFT/REJECTED（REJECTED 编辑后回 DRAFT）；SCHEDULED/ACTIVE/PAUSED/ENDED 不可编辑；expected_version 乐观锁；重算核心条款需重新审批；审计
          */
         put: operations["updateOpsFlashSale"];
         post?: never;
@@ -2079,7 +2079,7 @@ export interface paths {
         put?: never;
         /**
          * 人工暂停秒杀活动
-         * @description 人工暂停秒杀活动
+         * @description 人工暂停秒杀活动（D27）：STORE_ADMIN/OPS；仅 ACTIVE→PAUSED，写审计；不释放已锁定库存
          */
         post: operations["pauseOpsFlashSale"];
         delete?: never;
@@ -2099,7 +2099,7 @@ export interface paths {
         put?: never;
         /**
          * 人工恢复秒杀活动
-         * @description 人工恢复秒杀活动
+         * @description 人工恢复秒杀活动（D27）：STORE_ADMIN/OPS；仅 PAUSED→ACTIVE（仅 end_at 前），写审计
          */
         post: operations["resumeOpsFlashSale"];
         delete?: never;
@@ -2119,7 +2119,7 @@ export interface paths {
         put?: never;
         /**
          * 人工结束秒杀活动并释放未分配库存
-         * @description 人工结束秒杀活动并释放未分配库存
+         * @description 人工结束秒杀活动（D27）：STORE_ADMIN/OPS；ACTIVE/PAUSED/SCHEDULED→ENDED，停止新抢购，释放未分配锁定库存并写 FLASH_UNLOCK 流水/审计；已支付义务继续
          */
         post: operations["endOpsFlashSale"];
         delete?: never;
@@ -2137,13 +2137,13 @@ export interface paths {
         };
         /**
          * 优惠券列表
-         * @description 优惠券列表
+         * @description 优惠券列表（D27）：active 店铺成员只读；status 过滤；分页/sort(created_at)
          */
         get: operations["listOpsCoupons"];
         put?: never;
         /**
          * 创建优惠券 DRAFT
-         * @description 创建优惠券 DRAFT
+         * @description 创建优惠券 DRAFT（D27）：STORE_ADMIN/OPS；AMOUNT_OFF 需 discount_amount_cents>=0；PERCENT_OFF 需 discount_rate_bps 0..10000；scope_type ALL_STORE_PRODUCTS/PRODUCT_LIST（后者 scope_ids 必填且归属本店）；total_quantity>0、per_user_limit>=1、claim/use 时间窗合法；创建 DRAFT+审计；发布/加发行量走审批动作
          */
         post: operations["createOpsCoupon"];
         delete?: never;
@@ -2161,12 +2161,12 @@ export interface paths {
         };
         /**
          * 优惠券/领取/核销/统计
-         * @description 优惠券/领取/核销/统计
+         * @description 优惠券/领取/核销/统计（D27）：仅当前店铺；含数量/已领取/使用统计，不泄露其他用户明细
          */
         get: operations["getOpsCoupon"];
         /**
          * 编辑 DRAFT/REJECTED 条款
-         * @description 编辑 DRAFT/REJECTED 条款
+         * @description 编辑优惠券条款（D27）：STORE_ADMIN/OPS；仅 DRAFT/REJECTED（REJECTED 编辑后回 DRAFT）；ACTIVE/PAUSED/ENDED 不可修改核心条款（增发行量走 INCREASE_COUPON_QUANTITY 审批）；expected_version 乐观锁；审计
          */
         put: operations["updateOpsCoupon"];
         post?: never;
@@ -2187,7 +2187,7 @@ export interface paths {
         put?: never;
         /**
          * 人工暂停优惠券
-         * @description 人工暂停优惠券
+         * @description 人工暂停优惠券（D27）：STORE_ADMIN/OPS；仅 ACTIVE→PAUSED，停止新领取，已领券仍可用；写审计
          */
         post: operations["pauseOpsCoupon"];
         delete?: never;
@@ -2207,7 +2207,7 @@ export interface paths {
         put?: never;
         /**
          * 人工恢复优惠券
-         * @description 人工恢复优惠券
+         * @description 人工恢复优惠券（D27）：STORE_ADMIN/OPS；仅 PAUSED→ACTIVE（仅 use_end_at 前），写审计
          */
         post: operations["resumeOpsCoupon"];
         delete?: never;
@@ -2227,7 +2227,7 @@ export interface paths {
         put?: never;
         /**
          * 人工结束优惠券
-         * @description 人工结束优惠券
+         * @description 人工结束优惠券（D27）：STORE_ADMIN/OPS；ACTIVE/PAUSED→ENDED，停止新领取，已领券仍可用到期；写审计
          */
         post: operations["endOpsCoupon"];
         delete?: never;
@@ -2245,7 +2245,7 @@ export interface paths {
         };
         /**
          * 活动/券/库存/价格风险证据
-         * @description 活动/券/库存/价格风险证据
+         * @description 活动/券/库存/价格风险（D27）：active 店铺成员只读；确定性风险提示，不伪造指标
          */
         get: operations["getOpsPromotionRisk"];
         put?: never;
@@ -2445,12 +2445,12 @@ export interface paths {
         };
         /**
          * 查看本店指定类型阈值配置
-         * @description 查看本店指定类型阈值配置
+         * @description 查看店铺阈值配置（D27）：active 店铺成员只读；返回 StoreConfig（config_type enum，config_json/version/updated_by）
          */
         get: operations["getOpsStoreConfig"];
         /**
          * 修改阈值配置（写审计、版本递增）
-         * @description 修改阈值配置（写审计、版本递增）
+         * @description 修改店铺阈值配置（D27）：STORE_ADMIN；config_json 覆盖/合并对应 config_type；版本递增+审计；非法配置/阈值越界 VALIDATION_ERROR；不直接修改业务状态
          */
         put: operations["updateOpsStoreConfig"];
         post?: never;
@@ -2469,7 +2469,7 @@ export interface paths {
         };
         /**
          * 配置列表
-         * @description 配置列表
+         * @description 配置列表（D27）：active 店铺成员只读；分页返回当前店铺 StoreConfig
          */
         get: operations["listOpsStoreConfigs"];
         put?: never;
@@ -2491,7 +2491,7 @@ export interface paths {
         put?: never;
         /**
          * 重置演示数据阶段 A（仅 shopops；创建/更新 reset_batches）
-         * @description 重置演示数据阶段 A（仅 shopops；创建/更新 reset_batches）
+         * @description 重置演示数据阶段 A（D27）：PLATFORM_ADMIN + 环境开关（仅 DEMO，禁止 EVAL）；只清理/重建 shopops DEMO 业务数据并创建/更新 reset_batches(STARTED→AGENT_PENDING)；返回 202 ResetBatch；不删除 EVAL/种子政策文件；固定种子可复现；审计
          */
         post: operations["resetDemoData"];
         delete?: never;
@@ -2511,7 +2511,7 @@ export interface paths {
         put?: never;
         /**
          * 阶段 B 结果回调（服务凭证 + PLATFORM_ADMIN JWT）
-         * @description 阶段 B 结果回调（服务凭证 + PLATFORM_ADMIN JWT）
+         * @description 重置阶段 B 结果回调（D27）：X-Service-Token + PLATFORM_ADMIN 用户 JWT；仅 phase=AGENT；按 batch_id 幂等写 reset_batches(COMPLETED 或 FAILED/AGENT_PENDING 错误)；服务网段
          */
         post: operations["reportResetAgentResult"];
         delete?: never;
@@ -2529,7 +2529,7 @@ export interface paths {
         };
         /**
          * 查询重置批次状态；status != COMPLETED 即半重置
-         * @description 查询重置批次状态；status != COMPLETED 即半重置
+         * @description 查询重置批次状态（D27）：PLATFORM_ADMIN；batch_id 必填；status != COMPLETED 即半重置；返回 ResetBatch
          */
         get: operations["getResetStatus"];
         put?: never;
@@ -2551,7 +2551,7 @@ export interface paths {
         put?: never;
         /**
          * 注入异常（仅 DEMO/EVAL 授权 profile）
-         * @description 注入异常（仅 DEMO/EVAL 授权 profile）
+         * @description 注入异常（D27）：PLATFORM_ADMIN/测试运行器，仅 DEMO/EVAL 授权 profile；按 type 注入确定性异常数据（LOW_STOCK/OUT_OF_STOCK/STOCK_INCONSISTENT/PAYMENT_TIMEOUT/LOGISTICS_STALL/AD_SPEND_SPIKE_NO_CONVERSION/REFUND_SURGE/SUPPORT_COMPLAINT_BURST/STATE_INCONSISTENT）+审计，返回 202 OperationAccepted；不伪造已支付/已退款状态
          */
         post: operations["injectDemoAnomaly"];
         delete?: never;
@@ -3364,24 +3364,26 @@ export interface components {
             /** Format: date-time */
             updated_at?: string | null;
         };
+        /** @description 秒杀活动（D27）；DRAFT→PENDING_REVIEW 通过 PUBLISH_FLASH_SALE 提案；审批通过后 SCHEDULED，到 start_at 或发布执行 ACTIVE；ACTIVE→PAUSED 通过 PAUSE_FLASH_SALE；END 释放未分配锁定库存；SOLD_OUT 由 remaining_stock=0 派生不落状态 */
         FlashSaleActivity: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             store_id: string;
             name: string;
-            status: string;
+            status: components["schemas"]["FlashSaleStatus"];
             /** Format: date-time */
             start_at: string;
             /** Format: date-time */
             end_at: string;
             /** Format: uuid */
-            approval_id?: string;
+            approval_id?: string | null;
             version?: number;
             items?: components["schemas"]["FlashSaleItem"][];
             /** Format: date-time */
-            created_at?: string;
+            created_at?: string | null;
         };
+        /** @description 秒杀活动商品（D27）；发布时锁 inventory.locked；remaining_stock 到 0 记 sold_out_at；不超卖 */
         FlashSaleItem: {
             /** Format: uuid */
             id: string;
@@ -3395,39 +3397,41 @@ export interface components {
             per_user_limit: number;
             allow_coupon?: boolean;
             /** Format: date-time */
-            sold_out_at?: string;
+            sold_out_at?: string | null;
             version?: number;
         };
+        /** @description 抢购记录（D27）；PENDING_ORDER→ORDER_CREATED/FAILED，支付后 PAID，取消/超时 CANCELLED/EXPIRED；限购统计 PENDING_ORDER+ORDER_CREATED+PAID；同幂等键失败后重试不受占位阻挡 */
         FlashSaleRecord: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
-            store_id?: string;
+            store_id?: string | null;
             /** Format: uuid */
             activity_id: string;
             /** Format: uuid */
             activity_item_id: string;
             /** Format: uuid */
-            user_id?: string;
+            user_id?: string | null;
             quantity: number;
-            status: string;
+            status: components["schemas"]["FlashSaleRecordStatus"];
             /** Format: uuid */
-            order_id?: string;
+            order_id?: string | null;
             idempotency_key?: string;
         };
+        /** @description 优惠券（D27）；AMOUNT_OFF/PERCENT_OFF；累计领取口径 per_user_limit 计 UNUSED+LOCKED+USED，EXPIRED 不计；total_quantity 只能增加 */
         Coupon: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             store_id: string;
             name: string;
-            coupon_type: string;
+            coupon_type: components["schemas"]["CouponType"];
             threshold_cents?: number;
             discount_amount_cents?: number;
             discount_rate_bps?: number;
-            max_discount_cents?: number;
-            scope_type?: string;
-            scope_ids_json?: string[];
+            max_discount_cents?: number | null;
+            scope_type?: components["schemas"]["CouponScopeType"];
+            scope_ids_json?: string[] | null;
             total_quantity: number;
             claimed_quantity: number;
             per_user_limit?: number;
@@ -3439,11 +3443,12 @@ export interface components {
             use_start_at?: string;
             /** Format: date-time */
             use_end_at?: string;
-            status: string;
+            status: components["schemas"]["CouponStatus"];
             /** Format: uuid */
-            approval_id?: string;
+            approval_id?: string | null;
             version?: number;
         };
+        /** @description 用户券（D27）；UNUSED→LOCKED→USED/EXPIRED；同一订单一张券；退款券退回留 T18 联调规则（全额退款） */
         UserCoupon: {
             /** Format: uuid */
             id: string;
@@ -3454,15 +3459,15 @@ export interface components {
             /** Format: uuid */
             user_id?: string;
             claim_no?: number;
-            status: string;
+            status: components["schemas"]["UserCouponStatus"];
             /** Format: date-time */
             claimed_at?: string;
             /** Format: uuid */
-            locked_order_id?: string;
+            locked_order_id?: string | null;
             /** Format: uuid */
-            used_order_id?: string;
+            used_order_id?: string | null;
             /** Format: date-time */
-            used_at?: string;
+            used_at?: string | null;
             /** Format: date-time */
             expire_at?: string;
         };
@@ -3756,32 +3761,37 @@ export interface components {
             id?: string;
             /** Format: uuid */
             store_id: string;
-            config_type: string;
-            config_json: Record<string, never>;
+            config_type: components["schemas"]["StoreConfigType"];
+            config_json: {
+                [key: string]: unknown;
+            };
             version: number;
             /** Format: uuid */
             updated_by?: string;
             /** Format: date-time */
             updated_at?: string;
         };
+        /** @description 演示重置批次（D27）；status 只能由 Java 写；!= COMPLETED 即半重置；阶段 A 只清 shopops DEMO，阶段 B 由 Python 清理并回调 */
         ResetBatch: {
             /** Format: uuid */
             id?: string;
             batch_id: string;
             scope: string;
             store_ids_json?: string[];
-            status: string;
+            status: components["schemas"]["ResetBatchStatus"];
             /** Format: uuid */
             requested_by?: string;
             /** Format: date-time */
-            phase_a_started_at?: string;
+            phase_a_started_at?: string | null;
             /** Format: date-time */
-            phase_a_finished_at?: string;
+            phase_a_finished_at?: string | null;
             /** Format: date-time */
-            phase_b_started_at?: string;
+            phase_b_started_at?: string | null;
             /** Format: date-time */
-            phase_b_finished_at?: string;
-            error_json?: Record<string, never>;
+            phase_b_finished_at?: string | null;
+            error_json?: {
+                [key: string]: unknown;
+            } | null;
         };
         DelegationResult: {
             delegation_token: string;
@@ -4264,6 +4274,33 @@ export interface components {
             spend_cents: number;
             conversions: number;
             revenue_cents: number;
+        };
+        /** @enum {string} */
+        FlashSaleStatus: "DRAFT" | "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "SCHEDULED" | "ACTIVE" | "PAUSED" | "ENDED";
+        /** @enum {string} */
+        FlashSaleRecordStatus: "PENDING_ORDER" | "ORDER_CREATED" | "PAID" | "FAILED" | "EXPIRED" | "CANCELLED";
+        /** @enum {string} */
+        CouponType: "AMOUNT_OFF" | "PERCENT_OFF";
+        /** @enum {string} */
+        CouponScopeType: "ALL_STORE_PRODUCTS" | "PRODUCT_LIST";
+        /** @enum {string} */
+        CouponStatus: "DRAFT" | "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "ACTIVE" | "PAUSED" | "ENDED";
+        /** @enum {string} */
+        UserCouponStatus: "UNUSED" | "LOCKED" | "USED" | "EXPIRED";
+        /** @enum {string} */
+        CouponUsageStatus: "LOCKED" | "USED" | "RELEASED" | "RETURNED";
+        /** @enum {string} */
+        ResetBatchStatus: "STARTED" | "FAILED" | "AGENT_PENDING" | "COMPLETED";
+        /** @enum {string} */
+        StoreConfigType: "INVENTORY" | "AD" | "DISPLAY" | "ORDER" | "REFUND" | "ANOMALY" | "APPROVAL" | "AGENT" | "IMPORT" | "RAG" | "EVAL" | "OBSERVABILITY";
+        FlashSaleItemInput: {
+            /** Format: uuid */
+            sku_id: string;
+            sale_price_cents: number;
+            activity_stock: number;
+            per_user_limit: number;
+            /** @default false */
+            allow_coupon: boolean;
         };
     };
     responses: {
@@ -7879,6 +7916,12 @@ export interface operations {
         parameters: {
             query: {
                 store_id: string;
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header?: never;
             path?: never;
@@ -8020,7 +8063,14 @@ export interface operations {
     };
     listMallMyCoupons: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -8100,6 +8150,12 @@ export interface operations {
         parameters: {
             query: {
                 store_id: string;
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header?: never;
             path?: never;
@@ -14019,7 +14075,13 @@ export interface operations {
     listOpsFlashSales: {
         parameters: {
             query?: {
-                status?: string;
+                status?: components["schemas"]["FlashSaleStatus"];
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -14117,7 +14179,7 @@ export interface operations {
                     start_at: string;
                     /** Format: date-time */
                     end_at: string;
-                    items: Record<string, never>[];
+                    items: components["schemas"]["FlashSaleItemInput"][];
                 };
             };
         };
@@ -14290,7 +14352,7 @@ export interface operations {
                     start_at?: string;
                     /** Format: date-time */
                     end_at?: string;
-                    items?: Record<string, never>[];
+                    items?: components["schemas"]["FlashSaleItemInput"][];
                     expected_version?: number;
                 };
             };
@@ -14645,7 +14707,13 @@ export interface operations {
     listOpsCoupons: {
         parameters: {
             query?: {
-                status?: string;
+                status?: components["schemas"]["CouponStatus"];
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -14744,8 +14812,8 @@ export interface operations {
                     threshold_cents?: number;
                     discount_amount_cents?: number;
                     discount_rate_bps?: number;
-                    max_discount_cents?: number;
-                    scope_type?: string;
+                    max_discount_cents?: number | null;
+                    scope_type?: components["schemas"]["CouponScopeType"];
                     scope_ids_json?: string[];
                     total_quantity: number;
                     per_user_limit: number;
@@ -16228,7 +16296,7 @@ export interface operations {
                 "X-Store-Id": components["parameters"]["StoreIdHeader"];
             };
             path: {
-                configType: string;
+                configType: components["schemas"]["StoreConfigType"];
             };
             cookie?: never;
         };
@@ -16309,7 +16377,7 @@ export interface operations {
                 "X-Store-Id": components["parameters"]["StoreIdHeader"];
             };
             path: {
-                configType: string;
+                configType: components["schemas"]["StoreConfigType"];
             };
             cookie?: never;
         };
@@ -16390,7 +16458,14 @@ export interface operations {
     };
     listOpsStoreConfigs: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
+            };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
                 "X-Store-Id": components["parameters"]["StoreIdHeader"];
@@ -16480,7 +16555,9 @@ export interface operations {
             content: {
                 "application/json": {
                     batch_id: string;
-                    scope: string;
+                    /** @enum {string} */
+                    scope: "DEMO";
+                    /** @description 可选，仅允许 DEMO 店铺 */
                     store_ids?: string[];
                 };
             };

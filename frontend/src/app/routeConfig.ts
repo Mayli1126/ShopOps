@@ -63,9 +63,9 @@ export const routeSpecs: RouteSpec[] = [
   mallRoute('/category/:categoryId', '商品分类', '类目商品列表：按类目查询已上架商品，支持分页与创建时间排序。'),
   mallRoute('/search', '商品搜索', '商品搜索：关键词、类目、店铺筛选与分页排序，筛选状态同步 URL。'),
   mallRoute('/products/:id', '商品详情', '商品详情：展示标题/品牌/描述/卖点/图片/SKU 规格、价格与库存可售状态；下架/不存在不可购买。'),
-  mallRoute('/flash-sales', '秒杀活动', '秒杀活动列表骨架，待接入活动状态、剩余与时间。'),
-  mallRoute('/flash-sales/:activityId', '秒杀详情', '秒杀活动详情与抢购入口骨架，待接入限购与库存状态。'),
-  mallRoute('/coupons', '优惠券', '优惠券中心骨架，待接入券门槛、有效期与领取状态。'),
+  mallRoute('/flash-sales', '秒杀活动', '按 store_id 展示可参与秒杀活动（SCHEDULED/ACTIVE/PAUSED 未结束）：活动卡片、时间窗、商品/SKU、秒杀价、剩余库存与限购。'),
+  mallRoute('/flash-sales/:activityId', '秒杀详情', '秒杀活动详情与抢购入口：登录用户按限购/剩余库存校验数量，显式幂等键抢购并轮询抢购记录结果（PENDING_ORDER/ORDER_CREATED/PAID/FAILED/EXPIRED/CANCELLED）与订单链接，不伪造成功。'),
+  mallRoute('/coupons', '优惠券', '按 store_id 展示可领取 ACTIVE 优惠券（类型/门槛/优惠/有效期/剩余可领/限领），登录用户显式幂等键领取并刷新显示“我的券”。'),
 
   // Consumer
   consumerRoute('/cart', '购物车', '单店铺购物车：数量/选中/删除、失效与库存提示，金额以后端返回为准。'),
@@ -73,7 +73,7 @@ export const routeSpecs: RouteSpec[] = [
   consumerRoute('/addresses', '收货地址', '收货地址管理：本人地址列表、新增/编辑/删除/设默认与手机号校验。'),
   consumerRoute('/orders', '我的订单', '消费者本人订单列表：状态筛选、分页、未支付订单取消与后端 refund_eligible 退款入口。'),
   consumerRoute('/orders/:id', '订单详情', '订单详情：履约/金额/地址/明细、支付与退款/退货售后，支持取消、发货前改址及退款/退货物流操作。'),
-  consumerRoute('/my-coupons', '我的优惠券', '我的优惠券骨架，待接入领取与核销状态。'),
+  consumerRoute('/my-coupons', '我的优惠券', '本人优惠券分页列表：状态 UNUSED/LOCKED/USED/EXPIRED、过期时间、锁定与使用订单链接；不伪造已领/已用。'),
   consumerRoute('/notifications', '消息通知', '消费者本人通知分页列表与标记已读；仅本人 audience=USER 通知，不替代业务状态。'),
   consumerRoute('/support', '客服支持', '消费者本人客服工单列表、状态/类型展示与创建工单弹窗（order_id 可选、intent 可选、content≤5000）。'),
   consumerRoute('/support/:ticketId', '客服工单', '消费者本人客服工单详情：消息/引用展示与追加消息（≤5000，CLOSED 不可回复，幂等键）。'),
@@ -99,10 +99,10 @@ export const routeSpecs: RouteSpec[] = [
   opsRoute('/ops/ads/imports', '广告导入', '广告 CSV 上传（固定表头/multipart）、批次列表/详情/错误行、人工 apply（仅 READY、幂等键）与 reject（原因≤512）、审批确认批次跳转审批中心。', STORE_ACCESS, true, '营销与异常'),
   opsRoute('/ops/anomalies', '订单异常', '异常工单列表：status/anomaly_type/risk_level/priority/from/to 过滤与分页排序；STORE_ADMIN/OPS 可触发 scan（202 后刷新），平台管理员拒绝。', STORE_ACCESS, true, '营销与异常'),
   opsRoute('/ops/anomalies/:id', '异常详情', '异常详情：证据/计划/动作；STORE_ADMIN/OPS 可 ack/plan，带原因转人工/关闭，STORE_ADMIN/OPS/CS 可人工执行中风险动作，STORE_ADMIN/OPS 可提交 /api/ops/actions 提案跳审批中心。', STORE_ACCESS, false, '营销与异常'),
-  opsRoute('/ops/flash-sales', '秒杀管理', '秒杀活动管理骨架，待接入草稿、审批与统计数据。', OPS_READ_ACCESS, true, '营销与异常'),
-  opsRoute('/ops/flash-sales/:id', '秒杀详情', '秒杀活动详情骨架，待接入活动状态与审批操作。', OPS_READ_ACCESS, false, '营销与异常'),
-  opsRoute('/ops/coupons', '优惠券管理', '优惠券管理骨架，待接入券模板与发行状态。', OPS_READ_ACCESS, true, '营销与异常'),
-  opsRoute('/ops/coupons/:id', '优惠券详情', '优惠券详情骨架，待接入券规则与审批操作。', OPS_READ_ACCESS, false, '营销与异常'),
+  opsRoute('/ops/flash-sales', '秒杀管理', '本店秒杀活动列表：status 过滤/分页排序与创建 DRAFT 草稿；STORE_ADMIN/OPS 可编辑 DRAFT/REJECTED、提交发布/加库存 APPROVAL 提案并直接暂停/恢复/结束，CS/APPROVER 只读，平台管理员不进入。', STORE_ACCESS, true, '营销与异常'),
+  opsRoute('/ops/flash-sales/:id', '秒杀详情', '秒杀活动详情：展示 items/剩余/售罄/记录摘要与统计；按 D27 状态矩阵编辑条款、提交发布/加库存审批提案（跳审批中心）与 pause/resume/end 直接端点（REJECTED 编辑后回 DRAFT 再发布）。', STORE_ACCESS, false, '营销与异常'),
+  opsRoute('/ops/coupons', '优惠券管理', '本店优惠券列表：status 过滤/分页排序与创建 DRAFT 草稿；STORE_ADMIN/OPS 可编辑 DRAFT/REJECTED、提交发布/增发 APPROVAL 提案并直接暂停/恢复/结束，CS/APPROVER 只读，平台管理员不进入。', STORE_ACCESS, true, '营销与异常'),
+  opsRoute('/ops/coupons/:id', '优惠券详情', '优惠券详情：展示规则条款与领取/核销统计摘要；按 D27 状态矩阵编辑条款、提交发布/增发审批提案（跳审批中心）与 pause/resume/end 直接端点（REJECTED 编辑后回 DRAFT 再发布）。', STORE_ACCESS, false, '营销与异常'),
 
   // Ops approvals/audit/notifications
   opsRoute('/ops/approvals', '审批与确认', '审批/确认列表：按状态/模式/业务类型筛选与分页排序，展示后端授权返回的审批记录，不伪造审批结果。', STORE_ACCESS, true, '审批与审计'),

@@ -65,6 +65,13 @@ springdoc:
 shopops:
   cors:
     allowed-origins: ${CORS_ALLOW_ORIGINS:http://localhost,http://127.0.0.1}
+  simulator:
+    enabled: ${SIMULATOR_ENABLED:true}
+  flash-sale:
+    worker-enabled: ${FLASH_SALE_WORKER_ENABLED:true}
+    worker-interval-ms: ${FLASH_SALE_WORKER_INTERVAL_MS:500}
+    state-enabled: ${FLASH_SALE_STATE_ENABLED:true}
+    state-interval-ms: ${FLASH_SALE_STATE_INTERVAL_MS:500}
   service-token: ${SERVICE_TOKEN:change-me-service-token-replace-before-use}
   auth:
     environment: ${SHOPOPS_ENV:dev}

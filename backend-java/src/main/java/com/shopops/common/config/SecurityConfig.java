@@ -71,7 +71,9 @@ public class SecurityConfig {
                                 "/api/mall/stores",
                                 "/api/mall/categories",
                                 "/api/mall/products",
-                                "/api/mall/products/*")
+                                "/api/mall/products/*",
+                                "/api/mall/flash-sales",
+                                "/api/mall/coupons")
                         .permitAll()
                         .requestMatchers(
                                 "/api/auth/register",
@@ -95,7 +97,10 @@ public class SecurityConfig {
                                 "/api/mall/support",
                                 "/api/mall/support/**",
                                 "/api/mall/notifications",
-                                "/api/mall/notifications/**")
+                                "/api/mall/notifications/**",
+                                "/api/mall/flash-sales/**",
+                                "/api/mall/coupons/**",
+                                "/api/mall/my-coupons")
                         .authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/callbacks/payments/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/callbacks/logistics/**").permitAll()

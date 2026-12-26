@@ -342,14 +342,14 @@ export function ProductDetailPage() {
       <Card title="活动入口">
         <Space wrap>
           <Link to="/flash-sales">
-            <Button>秒杀活动入口（待 T15 接入）</Button>
+            <Button>查看秒杀活动</Button>
           </Link>
           <Link to="/coupons">
-            <Button>优惠券入口（待 T18 接入）</Button>
+            <Button>查看优惠券</Button>
           </Link>
         </Space>
         <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
-          秒杀与优惠券暂不展示商品级活动数据，避免伪造活动或优惠信息。
+          商品级秒杀与优惠以后端活动页返回为准，不在本页伪造活动或优惠信息。
         </Typography.Paragraph>
       </Card>
     </Space>

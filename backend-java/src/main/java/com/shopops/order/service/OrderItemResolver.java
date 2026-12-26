@@ -7,10 +7,14 @@ import com.shopops.common.error.ErrorCode;
 import com.shopops.order.repository.CartRepository;
 import com.shopops.order.repository.OrderRows.CartItemJoinRow;
 import com.shopops.order.repository.OrderRows.CartRow;
+import com.shopops.promotion.repository.FlashSaleRepository;
+import com.shopops.promotion.repository.PromotionRows.FlashItemRow;
 import com.shopops.store.repository.StoreRepository;
 import com.shopops.store.repository.StoreRow;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -28,12 +32,15 @@ public class OrderItemResolver {
     private final CartRepository cartRepository;
     private final StoreRepository storeRepository;
     private final ProductJsonSupport jsonSupport;
+    private final FlashSaleRepository flashSaleRepository;
 
     public OrderItemResolver(CartRepository cartRepository, StoreRepository storeRepository,
-                             ProductJsonSupport jsonSupport) {
+                             ProductJsonSupport jsonSupport,
+                             FlashSaleRepository flashSaleRepository) {
         this.cartRepository = cartRepository;
         this.storeRepository = storeRepository;
         this.jsonSupport = jsonSupport;
+        this.flashSaleRepository = flashSaleRepository;
     }
 
     public StoreRow requireBrowsableStore(String storeId) {
@@ -91,6 +98,7 @@ public class OrderItemResolver {
             }
         }
         List<ResolvedLine> result = new ArrayList<>();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         for (CartItemJoinRow row : rows) {
             if (!storeId.equals(row.storeId())) {
                 throw new ApiException(ErrorCode.MIXED_STORE_CART, "购物车项不属于指定店铺",
@@ -106,15 +114,20 @@ public class OrderItemResolver {
                 throw cartItemInvalid("SKU 不可用");
             }
             long available = OrderValidation.available(row.onHand(), row.reserved(), row.locked());
-            if (available < row.quantity()) {
+            FlashItemRow flashItem = flashSaleRepository.findActiveItemForSku(storeId,
+                    row.skuId(), now).orElse(null);
+            long flashAvailable = flashItem == null ? 0L : flashItem.remainingStock();
+            if (available + flashAvailable < row.quantity()) {
                 throw new ApiException(ErrorCode.INVENTORY_INSUFFICIENT, "可用库存不足",
-                        Map.of("sku_id", row.skuId(), "available", available,
+                        Map.of("sku_id", row.skuId(), "available", available + flashAvailable,
                                 "requested", row.quantity()));
             }
             if (row.unitPriceCents() == null) {
                 throw cartItemInvalid("SKU 价格缺失");
             }
             JsonNode specJson = jsonSupport.readObject(row.specJson());
+            long effectivePrice = flashItem == null ? row.unitPriceCents()
+                    : flashItem.salePriceCents();
             result.add(new ResolvedLine(
                     row.id(),
                     row.productId(),
@@ -123,11 +136,15 @@ public class OrderItemResolver {
                     specJson,
                     row.specJson(),
                     OrderValidation.firstImageUrl(jsonSupport, row.imagesJson()),
-                    row.unitPriceCents(),
+                    effectivePrice,
                     row.quantity(),
-                    row.unitPriceCents() * row.quantity(),
-                    available,
-                    row.productStatus()));
+                    effectivePrice * row.quantity(),
+                    available + flashAvailable,
+                    row.productStatus(),
+                    flashItem == null ? null : flashItem.activityId(),
+                    flashItem == null || flashItem.allowCoupon(),
+                    flashItem == null ? null : flashItem.id(),
+                    null));
         }
         return result;
     }
@@ -139,6 +156,8 @@ public class OrderItemResolver {
     public record ResolvedLine(String cartItemId, String productId, String skuId, String title,
                                JsonNode specJson, String rawSpecJson, String imageUrl,
                                long unitPriceCents, int quantity, long lineAmountCents,
-                               long available, String productStatus) {
+                               long available, String productStatus, String activityId,
+                               boolean allowCoupon, String flashActivityItemId,
+                               String flashSaleRecordId) {
     }
 }
