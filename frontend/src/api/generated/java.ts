@@ -705,7 +705,7 @@ export interface paths {
         };
         /**
          * 本人通知列表
-         * @description 本人通知列表
+         * @description 本人通知列表（D26）：仅 audience=USER 且 user_id=当前用户；分页/sort(created_at)
          */
         get: operations["listMallNotifications"];
         put?: never;
@@ -727,7 +727,7 @@ export interface paths {
         put?: never;
         /**
          * 标记本人通知已读
-         * @description 标记本人通知已读
+         * @description 标记本人通知已读（D26）：仅 audience=USER 且 user_id=本人；幂等写 read_at/status=READ
          */
         post: operations["readMallNotification"];
         delete?: never;
@@ -885,13 +885,13 @@ export interface paths {
         };
         /**
          * 我的工单
-         * @description 我的工单
+         * @description 我的工单（D26）：仅本人；分页/sort(created_at)
          */
         get: operations["listMallSupportTickets"];
         put?: never;
         /**
          * 创建客服工单
-         * @description 创建客服工单
+         * @description 创建客服工单（D26）：登录用户本人；order_id 可选且必须属于本人；intent 可选 enum；content trim 必填≤5000；创建 SupportTicket(OPEN)+USER message(SENT)+审计，返回 201 SupportTicket
          */
         post: operations["createMallSupportTicket"];
         delete?: never;
@@ -909,7 +909,7 @@ export interface paths {
         };
         /**
          * 工单详情/消息/引用
-         * @description 工单详情/消息/引用
+         * @description 工单详情/消息/引用（D26）：仅本人；他人/不存在 404
          */
         get: operations["getMallSupportTicket"];
         put?: never;
@@ -931,7 +931,7 @@ export interface paths {
         put?: never;
         /**
          * 追加用户消息
-         * @description 追加用户消息
+         * @description 追加用户消息（D26）：本人 + Idempotency-Key；仅工单非 CLOSED；content trim 必填≤5000；插入 USER message SENT，工单→OPEN/PROCESSING?（保留/进入 OPEN），写审计；同 key 重放首次 SupportMessage
          */
         post: operations["appendMallSupportTicketMessage"];
         delete?: never;
@@ -1477,13 +1477,13 @@ export interface paths {
         };
         /**
          * 广告活动列表
-         * @description 广告活动列表
+         * @description 广告活动列表（D26）：active 店铺成员只读；status/product_id 过滤；分页/sort(created_at)
          */
         get: operations["listOpsAdCampaigns"];
         put?: never;
         /**
          * 创建广告活动草稿
-         * @description 创建广告活动草稿
+         * @description 创建广告活动草稿（D26）：STORE_ADMIN/OPS；product_id 属于本店；start_at 必填；budget_cents>=0；target_roas 可选>=0；创建 DRAFT，状态 ACTIVE/PAUSED 变更与预算调整必须经审批动作（PAUSE_AD_CAMPAIGN/UPDATE_AD_CAMPAIGN_BUDGET/RESUME_AD_CAMPAIGN），返回 201 AdCampaign+审计
          */
         post: operations["createOpsAdCampaign"];
         delete?: never;
@@ -1501,7 +1501,7 @@ export interface paths {
         };
         /**
          * 活动详情/指标/异常
-         * @description 活动详情/指标/异常
+         * @description 广告活动详情/指标/异常（D26）：仅当前店铺；返回 AdCampaign 及关联摘要/异常（不存在/跨店按 D16 处理）
          */
         get: operations["getOpsAdCampaign"];
         put?: never;
@@ -1521,7 +1521,7 @@ export interface paths {
         };
         /**
          * 广告指标按日期/活动/商品聚合
-         * @description 广告指标按日期/活动/商品聚合
+         * @description 广告指标按日期/活动/商品聚合（D26）：from/to/campaign_id/product_id/metrics；返回 AdMetrics{items,summary}；CTR/CPC/CVR/ROAS 分母为 0 返回 null 并标记；不伪造归因/不与订单 GMV 对账
          */
         get: operations["queryOpsAdPerformance"];
         put?: never;
@@ -1541,7 +1541,7 @@ export interface paths {
         };
         /**
          * 确定性广告异常发现
-         * @description 确定性广告异常发现
+         * @description 确定性广告异常发现（D26）：按 §5.6 规则 NO_CONVERSION_SPEND/LOW_ROAS/CTR_DROP/CPC_SPIKE/OUT_OF_STOCK_AD 计算证据并保存 ad_anomaly_findings；样本不足不触发；active_key 未关闭去重；分页/sort(created_at)
          */
         get: operations["listOpsAdAnomalies"];
         put?: never;
@@ -1561,13 +1561,13 @@ export interface paths {
         };
         /**
          * 广告导入批次列表
-         * @description 广告导入批次列表
+         * @description 广告导入批次列表（D26）：分页/sort(created_at)；status 过滤；active 店铺成员只读
          */
         get: operations["listOpsAdImports"];
         put?: never;
         /**
          * 上传广告 CSV（校验并创建批次，不应用）
-         * @description 上传广告 CSV（校验并创建批次，不应用）
+         * @description 上传广告 CSV（D26）：STORE_ADMIN/OPS + X-Store-Id + Idempotency-Key；multipart file+import_mode；UTF-8 表头 campaign_id,stat_date,impressions,clicks,spend_cents,conversions,revenue_cents；非负整数、clicks<=impressions、活动归属本店；任一行无效整批 REJECTED（201 返回批次+错误行）；通过为 READY；同一 file_sha256+import_mode 重传返回已有批次；不应用数据
          */
         post: operations["uploadOpsAdImport"];
         delete?: never;
@@ -1585,7 +1585,7 @@ export interface paths {
         };
         /**
          * 导入批次状态/错误行
-         * @description 导入批次状态/错误行
+         * @description 导入批次状态/错误行（D26）：仅当前店铺；返回 AdImportBatch（含 errors）
          */
         get: operations["getOpsAdImport"];
         put?: never;
@@ -1607,7 +1607,7 @@ export interface paths {
         put?: never;
         /**
          * 人工直接应用导入批次
-         * @description 人工直接应用导入批次
+         * @description 人工直接应用导入批次（D26）：STORE_ADMIN/OPS + Idempotency-Key；仅 READY；按 import_mode（REJECT_DUPLICATE 遇重复整批拒绝/OVERWRITE 覆盖并记录 before-after 审计/APPEND_NEW_ONLY 跳过已有行）写入 ad_metrics_daily；成功 APPLIED+applied/skipped/error/finished_at+审计；同 key 重放首次批次；Agent 走 IMPORT_ADS_CSV 确认动作
          */
         post: operations["applyOpsAdImport"];
         delete?: never;
@@ -1627,7 +1627,7 @@ export interface paths {
         put?: never;
         /**
          * 拒绝导入批次
-         * @description 拒绝导入批次
+         * @description 拒绝导入批次（D26）：STORE_ADMIN/OPS；reason trim 必填≤512；仅 READY/CONFIRM_PENDING→REJECTED+finished_at+审计；其他状态 409
          */
         post: operations["rejectOpsAdImport"];
         delete?: never;
@@ -1647,7 +1647,7 @@ export interface paths {
         put?: never;
         /**
          * 人工恢复暂停的广告活动（中风险直接视为确认）
-         * @description 人工恢复暂停的广告活动（中风险直接视为确认）
+         * @description 人工恢复暂停的广告活动（D26）：STORE_ADMIN/OPS；仅 PAUSED→ACTIVE（不自动增加预算），写审计；不修改预算；Agent 走 RESUME_AD_CAMPAIGN 确认动作
          */
         post: operations["resumeOpsAdCampaign"];
         delete?: never;
@@ -1665,12 +1665,12 @@ export interface paths {
         };
         /**
          * 查看目标 ROAS 判定阈值配置
-         * @description 查看目标 ROAS 判定阈值配置
+         * @description 查看目标 ROAS 判定阈值（D26）：返回 {campaign_id,target_roas,effective_target_roas,source,version,updated_at}；活动未配置用 store 默认 ad_default_target_roas；阈值不进审批
          */
         get: operations["getOpsAdCampaignTarget"];
         /**
          * 调整目标 ROAS（直接写+审计+版本递增，不进闸门）
-         * @description 调整目标 ROAS（直接写+审计+版本递增，不进闸门）
+         * @description 调整目标 ROAS（D26）：STORE_ADMIN/OPS；直接写+审计+版本递增（不进审批/不进 Action Registry）；target_roas>=0；返回更新后的阈值对象；已生成 anomaly findings 保留当时证据
          */
         put: operations["updateOpsAdCampaignTarget"];
         post?: never;
@@ -1689,7 +1689,7 @@ export interface paths {
         };
         /**
          * 工单列表
-         * @description 工单列表
+         * @description 工单列表（D26）：active 店铺成员只读（STORE_ADMIN/OPS/CS/APPROVER）；status/priority/intent 过滤；分页/sort(created_at)
          */
         get: operations["listOpsSupportTickets"];
         put?: never;
@@ -1709,7 +1709,7 @@ export interface paths {
         };
         /**
          * 工单/消息/引用/运行关联
-         * @description 工单/消息/引用/运行关联
+         * @description 工单详情/消息/引用/运行关联（D26）：仅当前店铺；返回 SupportTicket+messages+citations；不泄露跨店/无关用户工单
          */
         get: operations["getOpsSupportTicket"];
         put?: never;
@@ -1731,7 +1731,7 @@ export interface paths {
         put?: never;
         /**
          * 人工发送消息（直接，视为确认）
-         * @description 人工发送消息（直接，视为确认）
+         * @description 人工发送消息（D26）：STORE_ADMIN/OPS/CS + Idempotency-Key；仅工单可回复（非 CLOSED）；插入 STAFF message SENT，工单→WAITING_USER，写审计；content trim 必填≤5000；同 key 重放首次 SupportMessage
          */
         post: operations["sendOpsSupportMessage"];
         delete?: never;
@@ -1751,7 +1751,7 @@ export interface paths {
         put?: never;
         /**
          * 分配/转交工单
-         * @description 分配/转交工单
+         * @description 分配/转交工单（D26）：STORE_ADMIN/OPS/CS；assignee_id 必须是本店 active 成员；更新 assignee_id，写审计；返回 SupportTicket
          */
         post: operations["assignOpsSupportTicket"];
         delete?: never;
@@ -1771,7 +1771,7 @@ export interface paths {
         put?: never;
         /**
          * 转人工/接管
-         * @description 转人工/接管
+         * @description 转人工/接管（D26）：STORE_ADMIN/OPS/CS；reason trim 必填≤512；工单→MANUAL（不可从 CLOSED 转），写审计/历史；返回 SupportTicket
          */
         post: operations["transferOpsSupportTicket"];
         delete?: never;
@@ -1791,7 +1791,7 @@ export interface paths {
         put?: never;
         /**
          * 解决工单
-         * @description 解决工单
+         * @description 解决工单（D26）：STORE_ADMIN/OPS/CS/APPROVER；reason 可选≤512；仅 OPEN/PROCESSING/WAITING_USER/MANUAL→RESOLVED（CLOSED/RESOLVED 幂等返回），写审计
          */
         post: operations["resolveOpsSupportTicket"];
         delete?: never;
@@ -1811,7 +1811,7 @@ export interface paths {
         put?: never;
         /**
          * 关闭工单
-         * @description 关闭工单
+         * @description 关闭工单（D26）：STORE_ADMIN/OPS/CS/APPROVER；reason trim 必填≤512；OPEN/PROCESSING/WAITING_USER/MANUAL/RESOLVED→CLOSED，置 closed_at，写审计；CLOSED 幂等返回
          */
         post: operations["closeOpsSupportTicket"];
         delete?: never;
@@ -1829,7 +1829,7 @@ export interface paths {
         };
         /**
          * 本店内部通知
-         * @description 本店内部通知
+         * @description 本店内部通知列表（D26）：active 店铺成员只读；仅 audience=STORE_OPS 且当前店铺；分页/sort(created_at)
          */
         get: operations["listOpsNotifications"];
         put?: never;
@@ -1851,7 +1851,7 @@ export interface paths {
         put?: never;
         /**
          * 标记已读
-         * @description 标记已读
+         * @description 标记本店内部通知已读（D26）：active 店铺成员；仅 STORE_OPS 且当前店铺；幂等写 read_at/status=READ
          */
         post: operations["readOpsNotification"];
         delete?: never;
@@ -1871,7 +1871,7 @@ export interface paths {
         put?: never;
         /**
          * 触发本店异常扫描（幂等）
-         * @description 触发本店异常扫描（幂等）
+         * @description 触发本店异常扫描（D26）：STORE_ADMIN/OPS；body scope 可选（ORDER/PRODUCT/STORE 或省略全量）；按 §5.7 计算六类 LATE_SHIPMENT/LOGISTICS_STALLED/REFUND_SURGE/AMOUNT_MISMATCH/STATE_INCONSISTENCY/PAYMENT_EXCEPTION，写入/更新 anomaly_tickets（active_key 未关闭去重）与证据，写审计；返回 202 OperationAccepted（id/status）；扫描幂等、不伪造数据
          */
         post: operations["scanOpsOrderAnomalies"];
         delete?: never;
@@ -1889,7 +1889,7 @@ export interface paths {
         };
         /**
          * 异常工单列表
-         * @description 异常工单列表
+         * @description 异常工单列表（D26）：active 店铺成员只读（写操作按 §8.4.6）；按 from/to/status/anomaly_type/risk_level/priority 过滤；分页/sort(created_at)
          */
         get: operations["listOpsOrderAnomalies"];
         put?: never;
@@ -1909,7 +1909,7 @@ export interface paths {
         };
         /**
          * 异常工单/证据/计划/动作
-         * @description 异常工单/证据/计划/动作
+         * @description 异常工单详情/证据/计划/动作（D26）：active 店铺成员只读；仅当前店铺；返回 AnomalyTicket+actions+plan
          */
         get: operations["getOpsOrderAnomaly"];
         put?: never;
@@ -1931,7 +1931,7 @@ export interface paths {
         put?: never;
         /**
          * 确认/接单
-         * @description 确认/接单
+         * @description 确认/接单异常（D26）：STORE_ADMIN/OPS；仅 OPEN→ANALYZING（ANALYZING 幂等返回），写审计；返回 AnomalyTicket；CLOSED/终态 409
          */
         post: operations["ackOpsOrderAnomaly"];
         delete?: never;
@@ -1951,7 +1951,7 @@ export interface paths {
         put?: never;
         /**
          * 转人工
-         * @description 转人工
+         * @description 转人工（D26）：STORE_ADMIN/OPS/APPROVER；reason trim 必填≤512；非 CLOSED 工单→MANUAL，写审计；返回 AnomalyTicket
          */
         post: operations["takeoverOpsOrderAnomaly"];
         delete?: never;
@@ -1971,7 +1971,7 @@ export interface paths {
         put?: never;
         /**
          * 关闭异常并写原因
-         * @description 关闭异常并写原因
+         * @description 关闭异常（D26）：STORE_ADMIN/OPS/APPROVER；reason trim 必填≤512；必须已存在验证结果/已执行动作或人工关闭原因（人工原因可关闭）；置 CLOSED/closed_at/close_reason 并释放 active_key；写审计；CLOSED 幂等返回；返回 AnomalyTicket
          */
         post: operations["closeOpsOrderAnomaly"];
         delete?: never;
@@ -1991,7 +1991,7 @@ export interface paths {
         put?: never;
         /**
          * 人工执行中风险动作（直接视为确认）
-         * @description 人工执行中风险动作（直接视为确认）
+         * @description 人工执行中风险异常动作（D26）：STORE_ADMIN/OPS/CS（按 D16/Action Registry 角色）；body action_type ∈ EXPEDITE_WAREHOUSE/CONTACT_CUSTOMER/MARK_ORDER_RISK + params（按 Action Registry 参数校验）；人类显式调用视为确认，直接执行并写 anomaly_actions(EXECUTED)+结果/审计；不绕过业务版本校验；Agent 发起走 /api/ops/actions 确认动作；返回 AnomalyAction
          */
         post: operations["executeOpsOrderAnomalyAction"];
         delete?: never;
@@ -2011,7 +2011,7 @@ export interface paths {
         put?: never;
         /**
          * 保存/更新异常计划（只保存，不执行）
-         * @description 保存/更新异常计划（只保存，不执行）
+         * @description 保存/更新异常计划（D26）：STORE_ADMIN/OPS；仅保存 plan_json，不执行动作；非 CLOSED；写审计/版本影响；返回 AnomalyTicket
          */
         post: operations["saveOpsOrderAnomalyPlan"];
         delete?: never;
@@ -2425,7 +2425,7 @@ export interface paths {
         };
         /**
          * 审计查询
-         * @description 审计查询
+         * @description 审计查询（D26）：active 店铺成员只读；仅当前店铺；按 biz_type/biz_id/action/actor_type/actor_id/trace_id/from/to 过滤；分页/sort(created_at)；敏感字段脱敏
          */
         get: operations["listOpsAuditLogs"];
         put?: never;
@@ -3466,6 +3466,7 @@ export interface components {
             /** Format: date-time */
             expire_at?: string;
         };
+        /** @description 广告活动（D26）；DRAFT→ACTIVE 通过审批发布/人工激活，ACTIVE→PAUSED 通过 PAUSE_AD_CAMPAIGN，PAUSED→ACTIVE 通过 RESUME_AD_CAMPAIGN；预算仅通过 UPDATE_AD_CAMPAIGN_BUDGET 修改 */
         AdCampaign: {
             /** Format: uuid */
             id: string;
@@ -3474,22 +3475,26 @@ export interface components {
             /** Format: uuid */
             product_id?: string;
             name: string;
-            status: string;
+            status: components["schemas"]["AdCampaignStatus"];
             budget_cents: number;
-            target_roas?: number;
+            target_roas?: number | null;
             /** Format: date-time */
-            start_at?: string;
+            start_at?: string | null;
             /** Format: date-time */
-            end_at?: string;
+            end_at?: string | null;
             /** Format: uuid */
-            approval_id?: string;
+            approval_id?: string | null;
             version?: number;
         };
+        /** @description 广告指标（D26）：按日期/活动/商品聚合；模拟平台上报口径，不与内部订单 GMV 对账 */
         AdMetrics: {
-            items: Record<string, never>[];
-            /** @description 按公式计算的 CTR/CPC/CVR/ROAS 聚合结果；分母为 0 返回 null 并标记 */
-            summary: Record<string, never>;
+            items: components["schemas"]["AdMetricItem"][];
+            /** @description 聚合指标：impressions/clicks/spend_cents/conversions/revenue_cents 与 CTR/CPC/CVR/ROAS；分母为 0 时返回 null 并标记 NO_IMPRESSIONS/NO_CLICKS/NO_SPEND */
+            summary: {
+                [key: string]: unknown;
+            };
         };
+        /** @description 广告异常发现（D26）：需包含异常类型/活动/商品/日期/当前值/基线值/阈值/样本量/计算时间/配置版本；active_key 未关闭去重 */
         AdAnomalyFinding: {
             /** Format: uuid */
             id: string;
@@ -3497,13 +3502,16 @@ export interface components {
             store_id?: string;
             /** Format: uuid */
             campaign_id: string;
-            anomaly_type: string;
+            anomaly_type: components["schemas"]["AdAnomalyType"];
             /** Format: date */
             stat_date?: string;
-            severity: string;
-            evidence_json?: Record<string, never>;
-            status: string;
+            severity: components["schemas"]["Severity"];
+            evidence_json?: {
+                [key: string]: unknown;
+            };
+            status: components["schemas"]["FindingStatus"];
         };
+        /** @description 广告 CSV 导入批次（D26）：CSV 表头 campaign_id,stat_date,impressions,clicks,spend_cents,conversions,revenue_cents；任一行无效整批拒绝；同 file_sha256+import_mode 返回已有批次 */
         AdImportBatch: {
             /** Format: uuid */
             id: string;
@@ -3511,18 +3519,25 @@ export interface components {
             store_id: string;
             file_name?: string;
             file_sha256: string;
-            import_mode: string;
-            status: string;
+            import_mode: components["schemas"]["AdImportMode"];
+            status: components["schemas"]["AdImportStatus"];
             total_rows?: number;
             applied_rows?: number;
             skipped_rows?: number;
             error_rows?: number;
-            errors?: Record<string, never>[];
+            errors?: ({
+                row_no?: number;
+                error_code?: string;
+                message?: string;
+            } & {
+                [key: string]: unknown;
+            })[];
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
-            finished_at?: string;
+            finished_at?: string | null;
         };
+        /** @description 客服工单（D26）；状态 OPEN/PROCESSING/WAITING_USER/MANUAL/RESOLVED/CLOSED；消息/引用/运行关联 */
         SupportTicket: {
             /** Format: uuid */
             id: string;
@@ -3531,17 +3546,17 @@ export interface components {
             /** Format: uuid */
             user_id: string;
             /** Format: uuid */
-            order_id?: string;
-            intent?: string;
-            priority?: string;
-            status: string;
+            order_id?: string | null;
+            intent?: components["schemas"]["SupportIntent"] | null;
+            priority?: components["schemas"]["SupportPriority"] | null;
+            status: components["schemas"]["SupportTicketStatus"];
             /** Format: uuid */
-            assignee_id?: string;
+            assignee_id?: string | null;
             channel?: string;
             /** Format: uuid */
-            last_agent_run_id?: string;
+            last_agent_run_id?: string | null;
             /** Format: date-time */
-            closed_at?: string;
+            closed_at?: string | null;
             messages?: components["schemas"]["SupportMessage"][];
             version?: number;
         };
@@ -3550,61 +3565,73 @@ export interface components {
             id: string;
             /** Format: uuid */
             ticket_id: string;
-            sender_type: string;
+            sender_type: components["schemas"]["SupportSenderType"];
             /** Format: uuid */
-            sender_id?: string;
+            sender_id?: string | null;
             content: string;
-            citations_json?: Record<string, never>[];
-            status: string;
+            citations_json?: {
+                [key: string]: unknown;
+            }[] | null;
+            status: components["schemas"]["SupportMessageStatus"];
             /** Format: uuid */
-            run_id?: string;
+            run_id?: string | null;
             /** Format: date-time */
-            sent_at?: string;
+            sent_at?: string | null;
         };
+        /** @description 通知记录（D26）；audience USER 时 user_id 必须存在，STORE_OPS 时 user_id 为空；通知不替代业务状态 */
         Notification: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             store_id: string;
             /** Format: uuid */
-            user_id?: string;
-            audience: string;
+            user_id?: string | null;
+            audience: components["schemas"]["NotificationAudience"];
             notification_type: string;
             title: string;
             content: string;
-            payload_json?: Record<string, never>;
-            status: string;
+            payload_json?: {
+                [key: string]: unknown;
+            } | null;
+            status: components["schemas"]["NotificationStatus"];
             /** Format: date-time */
-            read_at?: string;
+            read_at?: string | null;
             /** Format: date-time */
             created_at?: string;
         };
+        /** @description 异常工单（D26）：按 store+anomaly_type+scope_type+scope_id 未关闭去重；证据/计划/动作；六类检测规则见 §5.7 */
         AnomalyTicket: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             store_id: string;
-            anomaly_type: string;
+            anomaly_type: components["schemas"]["AnomalyType"];
             scope_type: string;
             /** Format: uuid */
             scope_id: string;
             /** Format: uuid */
-            order_id?: string;
-            risk_level: string;
-            priority: string;
-            status: string;
-            evidence_json?: Record<string, never>;
-            plan_json?: Record<string, never>;
+            order_id?: string | null;
+            risk_level: components["schemas"]["Severity"];
+            /** @enum {string} */
+            priority: "P1" | "P2" | "P3";
+            status: components["schemas"]["AnomalyTicketStatus"];
+            evidence_json?: {
+                [key: string]: unknown;
+            };
+            plan_json?: {
+                [key: string]: unknown;
+            } | null;
             /** Format: date-time */
             first_detected_at?: string;
             /** Format: date-time */
             last_detected_at?: string;
             /** Format: date-time */
-            closed_at?: string;
-            close_reason?: string;
+            closed_at?: string | null;
+            close_reason?: string | null;
             version?: number;
             actions?: components["schemas"]["AnomalyAction"][];
         };
+        /** @description 异常动作记录（D26）：中风险动作提案/执行；MANUAL_TAKEOVER 为直接动作码不进审批 */
         AnomalyAction: {
             /** Format: uuid */
             id: string;
@@ -3612,14 +3639,17 @@ export interface components {
             ticket_id: string;
             /** Format: uuid */
             store_id?: string;
-            action_type: string;
+            /** @enum {string} */
+            action_type: "EXPEDITE_WAREHOUSE" | "CONTACT_CUSTOMER" | "MARK_ORDER_RISK" | "MANUAL_TAKEOVER";
             params_json?: Record<string, never>;
-            status: string;
+            status: components["schemas"]["AnomalyActionStatus"];
             /** Format: uuid */
-            approval_id?: string;
-            result_json?: Record<string, never>;
+            approval_id?: string | null;
+            result_json?: {
+                [key: string]: unknown;
+            } | null;
             /** Format: date-time */
-            executed_at?: string;
+            executed_at?: string | null;
         };
         /** @description 审批/确认单；params_json/evidence_json/execution_result_json/summary/comment 为服务端脱敏后的只读响应；事件通过 GET /api/ops/approvals/{id}/events 获取 */
         ApprovalRequest: {
@@ -4193,6 +4223,47 @@ export interface components {
             cost_cents: number;
             /** @default true */
             active: boolean;
+        };
+        /** @enum {string} */
+        AdCampaignStatus: "DRAFT" | "ACTIVE" | "PAUSED" | "ENDED";
+        /** @enum {string} */
+        AdImportMode: "REJECT_DUPLICATE" | "OVERWRITE" | "APPEND_NEW_ONLY";
+        /** @enum {string} */
+        AdImportStatus: "UPLOADED" | "VALIDATING" | "READY" | "CONFIRM_PENDING" | "APPLIED" | "REJECTED" | "FAILED";
+        /** @enum {string} */
+        AdAnomalyType: "NO_CONVERSION_SPEND" | "LOW_ROAS" | "CTR_DROP" | "CPC_SPIKE" | "OUT_OF_STOCK_AD";
+        /** @enum {string} */
+        FindingStatus: "OPEN" | "ACKNOWLEDGED" | "CLOSED";
+        /** @enum {string} */
+        SupportTicketStatus: "OPEN" | "PROCESSING" | "WAITING_USER" | "MANUAL" | "RESOLVED" | "CLOSED";
+        /** @enum {string} */
+        SupportIntent: "ORDER_STATUS" | "LOGISTICS" | "PRODUCT_INFO" | "INVENTORY" | "REFUND_RETURN" | "MODIFY_ADDRESS" | "COMPLAINT" | "URGENT" | "HUMAN";
+        /** @enum {string} */
+        SupportPriority: "P1" | "P2" | "P3";
+        /** @enum {string} */
+        SupportSenderType: "USER" | "AGENT" | "STAFF" | "SYSTEM";
+        /** @enum {string} */
+        SupportMessageStatus: "DRAFT" | "SENT";
+        /** @enum {string} */
+        NotificationAudience: "USER" | "STORE_OPS";
+        /** @enum {string} */
+        NotificationStatus: "CREATED" | "SENT" | "READ" | "FAILED";
+        /** @enum {string} */
+        AnomalyType: "LATE_SHIPMENT" | "LOGISTICS_STALLED" | "REFUND_SURGE" | "AMOUNT_MISMATCH" | "STATE_INCONSISTENCY" | "PAYMENT_EXCEPTION";
+        /** @enum {string} */
+        AnomalyTicketStatus: "OPEN" | "ANALYZING" | "PENDING_APPROVAL" | "PENDING_CONFIRMATION" | "EXECUTING" | "VERIFYING" | "CLOSED" | "REJECTED" | "FAILED" | "REPLAN" | "MANUAL";
+        /** @enum {string} */
+        AnomalyActionStatus: "REQUESTED" | "WAITING" | "EXECUTED" | "FAILED" | "REJECTED" | "CANCELLED";
+        AdMetricItem: {
+            /** Format: uuid */
+            campaign_id: string;
+            /** Format: date */
+            stat_date: string;
+            impressions: number;
+            clicks: number;
+            spend_cents: number;
+            conversions: number;
+            revenue_cents: number;
         };
     };
     responses: {
@@ -7642,7 +7713,15 @@ export interface operations {
     };
     listMallNotifications: {
         parameters: {
-            query?: never;
+            query?: {
+                status?: components["schemas"]["NotificationStatus"];
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -8343,7 +8422,14 @@ export interface operations {
     };
     listMallSupportTickets: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -8431,7 +8517,7 @@ export interface operations {
                 "application/json": {
                     /** Format: uuid */
                     order_id?: string;
-                    intent?: string;
+                    intent?: components["schemas"]["SupportIntent"] | null;
                     content: string;
                 };
             };
@@ -11220,8 +11306,14 @@ export interface operations {
     listOpsAdCampaigns: {
         parameters: {
             query?: {
-                status?: string;
+                status?: components["schemas"]["AdCampaignStatus"];
                 product_id?: string;
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -11318,11 +11410,11 @@ export interface operations {
                     product_id: string;
                     name: string;
                     budget_cents: number;
-                    target_roas?: number;
+                    target_roas?: number | null;
                     /** Format: date-time */
-                    start_at?: string;
+                    start_at: string;
                     /** Format: date-time */
-                    end_at?: string;
+                    end_at?: string | null;
                 };
             };
         };
@@ -11565,13 +11657,15 @@ export interface operations {
     listOpsAdAnomalies: {
         parameters: {
             query?: {
-                /** @description 日期范围起（ISO 8601，闭区间；最长 366 天） */
-                from?: components["parameters"]["From"];
-                /** @description 日期范围止（ISO 8601，闭区间；最长 366 天） */
-                to?: components["parameters"]["To"];
                 campaign_id?: string;
-                status?: string;
-                anomaly_type?: string;
+                status?: components["schemas"]["FindingStatus"];
+                anomaly_type?: components["schemas"]["AdAnomalyType"];
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -11654,7 +11748,13 @@ export interface operations {
     listOpsAdImports: {
         parameters: {
             query?: {
-                status?: string;
+                status?: components["schemas"]["AdImportStatus"];
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -12381,9 +12481,15 @@ export interface operations {
     listOpsSupportTickets: {
         parameters: {
             query?: {
-                status?: string;
-                priority?: string;
-                intent?: string;
+                status?: components["schemas"]["SupportTicketStatus"];
+                priority?: components["schemas"]["SupportPriority"];
+                intent?: components["schemas"]["SupportIntent"];
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -12938,7 +13044,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    reason?: string;
+                    reason: string;
                 };
             };
         };
@@ -13022,7 +13128,13 @@ export interface operations {
     listOpsNotifications: {
         parameters: {
             query?: {
-                status?: string;
+                status?: components["schemas"]["NotificationStatus"];
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -13196,7 +13308,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    scope?: string;
+                    /** @enum {string} */
+                    scope?: "ORDER" | "PRODUCT" | "STORE";
                 };
             };
         };
@@ -13275,10 +13388,16 @@ export interface operations {
                 from?: components["parameters"]["From"];
                 /** @description 日期范围止（ISO 8601，闭区间；最长 366 天） */
                 to?: components["parameters"]["To"];
-                status?: string;
-                anomaly_type?: string;
-                risk_level?: string;
-                priority?: string;
+                status?: components["schemas"]["AnomalyTicketStatus"];
+                anomaly_type?: components["schemas"]["AnomalyType"];
+                risk_level?: components["schemas"]["Severity"];
+                priority?: "P1" | "P2" | "P3";
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -16006,16 +16125,22 @@ export interface operations {
     listOpsAuditLogs: {
         parameters: {
             query?: {
-                /** @description 日期范围起（ISO 8601，闭区间；最长 366 天） */
-                from?: components["parameters"]["From"];
-                /** @description 日期范围止（ISO 8601，闭区间；最长 366 天） */
-                to?: components["parameters"]["To"];
                 biz_type?: string;
                 biz_id?: string;
                 action?: string;
                 actor_type?: string;
                 actor_id?: string;
                 trace_id?: string;
+                /** @description 日期范围起（ISO 8601，闭区间；最长 366 天） */
+                from?: components["parameters"]["From"];
+                /** @description 日期范围止（ISO 8601，闭区间；最长 366 天） */
+                to?: components["parameters"]["To"];
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */

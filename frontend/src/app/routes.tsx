@@ -32,6 +32,17 @@ import { OpsProductDetailPage } from '@/pages/ops/OpsProductDetailPage';
 import { OpsInventoryPage } from '@/pages/ops/OpsInventoryPage';
 import { OpsInventoryAlertsPage } from '@/pages/ops/OpsInventoryAlertsPage';
 import { OpsPurchaseOrdersPage } from '@/pages/ops/OpsPurchaseOrdersPage';
+import { OpsAdsPage } from '@/pages/ops/OpsAdsPage';
+import { OpsAdsImportsPage } from '@/pages/ops/OpsAdsImportsPage';
+import { OpsSupportPage } from '@/pages/ops/OpsSupportPage';
+import { OpsSupportDetailPage } from '@/pages/ops/OpsSupportDetailPage';
+import { OpsNotificationsPage } from '@/pages/ops/OpsNotificationsPage';
+import { OpsAnomaliesPage } from '@/pages/ops/OpsAnomaliesPage';
+import { OpsAnomalyDetailPage } from '@/pages/ops/OpsAnomalyDetailPage';
+import { OpsAuditLogsPage } from '@/pages/ops/OpsAuditLogsPage';
+import { SupportPage } from '@/pages/consumer/SupportPage';
+import { SupportDetailPage } from '@/pages/consumer/SupportDetailPage';
+import { NotificationsPage } from '@/pages/consumer/NotificationsPage';
 import { PublicOnly } from '@/components/guards/PublicOnly';
 import { RequireAccess } from '@/components/guards/RequireAccess';
 import { RequireAuth } from '@/components/guards/RequireAuth';
@@ -47,6 +58,9 @@ function pageForSpec(spec: RouteSpec): ReactNode {
   if (spec.path === '/checkout') return <CheckoutPage />;
   if (spec.path === '/orders') return <OrdersPage />;
   if (spec.path === '/orders/:id') return <OrderDetailPage />;
+  if (spec.path === '/notifications') return <NotificationsPage />;
+  if (spec.path === '/support') return <SupportPage />;
+  if (spec.path === '/support/:ticketId') return <SupportDetailPage />;
   if (spec.path === '/ops') return <OpsDashboardPage />;
   if (spec.path === '/ops/agent/runs/:runId') return <AgentRunPlaceholderPage />;
   if (spec.path === '/ops/stores') return <StoresPage />;
@@ -62,6 +76,14 @@ function pageForSpec(spec: RouteSpec): ReactNode {
   if (spec.path === '/ops/inventory') return <OpsInventoryPage />;
   if (spec.path === '/ops/inventory/alerts') return <OpsInventoryAlertsPage />;
   if (spec.path === '/ops/purchase-orders') return <OpsPurchaseOrdersPage />;
+  if (spec.path === '/ops/ads') return <OpsAdsPage />;
+  if (spec.path === '/ops/ads/imports') return <OpsAdsImportsPage />;
+  if (spec.path === '/ops/support') return <OpsSupportPage />;
+  if (spec.path === '/ops/support/:ticketId') return <OpsSupportDetailPage />;
+  if (spec.path === '/ops/notifications') return <OpsNotificationsPage />;
+  if (spec.path === '/ops/anomalies') return <OpsAnomaliesPage />;
+  if (spec.path === '/ops/anomalies/:id') return <OpsAnomalyDetailPage />;
+  if (spec.path === '/ops/audit-logs') return <OpsAuditLogsPage />;
   return <PlaceholderPage route={spec} />;
 }
 

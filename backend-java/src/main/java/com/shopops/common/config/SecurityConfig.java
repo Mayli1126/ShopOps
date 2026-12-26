@@ -91,7 +91,11 @@ public class SecurityConfig {
                                 "/api/mall/orders",
                                 "/api/mall/orders/**",
                                 "/api/mall/refunds",
-                                "/api/mall/refunds/**")
+                                "/api/mall/refunds/**",
+                                "/api/mall/support",
+                                "/api/mall/support/**",
+                                "/api/mall/notifications",
+                                "/api/mall/notifications/**")
                         .authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/callbacks/payments/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/callbacks/logistics/**").permitAll()

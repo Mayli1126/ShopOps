@@ -23,6 +23,10 @@ spring:
     validate-on-migrate: true
     baseline-on-migrate: false
     out-of-order: false
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
   jackson:
     property-naming-strategy: SNAKE_CASE
     time-zone: UTC

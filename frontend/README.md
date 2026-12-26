@@ -1,6 +1,6 @@
-# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易 + T09-F 支付模拟 + T10-F 物流/评价/发货 + T11-F 审批中心 + T12-F 退款/退货/质检 + T13-F 商品运营 + T14-F 库存/采购）
+# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易 + T09-F 支付模拟 + T10-F 物流/评价/发货 + T11-F 审批中心 + T12-F 退款/退货/质检 + T13-F 商品运营 + T14-F 库存/采购 + T15-F 广告 + T16-F 客服/通知 + T17-F 异常/审计）
 
-React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录、消费者购物车/地址/结算/订单、支付/模拟支付、物流轨迹/确认收货/评价、退款/退货/质检售后、商品运营/合规/版本、库存/预警/采购单，以及运营端订单管理/发货/模拟物流事件、退款处理与审批中心；补偿、秒杀、优惠券等后续业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
+React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录、消费者购物车/地址/结算/订单、支付/模拟支付、物流轨迹/确认收货/评价、退款/退货/质检售后、商品运营/合规/版本、库存/预警/采购单、广告活动/指标/导入/异常发现、客服工单/通知、订单异常/审计日志，以及运营端订单管理/发货/模拟物流事件、退款处理与审批中心；补偿、秒杀、优惠券等后续业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
 
 ## 环境与命令
 
@@ -30,7 +30,7 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - 公共：`/login`、`/register`
 - 商城公共：`/`、`/category/:categoryId`、`/search`、`/products/:id`、`/flash-sales`、`/flash-sales/:activityId`、`/coupons`
 - 消费者：`/cart`、`/checkout`、`/addresses`、`/orders`、`/orders/:id`、`/my-coupons`、`/notifications`、`/support`、`/support/:ticketId`
-- 运营端：`/ops` 及商品/库存/采购/订单/退款/广告/客服/异常/营销/审批/审计/通知/Agent/Trace/评测/知识/记忆/店铺/成员 全部子路由；其中 `/ops/products`、`/ops/products/:id`、`/ops/inventory`、`/ops/inventory/alerts`、`/ops/purchase-orders`（兼容 `/ops/procurement` 别名）、`/ops/orders`、`/ops/refunds` 与详情已接入真实页面
+- 运营端：`/ops` 及商品/库存/采购/订单/退款/广告/客服/异常/营销/审批/审计/通知/Agent/Trace/评测/知识/记忆/店铺/成员 全部子路由；其中 `/ops/products`、`/ops/products/:id`、`/ops/inventory`、`/ops/inventory/alerts`、`/ops/purchase-orders`（兼容 `/ops/procurement` 别名）、`/ops/orders`、`/ops/refunds`、`/ops/ads`、`/ops/ads/imports`、`/ops/support`、`/ops/support/:ticketId`、`/ops/notifications`、`/ops/anomalies`、`/ops/anomalies/:id`、`/ops/audit-logs` 与详情已接入真实页面
 
 `src/app/routes.tsx` 使用集中式 `RouteAccess` 元数据与守卫：
 
@@ -136,6 +136,26 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - `/ops/inventory/alerts`：URL 状态 `status/alert_type/sku_id/page/page_size/sort`；展示预警状态/类型/严重度/证据 JSON 与关闭信息；仅 `STORE_ADMIN/OPS` 可操作：`OPEN→ACKNOWLEDGED` 确认、`OPEN/ACKNOWLEDGED→CLOSED` 人工关闭（原因 trim 必填≤255），`CLOSED` 不再显示操作；写操作使用幂等 key，成功后刷新。
 - `/ops/purchase-orders`：URL 状态 `status/sku_id/page/page_size/sort`；展示状态、供应商、预计到货、采购/已收/剩余数量与审批链接；仅 `STORE_ADMIN/OPS` 可对 `ORDERED/PARTIALLY_RECEIVED` 执行到货确认（quantity 必须为 `1..剩余未到` 整数、note 可选≤512、显式 `Idempotency-Key`），成功后重新 GET 刷新状态；`CS/APPROVER` 只读，平台管理员不进入。
 
+## 广告与导入（T15-F / D26）
+
+- API：`src/api/ads.ts` 封装 `/api/ops/ad-campaigns` 列表/创建/详情/resume/target GET/PUT、`/api/ops/ads/performance`、`/api/ops/ads/anomalies`、`/api/ops/ads/imports` 上传（multipart file+import_mode）/列表/详情/apply/reject（均 `X-Store-Id`，写操作显式 UUIDv7 `Idempotency-Key`）。
+- `/ops/ads`：活动列表 URL 状态 `status/product_id/page/page_size/sort`，展示名称/商品/状态/预算/目标 ROAS/开始结束时间/版本与审批链接；`STORE_ADMIN/OPS` 可创建 DRAFT 草稿（商品选择、名称、预算元转分、target_roas 可选、start_at 必填、end_at 可选并校验 ISO/顺序）；活动详情抽屉展示目标 ROAS 配置（GET target）、指标查询（from/to/product_id/metrics，展示 CTR/CPC/CVR/ROAS 及分母为 0 的 null 与 `NO_IMPRESSIONS/NO_CLICKS/NO_SPEND` 标记，标注模拟平台上报口径不伪造归因）、活动异常发现（证据脱敏）；暂停/预算调整仅通过 `POST /api/ops/actions` 创建 `PAUSE_AD_CAMPAIGN`/`UPDATE_AD_CAMPAIGN_BUDGET` APPROVAL 提案并展示审批链接，PAUSED→ACTIVE 人工恢复调用 resume POST（幂等 key、失败同 key 重试、成功后刷新），目标 ROAS PUT 直接保存并提示已生成异常保留当时证据；CS/APPROVER 只读，平台管理员不进入。
+- `/ops/ads` 异常发现 tab：过滤 `campaign_id/status/anomaly_type` 与分页/sort，展示严重级别与脱敏证据。`/ops/ads/imports`：CSV 上传弹窗提示固定表头与三种 import_mode，批次列表/详情/错误行，仅 `READY` 可人工 apply（显式 Idempotency-Key，按模式展示 applied/skipped 结果并刷新），`READY/CONFIRM_PENDING` 可 reject（原因必填≤512），`CONFIRM_PENDING` 或携带 approval_id 的批次显示审批中心链接；CS/APPROVER 只读，平台管理员不进入。
+
+## 客服工单与通知（T16-F / D26）
+
+- API：`src/api/support.ts` 与 `src/api/notifications.ts` 封装消费者 `/api/mall/support/tickets` 列表/创建/详情/追加消息、`/api/mall/notifications` 列表/已读（`storeScoped:false`），以及运营 `/api/ops/support/tickets` 列表/详情/人工消息/assign/transfer/resolve/close、`/api/ops/notifications` 列表/已读（`storeScoped:true`/`X-Store-Id`）。
+- 消费者 `/support`：本人工单分页列表与创建弹窗（order_id 可选 UUID、intent 可选枚举、content trim 必填≤5000，幂等 key，成功后刷新并给出详情链接）；`/support/:ticketId`：详情/消息/引用（引用 JSON 脱敏展示）、追加消息≤5000（仅非 CLOSED，显式幂等 key、失败同 key 重试、成功后刷新）；`/notifications`：本人通知分页/状态过滤与幂等标记已读并刷新。
+- 运营 `/ops/support`：列表 URL 状态 `status/priority/intent/page/page_size/sort`，所有店铺角色只读查看；详情展示消息/引用/运行关联（`/ops/agent/runs/{id}`）；按 D16/D26 权限显示操作：STORE_ADMIN/OPS/CS 可发人工消息≤5000、assign（成员 UUID）、transfer（原因必填≤512），STORE_ADMIN/OPS/CS/APPROVER 可 resolve（原因可选≤512）与 close（原因必填≤512）；所有写操作防双击/同 key 重试/成功后重新 GET 刷新。
+- `/ops/notifications`：本店内部通知（STORE_OPS）分页/状态过滤与标记已读，所有店铺角色可读/已读，平台管理员拒绝。
+
+## 异常工单与审计（T17-F / D26）
+
+- API：`src/api/anomalies.ts` 封装 `/api/ops/order-anomalies` 列表/详情/scan/ack/manual-takeover/close/plan/actions；`src/api/audit.ts` 封装 `/api/ops/audit-logs`（均 `storeScoped:true`）。
+- `/ops/anomalies`：URL 状态 `status/anomaly_type/risk_level/priority/from/to/page/page_size/sort`；STORE_ADMIN/OPS 可触发 scan（scope 可选，202 后刷新，幂等 key、失败同 key 重试）；列表卡片展示类型/风险/优先级/状态/范围/订单/发现时间；平台管理员拒绝。
+- `/ops/anomalies/:id`：展示证据/计划/动作记录（含审批链接，证据与参数/结果脱敏）；权限矩阵：STORE_ADMIN/OPS 可 ack（仅 OPEN）、保存 plan（仅保存不执行）、带原因转人工与关闭；STORE_ADMIN/OPS/CS 可人工直接执行 `EXPEDITE_WAREHOUSE`/`CONTACT_CUSTOMER`/`MARK_ORDER_RISK`（`POST /order-anomalies/{id}/actions`，视为确认，按 Action Registry 参数并刷新）；STORE_ADMIN/OPS 可走 `POST /api/ops/actions` 创建 CONFIRMATION 动作提案并展示审批中心链接；APPROVER 可带原因转人工/关闭，CS 仅 actions，其余只读，平台管理员拒绝。
+- `/ops/audit-logs`：只读查询 `biz_type/biz_id/action/actor_type/actor_id/trace_id/from/to/page/page_size/sort`，before/after JSON 展示前再次脱敏（隐藏密钥/Token、掩码手机号/邮箱），所有店铺角色可读，平台管理员拒绝。
+
 ## 请求层
 
 `src/api/client.ts`：
@@ -178,5 +198,5 @@ scripts/healthcheck core
 ## 明确不包含（当前边界）
 
 - 不伪造登录成功或业务数据；认证/店铺/成员接口失败时展示真实接口错误与可恢复状态。
-- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；T09-F 实现消费者支付/模拟支付交互（不接真实第三方支付、不持有签名 secret）；T10-F 实现消费者物流/确认收货/评价与运营订单/发货/模拟物流事件（不实现补发、真实物流承运商）；T11-F 实现审批/确认中心页面与 D16/D21 决策交互（不实现后端业务执行）；T12-F 实现消费者退款/退货申请与运营退款/退货/质检/手工关闭页面（不实现补偿表单、`/api/ops/actions`、真实退款通道）；T13-F 实现商品运营草稿/合规/版本与发布/改价/下架/回滚审批提案（不直接执行发布或修改线上状态）；T14-F 实现库存/策略/预警确认关闭/采购单到货确认与库存调整/采购审批提案（不直接执行库存调整或创建采购单）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现 T15～T19/T24 秒杀/优惠券/广告/Agent 页面与真实外部平台。
+- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；T09-F 实现消费者支付/模拟支付交互（不接真实第三方支付、不持有签名 secret）；T10-F 实现消费者物流/确认收货/评价与运营订单/发货/模拟物流事件（不实现补发、真实物流承运商）；T11-F 实现审批/确认中心页面与 D16/D21 决策交互（不实现后端业务执行）；T12-F 实现消费者退款/退货申请与运营退款/退货/质检/手工关闭页面（不实现补偿表单、`/api/ops/actions`、真实退款通道）；T13-F 实现商品运营草稿/合规/版本与发布/改价/下架/回滚审批提案（不直接执行发布或修改线上状态）；T14-F 实现库存/策略/预警确认关闭/采购单到货确认与库存调整/采购审批提案（不直接执行库存调整或创建采购单）；T15-F 实现广告活动草稿/指标/目标 ROAS/导入/异常发现（不接真实广告平台，不伪造归因/GMV 对账）；T16-F 实现消费者与运营客服工单/通知（不替代业务状态、不伪造送达）；T17-F 实现异常工单/扫描/确认/计划/中风险动作/关闭与审计只读脱敏查询（不实现 T18/T19/T24 页面与真实模型）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现秒杀/优惠券/Agent 页面与真实外部平台。
 - 不接真实 Run/SSE 后端（T21/T24），不引入 Playwright E2E（T29 负责）。

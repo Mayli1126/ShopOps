@@ -14,10 +14,8 @@ export interface RouteSpec {
 
 const ALL_STORE_ROLES: StoreRole[] = ['STORE_ADMIN', 'OPS', 'CS', 'APPROVER'];
 const OPS_READ_ROLES: StoreRole[] = ['STORE_ADMIN', 'OPS', 'APPROVER'];
-const AUDIT_ROLES: StoreRole[] = ['STORE_ADMIN', 'OPS', 'APPROVER'];
 const STORE_ACCESS: RouteAccess = { kind: 'store', roles: ALL_STORE_ROLES };
 const OPS_READ_ACCESS: RouteAccess = { kind: 'store', roles: OPS_READ_ROLES };
-const AUDIT_ACCESS: RouteAccess = { kind: 'store', roles: AUDIT_ROLES };
 const STORE_OR_PLATFORM_ACCESS: RouteAccess = {
   kind: 'storeOrPlatform',
   storeRoles: ALL_STORE_ROLES,
@@ -76,9 +74,9 @@ export const routeSpecs: RouteSpec[] = [
   consumerRoute('/orders', '我的订单', '消费者本人订单列表：状态筛选、分页、未支付订单取消与后端 refund_eligible 退款入口。'),
   consumerRoute('/orders/:id', '订单详情', '订单详情：履约/金额/地址/明细、支付与退款/退货售后，支持取消、发货前改址及退款/退货物流操作。'),
   consumerRoute('/my-coupons', '我的优惠券', '我的优惠券骨架，待接入领取与核销状态。'),
-  consumerRoute('/notifications', '消息通知', '消费者通知列表骨架，待接入通知接口。'),
-  consumerRoute('/support', '客服支持', '客服工单列表骨架，待接入工单与消息。'),
-  consumerRoute('/support/:ticketId', '客服工单', '客服工单详情骨架，待接入消息、引用与转人工状态。'),
+  consumerRoute('/notifications', '消息通知', '消费者本人通知分页列表与标记已读；仅本人 audience=USER 通知，不替代业务状态。'),
+  consumerRoute('/support', '客服支持', '消费者本人客服工单列表、状态/类型展示与创建工单弹窗（order_id 可选、intent 可选、content≤5000）。'),
+  consumerRoute('/support/:ticketId', '客服工单', '消费者本人客服工单详情：消息/引用展示与追加消息（≤5000，CLOSED 不可回复，幂等键）。'),
 
   // Ops overview and product/inventory
   opsRoute('/ops', '运营概览', '运营端工作台；无店铺时展示创建店铺入口，不展示伪造指标。', AUTHENTICATED_NON_PLATFORM_ACCESS, true, '概览'),
@@ -93,14 +91,14 @@ export const routeSpecs: RouteSpec[] = [
   opsRoute('/ops/orders/:id', '订单详情', '运营订单详情：展示订单、支付、退款、评价与物流轨迹；STORE_ADMIN/OPS 可发货并触发 dev/test mock 物流事件。', STORE_ACCESS, false, '订单与售后'),
   opsRoute('/ops/refunds', '退款与退货', '本店退款/退货列表：状态/类型/时间筛选与分页排序；所有店铺角色只读查看，操作按权限在详情页提供。', STORE_ACCESS, true, '订单与售后'),
   opsRoute('/ops/refunds/:id', '退款详情', '退款/退货详情：展示明细、退货单、质检与审批入口；按 D24 角色/状态矩阵执行收到退货、质检与手工关闭，禁止将处理中显示为已退款。', STORE_ACCESS, false, '订单与售后'),
-  opsRoute('/ops/support', '客服工单', '运营客服工单列表骨架，待接入工单接口。', STORE_ACCESS, true, '订单与售后'),
-  opsRoute('/ops/support/:ticketId', '客服工单详情', '运营工单详情骨架，待接入回复、引用与转人工。', STORE_ACCESS, false, '订单与售后'),
+  opsRoute('/ops/support', '客服工单', '本店工单列表：status/priority/intent 过滤与分页排序；STORE_ADMIN/OPS/CS 可发消息/分配/转人工，STORE_ADMIN/OPS/CS/APPROVER 可解决/关闭，CS/APPROVER 其余只读。', STORE_ACCESS, true, '订单与售后'),
+  opsRoute('/ops/support/:ticketId', '客服工单详情', '工单详情：消息、引用、运行关联与人工回复/分配/转人工/解决/关闭（按 D16/D26 权限，原因≤512、消息≤5000、幂等键，成功后刷新）。', STORE_ACCESS, false, '订单与售后'),
 
   // Ops ads/anomalies/marketing
-  opsRoute('/ops/ads', '广告分析', '广告活动与指标骨架，页面需注明模拟数据口径。', OPS_READ_ACCESS, true, '营销与异常'),
-  opsRoute('/ops/ads/imports', '广告导入', '广告 CSV 导入与校验错误骨架，待接入导入任务。', OPS_READ_ACCESS, true, '营销与异常'),
-  opsRoute('/ops/anomalies', '订单异常', '异常工单列表骨架，待接入异常与证据数据。', OPS_READ_ACCESS, true, '营销与异常'),
-  opsRoute('/ops/anomalies/:id', '异常详情', '异常详情计划/审批/验证骨架，待接入真实接口。', OPS_READ_ACCESS, false, '营销与异常'),
+  opsRoute('/ops/ads', '广告分析', '广告活动列表与异常发现 tab：DRAFT 创建、详情/指标/异常、暂停/预算 APPROVAL 提案、PAUSED 人工恢复、目标 ROAS GET/PUT（保留异常证据）；模拟平台上报口径不与订单 GMV 对账，平台管理员不进入。', STORE_ACCESS, true, '营销与异常'),
+  opsRoute('/ops/ads/imports', '广告导入', '广告 CSV 上传（固定表头/multipart）、批次列表/详情/错误行、人工 apply（仅 READY、幂等键）与 reject（原因≤512）、审批确认批次跳转审批中心。', STORE_ACCESS, true, '营销与异常'),
+  opsRoute('/ops/anomalies', '订单异常', '异常工单列表：status/anomaly_type/risk_level/priority/from/to 过滤与分页排序；STORE_ADMIN/OPS 可触发 scan（202 后刷新），平台管理员拒绝。', STORE_ACCESS, true, '营销与异常'),
+  opsRoute('/ops/anomalies/:id', '异常详情', '异常详情：证据/计划/动作；STORE_ADMIN/OPS 可 ack/plan，带原因转人工/关闭，STORE_ADMIN/OPS/CS 可人工执行中风险动作，STORE_ADMIN/OPS 可提交 /api/ops/actions 提案跳审批中心。', STORE_ACCESS, false, '营销与异常'),
   opsRoute('/ops/flash-sales', '秒杀管理', '秒杀活动管理骨架，待接入草稿、审批与统计数据。', OPS_READ_ACCESS, true, '营销与异常'),
   opsRoute('/ops/flash-sales/:id', '秒杀详情', '秒杀活动详情骨架，待接入活动状态与审批操作。', OPS_READ_ACCESS, false, '营销与异常'),
   opsRoute('/ops/coupons', '优惠券管理', '优惠券管理骨架，待接入券模板与发行状态。', OPS_READ_ACCESS, true, '营销与异常'),
@@ -109,8 +107,8 @@ export const routeSpecs: RouteSpec[] = [
   // Ops approvals/audit/notifications
   opsRoute('/ops/approvals', '审批与确认', '审批/确认列表：按状态/模式/业务类型筛选与分页排序，展示后端授权返回的审批记录，不伪造审批结果。', STORE_ACCESS, true, '审批与审计'),
   opsRoute('/ops/approvals/:id', '审批详情', '审批/确认详情：展示参数/证据/事件时间线/执行结果；按 D16/D21 权限决策并禁自审，平台管理员不进入。', STORE_ACCESS, false, '审批与审计'),
-  opsRoute('/ops/audit-logs', '审计日志', '审计查询骨架，待接入审计接口。', AUDIT_ACCESS, true, '审批与审计'),
-  opsRoute('/ops/notifications', '内部通知', '店铺内部通知骨架，待接入通知接口。', STORE_ACCESS, true, '审批与审计'),
+  opsRoute('/ops/audit-logs', '审计日志', '本店审计日志只读查询：biz_type/biz_id/action/actor_type/actor_id/trace_id/from/to 过滤与分页排序；before/after 脱敏展示，平台管理员拒绝。', STORE_ACCESS, true, '审批与审计'),
+  opsRoute('/ops/notifications', '内部通知', '本店内部通知（audience=STORE_OPS）分页/状态过滤与标记已读；通知不替代业务状态，平台管理员拒绝。', STORE_ACCESS, true, '审批与审计'),
 
   // Ops agent/observability/eval
   opsRoute('/ops/agent', 'Agent 任务', 'Agent 任务创建与列表骨架，待接入 Run/SSE 流程。', STORE_ACCESS, true, 'Agent 与观测'),
