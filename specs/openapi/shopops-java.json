@@ -5649,13 +5649,31 @@
           "mall-order"
         ],
         "summary": "本人通知列表",
-        "description": "本人通知列表",
+        "description": "本人通知列表（D26）：仅 audience=USER 且 user_id=当前用户；分页/sort(created_at)",
         "security": [
           {
             "bearerAuth": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/NotificationStatus"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -5766,7 +5784,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": false,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/mall/notifications/{id}/read": {
@@ -5776,7 +5796,7 @@
           "mall-order"
         ],
         "summary": "标记本人通知已读",
-        "description": "标记本人通知已读",
+        "description": "标记本人通知已读（D26）：仅 audience=USER 且 user_id=本人；幂等写 read_at/status=READ",
         "security": [
           {
             "bearerAuth": []
@@ -6798,7 +6818,7 @@
           "mall-support"
         ],
         "summary": "创建客服工单",
-        "description": "创建客服工单",
+        "description": "创建客服工单（D26）：登录用户本人；order_id 可选且必须属于本人；intent 可选 enum；content trim 必填≤5000；创建 SupportTicket(OPEN)+USER message(SENT)+审计，返回 201 SupportTicket",
         "security": [
           {
             "bearerAuth": []
@@ -6913,10 +6933,19 @@
                     "format": "uuid"
                   },
                   "intent": {
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/SupportIntent"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "content": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 5000
                   }
                 },
                 "required": [
@@ -6934,13 +6963,23 @@
           "mall-support"
         ],
         "summary": "我的工单",
-        "description": "我的工单",
+        "description": "我的工单（D26）：仅本人；分页/sort(created_at)",
         "security": [
           {
             "bearerAuth": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -7051,7 +7090,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": false,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/mall/support/tickets/{id}": {
@@ -7061,7 +7102,7 @@
           "mall-support"
         ],
         "summary": "工单详情/消息/引用",
-        "description": "工单详情/消息/引用",
+        "description": "工单详情/消息/引用（D26）：仅本人；他人/不存在 404",
         "security": [
           {
             "bearerAuth": []
@@ -7182,7 +7223,7 @@
           "mall-support"
         ],
         "summary": "追加用户消息",
-        "description": "追加用户消息",
+        "description": "追加用户消息（D26）：本人 + Idempotency-Key；仅工单非 CLOSED；content trim 必填≤5000；插入 USER message SENT，工单→OPEN/PROCESSING?（保留/进入 OPEN），写审计；同 key 重放首次 SupportMessage",
         "security": [
           {
             "bearerAuth": []
@@ -7318,7 +7359,9 @@
                 "type": "object",
                 "properties": {
                   "content": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 5000
                   }
                 },
                 "required": [
@@ -11601,7 +11644,7 @@
           "ops-ad"
         ],
         "summary": "广告活动列表",
-        "description": "广告活动列表",
+        "description": "广告活动列表（D26）：active 店铺成员只读；status/product_id 过滤；分页/sort(created_at)",
         "security": [
           {
             "bearerAuth": []
@@ -11613,7 +11656,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/AdCampaignStatus"
             }
           },
           {
@@ -11624,6 +11667,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -11740,7 +11792,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       },
       "post": {
         "operationId": "createOpsAdCampaign",
@@ -11748,7 +11802,7 @@
           "ops-ad"
         ],
         "summary": "创建广告活动草稿",
-        "description": "创建广告活动草稿",
+        "description": "创建广告活动草稿（D26）：STORE_ADMIN/OPS；product_id 属于本店；start_at 必填；budget_cents>=0；target_roas 可选>=0；创建 DRAFT，状态 ACTIVE/PAUSED 变更与预算调整必须经审批动作（PAUSE_AD_CAMPAIGN/UPDATE_AD_CAMPAIGN_BUDGET/RESUME_AD_CAMPAIGN），返回 201 AdCampaign+审计",
         "security": [
           {
             "bearerAuth": []
@@ -11875,21 +11929,29 @@
                     "minimum": 0
                   },
                   "target_roas": {
-                    "type": "number"
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0
                   },
                   "start_at": {
                     "type": "string",
                     "format": "date-time"
                   },
                   "end_at": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "format": "date-time"
                   }
                 },
                 "required": [
                   "product_id",
                   "name",
-                  "budget_cents"
+                  "budget_cents",
+                  "start_at"
                 ],
                 "additionalProperties": false
               }
@@ -11905,7 +11967,7 @@
           "ops-ad"
         ],
         "summary": "活动详情/指标/异常",
-        "description": "活动详情/指标/异常",
+        "description": "广告活动详情/指标/异常（D26）：仅当前店铺；返回 AdCampaign 及关联摘要/异常（不存在/跨店按 D16 处理）",
         "security": [
           {
             "bearerAuth": []
@@ -12030,7 +12092,7 @@
           "ops-ad"
         ],
         "summary": "广告指标按日期/活动/商品聚合",
-        "description": "广告指标按日期/活动/商品聚合",
+        "description": "广告指标按日期/活动/商品聚合（D26）：from/to/campaign_id/product_id/metrics；返回 AdMetrics{items,summary}；CTR/CPC/CVR/ROAS 分母为 0 返回 null 并标记；不伪造归因/不与订单 GMV 对账",
         "security": [
           {
             "bearerAuth": []
@@ -12179,19 +12241,13 @@
           "ops-ad"
         ],
         "summary": "确定性广告异常发现",
-        "description": "确定性广告异常发现",
+        "description": "确定性广告异常发现（D26）：按 §5.6 规则 NO_CONVERSION_SPEND/LOW_ROAS/CTR_DROP/CPC_SPIKE/OUT_OF_STOCK_AD 计算证据并保存 ad_anomaly_findings；样本不足不触发；active_key 未关闭去重；分页/sort(created_at)",
         "security": [
           {
             "bearerAuth": []
           }
         ],
         "parameters": [
-          {
-            "$ref": "#/components/parameters/From"
-          },
-          {
-            "$ref": "#/components/parameters/To"
-          },
           {
             "name": "campaign_id",
             "in": "query",
@@ -12206,7 +12262,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/FindingStatus"
             }
           },
           {
@@ -12214,8 +12270,17 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/AdAnomalyType"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -12332,7 +12397,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/ops/ads/imports": {
@@ -12342,7 +12409,7 @@
           "ops-ad"
         ],
         "summary": "上传广告 CSV（校验并创建批次，不应用）",
-        "description": "上传广告 CSV（校验并创建批次，不应用）",
+        "description": "上传广告 CSV（D26）：STORE_ADMIN/OPS + X-Store-Id + Idempotency-Key；multipart file+import_mode；UTF-8 表头 campaign_id,stat_date,impressions,clicks,spend_cents,conversions,revenue_cents；非负整数、clicks<=impressions、活动归属本店；任一行无效整批 REJECTED（201 返回批次+错误行）；通过为 READY；同一 file_sha256+import_mode 重传返回已有批次；不应用数据",
         "security": [
           {
             "bearerAuth": []
@@ -12512,7 +12579,7 @@
           "ops-ad"
         ],
         "summary": "广告导入批次列表",
-        "description": "广告导入批次列表",
+        "description": "广告导入批次列表（D26）：分页/sort(created_at)；status 过滤；active 店铺成员只读",
         "security": [
           {
             "bearerAuth": []
@@ -12524,8 +12591,17 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/AdImportStatus"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -12642,7 +12718,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/ops/ads/imports/{batchId}": {
@@ -12652,7 +12730,7 @@
           "ops-ad"
         ],
         "summary": "导入批次状态/错误行",
-        "description": "导入批次状态/错误行",
+        "description": "导入批次状态/错误行（D26）：仅当前店铺；返回 AdImportBatch（含 errors）",
         "security": [
           {
             "bearerAuth": []
@@ -12777,7 +12855,7 @@
           "ops-ad"
         ],
         "summary": "人工直接应用导入批次",
-        "description": "人工直接应用导入批次",
+        "description": "人工直接应用导入批次（D26）：STORE_ADMIN/OPS + Idempotency-Key；仅 READY；按 import_mode（REJECT_DUPLICATE 遇重复整批拒绝/OVERWRITE 覆盖并记录 before-after 审计/APPEND_NEW_ONLY 跳过已有行）写入 ad_metrics_daily；成功 APPLIED+applied/skipped/error/finished_at+审计；同 key 重放首次批次；Agent 走 IMPORT_ADS_CSV 确认动作",
         "security": [
           {
             "bearerAuth": []
@@ -12931,7 +13009,7 @@
           "ops-ad"
         ],
         "summary": "拒绝导入批次",
-        "description": "拒绝导入批次",
+        "description": "拒绝导入批次（D26）：STORE_ADMIN/OPS；reason trim 必填≤512；仅 READY/CONFIRM_PENDING→REJECTED+finished_at+审计；其他状态 409",
         "security": [
           {
             "bearerAuth": []
@@ -13066,7 +13144,9 @@
                 "type": "object",
                 "properties": {
                   "reason": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
                   }
                 },
                 "required": [
@@ -13086,7 +13166,7 @@
           "ops-ad"
         ],
         "summary": "人工恢复暂停的广告活动（中风险直接视为确认）",
-        "description": "人工恢复暂停的广告活动（中风险直接视为确认）",
+        "description": "人工恢复暂停的广告活动（D26）：STORE_ADMIN/OPS；仅 PAUSED→ACTIVE（不自动增加预算），写审计；不修改预算；Agent 走 RESUME_AD_CAMPAIGN 确认动作",
         "security": [
           {
             "bearerAuth": []
@@ -13222,7 +13302,7 @@
           "ops-ad"
         ],
         "summary": "查看目标 ROAS 判定阈值配置",
-        "description": "查看目标 ROAS 判定阈值配置",
+        "description": "查看目标 ROAS 判定阈值（D26）：返回 {campaign_id,target_roas,effective_target_roas,source,version,updated_at}；活动未配置用 store 默认 ad_default_target_roas；阈值不进审批",
         "security": [
           {
             "bearerAuth": []
@@ -13345,7 +13425,7 @@
           "ops-ad"
         ],
         "summary": "调整目标 ROAS（直接写+审计+版本递增，不进闸门）",
-        "description": "调整目标 ROAS（直接写+审计+版本递增，不进闸门）",
+        "description": "调整目标 ROAS（D26）：STORE_ADMIN/OPS；直接写+审计+版本递增（不进审批/不进 Action Registry）；target_roas>=0；返回更新后的阈值对象；已生成 anomaly findings 保留当时证据",
         "security": [
           {
             "bearerAuth": []
@@ -13469,7 +13549,8 @@
                 "type": "object",
                 "properties": {
                   "target_roas": {
-                    "type": "number"
+                    "type": "number",
+                    "minimum": 0
                   }
                 },
                 "required": [
@@ -13489,7 +13570,7 @@
           "ops-support"
         ],
         "summary": "工单列表",
-        "description": "工单列表",
+        "description": "工单列表（D26）：active 店铺成员只读（STORE_ADMIN/OPS/CS/APPROVER）；status/priority/intent 过滤；分页/sort(created_at)",
         "security": [
           {
             "bearerAuth": []
@@ -13501,7 +13582,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/SupportTicketStatus"
             }
           },
           {
@@ -13509,7 +13590,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/SupportPriority"
             }
           },
           {
@@ -13517,8 +13598,17 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/SupportIntent"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -13635,7 +13725,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/ops/support/tickets/{id}": {
@@ -13645,7 +13737,7 @@
           "ops-support"
         ],
         "summary": "工单/消息/引用/运行关联",
-        "description": "工单/消息/引用/运行关联",
+        "description": "工单详情/消息/引用/运行关联（D26）：仅当前店铺；返回 SupportTicket+messages+citations；不泄露跨店/无关用户工单",
         "security": [
           {
             "bearerAuth": []
@@ -13770,7 +13862,7 @@
           "ops-support"
         ],
         "summary": "人工发送消息（直接，视为确认）",
-        "description": "人工发送消息（直接，视为确认）",
+        "description": "人工发送消息（D26）：STORE_ADMIN/OPS/CS + Idempotency-Key；仅工单可回复（非 CLOSED）；插入 STAFF message SENT，工单→WAITING_USER，写审计；content trim 必填≤5000；同 key 重放首次 SupportMessage",
         "security": [
           {
             "bearerAuth": []
@@ -13910,7 +14002,9 @@
                 "type": "object",
                 "properties": {
                   "content": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 5000
                   },
                   "citations": {
                     "type": "array",
@@ -13936,7 +14030,7 @@
           "ops-support"
         ],
         "summary": "分配/转交工单",
-        "description": "分配/转交工单",
+        "description": "分配/转交工单（D26）：STORE_ADMIN/OPS/CS；assignee_id 必须是本店 active 成员；更新 assignee_id，写审计；返回 SupportTicket",
         "security": [
           {
             "bearerAuth": []
@@ -14092,7 +14186,7 @@
           "ops-support"
         ],
         "summary": "转人工/接管",
-        "description": "转人工/接管",
+        "description": "转人工/接管（D26）：STORE_ADMIN/OPS/CS；reason trim 必填≤512；工单→MANUAL（不可从 CLOSED 转），写审计/历史；返回 SupportTicket",
         "security": [
           {
             "bearerAuth": []
@@ -14216,7 +14310,9 @@
                 "type": "object",
                 "properties": {
                   "reason": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
                   }
                 },
                 "required": [
@@ -14236,7 +14332,7 @@
           "ops-support"
         ],
         "summary": "解决工单",
-        "description": "解决工单",
+        "description": "解决工单（D26）：STORE_ADMIN/OPS/CS/APPROVER；reason 可选≤512；仅 OPEN/PROCESSING/WAITING_USER/MANUAL→RESOLVED（CLOSED/RESOLVED 幂等返回），写审计",
         "security": [
           {
             "bearerAuth": []
@@ -14389,7 +14485,7 @@
           "ops-support"
         ],
         "summary": "关闭工单",
-        "description": "关闭工单",
+        "description": "关闭工单（D26）：STORE_ADMIN/OPS/CS/APPROVER；reason trim 必填≤512；OPEN/PROCESSING/WAITING_USER/MANUAL/RESOLVED→CLOSED，置 closed_at，写审计；CLOSED 幂等返回",
         "security": [
           {
             "bearerAuth": []
@@ -14524,10 +14620,14 @@
                 "type": "object",
                 "properties": {
                   "reason": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
                   }
                 },
-                "required": [],
+                "required": [
+                  "reason"
+                ],
                 "additionalProperties": false
               }
             }
@@ -14542,7 +14642,7 @@
           "ops-support"
         ],
         "summary": "本店内部通知",
-        "description": "本店内部通知",
+        "description": "本店内部通知列表（D26）：active 店铺成员只读；仅 audience=STORE_OPS 且当前店铺；分页/sort(created_at)",
         "security": [
           {
             "bearerAuth": []
@@ -14554,8 +14654,17 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/NotificationStatus"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -14672,7 +14781,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/ops/notifications/{id}/read": {
@@ -14682,7 +14793,7 @@
           "ops-support"
         ],
         "summary": "标记已读",
-        "description": "标记已读",
+        "description": "标记本店内部通知已读（D26）：active 店铺成员；仅 STORE_OPS 且当前店铺；幂等写 read_at/status=READ",
         "security": [
           {
             "bearerAuth": []
@@ -14807,7 +14918,7 @@
           "ops-anomaly"
         ],
         "summary": "触发本店异常扫描（幂等）",
-        "description": "触发本店异常扫描（幂等）",
+        "description": "触发本店异常扫描（D26）：STORE_ADMIN/OPS；body scope 可选（ORDER/PRODUCT/STORE 或省略全量）；按 §5.7 计算六类 LATE_SHIPMENT/LOGISTICS_STALLED/REFUND_SURGE/AMOUNT_MISMATCH/STATE_INCONSISTENCY/PAYMENT_EXCEPTION，写入/更新 anomaly_tickets（active_key 未关闭去重）与证据，写审计；返回 202 OperationAccepted（id/status）；扫描幂等、不伪造数据",
         "security": [
           {
             "bearerAuth": []
@@ -14923,7 +15034,12 @@
                 "type": "object",
                 "properties": {
                   "scope": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                      "ORDER",
+                      "PRODUCT",
+                      "STORE"
+                    ]
                   }
                 },
                 "required": [],
@@ -14941,7 +15057,7 @@
           "ops-anomaly"
         ],
         "summary": "异常工单列表",
-        "description": "异常工单列表",
+        "description": "异常工单列表（D26）：active 店铺成员只读（写操作按 §8.4.6）；按 from/to/status/anomaly_type/risk_level/priority 过滤；分页/sort(created_at)",
         "security": [
           {
             "bearerAuth": []
@@ -14959,7 +15075,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/AnomalyTicketStatus"
             }
           },
           {
@@ -14967,7 +15083,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/AnomalyType"
             }
           },
           {
@@ -14975,7 +15091,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/Severity"
             }
           },
           {
@@ -14983,8 +15099,22 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "P1",
+                "P2",
+                "P3"
+              ]
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -15101,7 +15231,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/ops/order-anomalies/{id}": {
@@ -15111,7 +15243,7 @@
           "ops-anomaly"
         ],
         "summary": "异常工单/证据/计划/动作",
-        "description": "异常工单/证据/计划/动作",
+        "description": "异常工单详情/证据/计划/动作（D26）：active 店铺成员只读；仅当前店铺；返回 AnomalyTicket+actions+plan",
         "security": [
           {
             "bearerAuth": []
@@ -15236,7 +15368,7 @@
           "ops-anomaly"
         ],
         "summary": "确认/接单",
-        "description": "确认/接单",
+        "description": "确认/接单异常（D26）：STORE_ADMIN/OPS；仅 OPEN→ANALYZING（ANALYZING 幂等返回），写审计；返回 AnomalyTicket；CLOSED/终态 409",
         "security": [
           {
             "bearerAuth": []
@@ -15372,7 +15504,7 @@
           "ops-anomaly"
         ],
         "summary": "转人工",
-        "description": "转人工",
+        "description": "转人工（D26）：STORE_ADMIN/OPS/APPROVER；reason trim 必填≤512；非 CLOSED 工单→MANUAL，写审计；返回 AnomalyTicket",
         "security": [
           {
             "bearerAuth": []
@@ -15496,7 +15628,9 @@
                 "type": "object",
                 "properties": {
                   "reason": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
                   }
                 },
                 "required": [
@@ -15516,7 +15650,7 @@
           "ops-anomaly"
         ],
         "summary": "关闭异常并写原因",
-        "description": "关闭异常并写原因",
+        "description": "关闭异常（D26）：STORE_ADMIN/OPS/APPROVER；reason trim 必填≤512；必须已存在验证结果/已执行动作或人工关闭原因（人工原因可关闭）；置 CLOSED/closed_at/close_reason 并释放 active_key；写审计；CLOSED 幂等返回；返回 AnomalyTicket",
         "security": [
           {
             "bearerAuth": []
@@ -15651,7 +15785,9 @@
                 "type": "object",
                 "properties": {
                   "reason": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
                   }
                 },
                 "required": [
@@ -15671,7 +15807,7 @@
           "ops-anomaly"
         ],
         "summary": "人工执行中风险动作（直接视为确认）",
-        "description": "人工执行中风险动作（直接视为确认）",
+        "description": "人工执行中风险异常动作（D26）：STORE_ADMIN/OPS/CS（按 D16/Action Registry 角色）；body action_type ∈ EXPEDITE_WAREHOUSE/CONTACT_CUSTOMER/MARK_ORDER_RISK + params（按 Action Registry 参数校验）；人类显式调用视为确认，直接执行并写 anomaly_actions(EXECUTED)+结果/审计；不绕过业务版本校验；Agent 发起走 /api/ops/actions 确认动作；返回 AnomalyAction",
         "security": [
           {
             "bearerAuth": []
@@ -15836,7 +15972,7 @@
           "ops-anomaly"
         ],
         "summary": "保存/更新异常计划（只保存，不执行）",
-        "description": "保存/更新异常计划（只保存，不执行）",
+        "description": "保存/更新异常计划（D26）：STORE_ADMIN/OPS；仅保存 plan_json，不执行动作；非 CLOSED；写审计/版本影响；返回 AnomalyTicket",
         "security": [
           {
             "bearerAuth": []
@@ -19446,19 +19582,13 @@
           "ops-approval"
         ],
         "summary": "审计查询",
-        "description": "审计查询",
+        "description": "审计查询（D26）：active 店铺成员只读；仅当前店铺；按 biz_type/biz_id/action/actor_type/actor_id/trace_id/from/to 过滤；分页/sort(created_at)；敏感字段脱敏",
         "security": [
           {
             "bearerAuth": []
           }
         ],
         "parameters": [
-          {
-            "$ref": "#/components/parameters/From"
-          },
-          {
-            "$ref": "#/components/parameters/To"
-          },
           {
             "name": "biz_type",
             "in": "query",
@@ -19508,6 +19638,21 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/From"
+          },
+          {
+            "$ref": "#/components/parameters/To"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -19624,7 +19769,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/ops/store-configs/{configType}": {
@@ -24342,25 +24489,38 @@
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/AdCampaignStatus"
           },
           "budget_cents": {
             "type": "integer",
             "minimum": 0
           },
           "target_roas": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
           },
           "start_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "end_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "approval_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "version": {
@@ -24373,7 +24533,8 @@
           "name",
           "status",
           "budget_cents"
-        ]
+        ],
+        "description": "广告活动（D26）；DRAFT→ACTIVE 通过审批发布/人工激活，ACTIVE→PAUSED 通过 PAUSE_AD_CAMPAIGN，PAUSED→ACTIVE 通过 RESUME_AD_CAMPAIGN；预算仅通过 UPDATE_AD_CAMPAIGN_BUDGET 修改"
       },
       "AdMetrics": {
         "type": "object",
@@ -24381,18 +24542,20 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/AdMetricItem"
             }
           },
           "summary": {
             "type": "object",
-            "description": "按公式计算的 CTR/CPC/CVR/ROAS 聚合结果；分母为 0 返回 null 并标记"
+            "additionalProperties": true,
+            "description": "聚合指标：impressions/clicks/spend_cents/conversions/revenue_cents 与 CTR/CPC/CVR/ROAS；分母为 0 时返回 null 并标记 NO_IMPRESSIONS/NO_CLICKS/NO_SPEND"
           }
         },
         "required": [
           "items",
           "summary"
-        ]
+        ],
+        "description": "广告指标（D26）：按日期/活动/商品聚合；模拟平台上报口径，不与内部订单 GMV 对账"
       },
       "AdAnomalyFinding": {
         "type": "object",
@@ -24410,20 +24573,21 @@
             "format": "uuid"
           },
           "anomaly_type": {
-            "type": "string"
+            "$ref": "#/components/schemas/AdAnomalyType"
           },
           "stat_date": {
             "type": "string",
             "format": "date"
           },
           "severity": {
-            "type": "string"
+            "$ref": "#/components/schemas/Severity"
           },
           "evidence_json": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": true
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/FindingStatus"
           }
         },
         "required": [
@@ -24432,7 +24596,8 @@
           "anomaly_type",
           "severity",
           "status"
-        ]
+        ],
+        "description": "广告异常发现（D26）：需包含异常类型/活动/商品/日期/当前值/基线值/阈值/样本量/计算时间/配置版本；active_key 未关闭去重"
       },
       "AdImportBatch": {
         "type": "object",
@@ -24452,10 +24617,10 @@
             "type": "string"
           },
           "import_mode": {
-            "type": "string"
+            "$ref": "#/components/schemas/AdImportMode"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/AdImportStatus"
           },
           "total_rows": {
             "type": "integer"
@@ -24472,7 +24637,19 @@
           "errors": {
             "type": "array",
             "items": {
-              "type": "object"
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "row_no": {
+                  "type": "integer"
+                },
+                "error_code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
             }
           },
           "created_at": {
@@ -24480,7 +24657,10 @@
             "format": "date-time"
           },
           "finished_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         },
@@ -24490,7 +24670,8 @@
           "file_sha256",
           "import_mode",
           "status"
-        ]
+        ],
+        "description": "广告 CSV 导入批次（D26）：CSV 表头 campaign_id,stat_date,impressions,clicks,spend_cents,conversions,revenue_cents；任一行无效整批拒绝；同 file_sha256+import_mode 返回已有批次"
       },
       "SupportTicket": {
         "type": "object",
@@ -24508,31 +24689,57 @@
             "format": "uuid"
           },
           "order_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "intent": {
-            "type": "string"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SupportIntent"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "priority": {
-            "type": "string"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SupportPriority"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/SupportTicketStatus"
           },
           "assignee_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "channel": {
             "type": "string"
           },
           "last_agent_run_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "closed_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "messages": {
@@ -24550,7 +24757,8 @@
           "store_id",
           "user_id",
           "status"
-        ]
+        ],
+        "description": "客服工单（D26）；状态 OPEN/PROCESSING/WAITING_USER/MANUAL/RESOLVED/CLOSED；消息/引用/运行关联"
       },
       "SupportMessage": {
         "type": "object",
@@ -24564,30 +24772,44 @@
             "format": "uuid"
           },
           "sender_type": {
-            "type": "string"
+            "$ref": "#/components/schemas/SupportSenderType"
           },
           "sender_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "content": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 5000
           },
           "citations_json": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
-              "type": "object"
+              "type": "object",
+              "additionalProperties": true
             }
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/SupportMessageStatus"
           },
           "run_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "sent_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         },
@@ -24611,11 +24833,14 @@
             "format": "uuid"
           },
           "user_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "audience": {
-            "type": "string"
+            "$ref": "#/components/schemas/NotificationAudience"
           },
           "notification_type": {
             "type": "string"
@@ -24627,13 +24852,20 @@
             "type": "string"
           },
           "payload_json": {
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/NotificationStatus"
           },
           "read_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "created_at": {
@@ -24649,7 +24881,8 @@
           "title",
           "content",
           "status"
-        ]
+        ],
+        "description": "通知记录（D26）；audience USER 时 user_id 必须存在，STORE_OPS 时 user_id 为空；通知不替代业务状态"
       },
       "AnomalyTicket": {
         "type": "object",
@@ -24663,7 +24896,7 @@
             "format": "uuid"
           },
           "anomaly_type": {
-            "type": "string"
+            "$ref": "#/components/schemas/AnomalyType"
           },
           "scope_type": {
             "type": "string"
@@ -24673,23 +24906,36 @@
             "format": "uuid"
           },
           "order_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "risk_level": {
-            "type": "string"
+            "$ref": "#/components/schemas/Severity"
           },
           "priority": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "P1",
+              "P2",
+              "P3"
+            ]
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/AnomalyTicketStatus"
           },
           "evidence_json": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": true
           },
           "plan_json": {
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
           },
           "first_detected_at": {
             "type": "string",
@@ -24700,11 +24946,17 @@
             "format": "date-time"
           },
           "closed_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "close_reason": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "version": {
             "type": "integer"
@@ -24725,7 +24977,8 @@
           "risk_level",
           "priority",
           "status"
-        ]
+        ],
+        "description": "异常工单（D26）：按 store+anomaly_type+scope_type+scope_id 未关闭去重；证据/计划/动作；六类检测规则见 §5.7"
       },
       "AnomalyAction": {
         "type": "object",
@@ -24743,23 +24996,39 @@
             "format": "uuid"
           },
           "action_type": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "EXPEDITE_WAREHOUSE",
+              "CONTACT_CUSTOMER",
+              "MARK_ORDER_RISK",
+              "MANUAL_TAKEOVER"
+            ]
           },
           "params_json": {
             "type": "object"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/AnomalyActionStatus"
           },
           "approval_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "result_json": {
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
           },
           "executed_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         },
@@ -24768,7 +25037,8 @@
           "ticket_id",
           "action_type",
           "status"
-        ]
+        ],
+        "description": "异常动作记录（D26）：中风险动作提案/执行；MANUAL_TAKEOVER 为直接动作码不进审批"
       },
       "ApprovalRequest": {
         "type": "object",
@@ -26932,6 +27202,199 @@
           "active": {
             "type": "boolean",
             "default": true
+          }
+        }
+      },
+      "AdCampaignStatus": {
+        "type": "string",
+        "enum": [
+          "DRAFT",
+          "ACTIVE",
+          "PAUSED",
+          "ENDED"
+        ]
+      },
+      "AdImportMode": {
+        "type": "string",
+        "enum": [
+          "REJECT_DUPLICATE",
+          "OVERWRITE",
+          "APPEND_NEW_ONLY"
+        ]
+      },
+      "AdImportStatus": {
+        "type": "string",
+        "enum": [
+          "UPLOADED",
+          "VALIDATING",
+          "READY",
+          "CONFIRM_PENDING",
+          "APPLIED",
+          "REJECTED",
+          "FAILED"
+        ]
+      },
+      "AdAnomalyType": {
+        "type": "string",
+        "enum": [
+          "NO_CONVERSION_SPEND",
+          "LOW_ROAS",
+          "CTR_DROP",
+          "CPC_SPIKE",
+          "OUT_OF_STOCK_AD"
+        ]
+      },
+      "FindingStatus": {
+        "type": "string",
+        "enum": [
+          "OPEN",
+          "ACKNOWLEDGED",
+          "CLOSED"
+        ]
+      },
+      "SupportTicketStatus": {
+        "type": "string",
+        "enum": [
+          "OPEN",
+          "PROCESSING",
+          "WAITING_USER",
+          "MANUAL",
+          "RESOLVED",
+          "CLOSED"
+        ]
+      },
+      "SupportIntent": {
+        "type": "string",
+        "enum": [
+          "ORDER_STATUS",
+          "LOGISTICS",
+          "PRODUCT_INFO",
+          "INVENTORY",
+          "REFUND_RETURN",
+          "MODIFY_ADDRESS",
+          "COMPLAINT",
+          "URGENT",
+          "HUMAN"
+        ]
+      },
+      "SupportPriority": {
+        "type": "string",
+        "enum": [
+          "P1",
+          "P2",
+          "P3"
+        ]
+      },
+      "SupportSenderType": {
+        "type": "string",
+        "enum": [
+          "USER",
+          "AGENT",
+          "STAFF",
+          "SYSTEM"
+        ]
+      },
+      "SupportMessageStatus": {
+        "type": "string",
+        "enum": [
+          "DRAFT",
+          "SENT"
+        ]
+      },
+      "NotificationAudience": {
+        "type": "string",
+        "enum": [
+          "USER",
+          "STORE_OPS"
+        ]
+      },
+      "NotificationStatus": {
+        "type": "string",
+        "enum": [
+          "CREATED",
+          "SENT",
+          "READ",
+          "FAILED"
+        ]
+      },
+      "AnomalyType": {
+        "type": "string",
+        "enum": [
+          "LATE_SHIPMENT",
+          "LOGISTICS_STALLED",
+          "REFUND_SURGE",
+          "AMOUNT_MISMATCH",
+          "STATE_INCONSISTENCY",
+          "PAYMENT_EXCEPTION"
+        ]
+      },
+      "AnomalyTicketStatus": {
+        "type": "string",
+        "enum": [
+          "OPEN",
+          "ANALYZING",
+          "PENDING_APPROVAL",
+          "PENDING_CONFIRMATION",
+          "EXECUTING",
+          "VERIFYING",
+          "CLOSED",
+          "REJECTED",
+          "FAILED",
+          "REPLAN",
+          "MANUAL"
+        ]
+      },
+      "AnomalyActionStatus": {
+        "type": "string",
+        "enum": [
+          "REQUESTED",
+          "WAITING",
+          "EXECUTED",
+          "FAILED",
+          "REJECTED",
+          "CANCELLED"
+        ]
+      },
+      "AdMetricItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "campaign_id",
+          "stat_date",
+          "impressions",
+          "clicks",
+          "spend_cents",
+          "conversions",
+          "revenue_cents"
+        ],
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stat_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "impressions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "clicks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "spend_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "conversions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revenue_cents": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }
