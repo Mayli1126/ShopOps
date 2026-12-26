@@ -82,11 +82,11 @@ export const routeSpecs: RouteSpec[] = [
 
   // Ops overview and product/inventory
   opsRoute('/ops', '运营概览', '运营端工作台；无店铺时展示创建店铺入口，不展示伪造指标。', AUTHENTICATED_NON_PLATFORM_ACCESS, true, '概览'),
-  opsRoute('/ops/products', '商品管理', '商品列表骨架，待接入版本、合规与审批状态。', OPS_READ_ACCESS, true, '商品与库存'),
-  opsRoute('/ops/products/:id', '商品详情', '商品详情与版本/合规骨架，待接入商品接口。', OPS_READ_ACCESS, false, '商品与库存'),
-  opsRoute('/ops/inventory', '库存管理', '库存与流水骨架，待接入库存接口。', OPS_READ_ACCESS, true, '商品与库存'),
-  opsRoute('/ops/inventory/alerts', '库存预警', '库存预警列表骨架，待接入预警规则数据。', OPS_READ_ACCESS, true, '商品与库存'),
-  opsRoute('/ops/purchase-orders', '采购单', '采购单与到货骨架，待接入采购接口。', OPS_READ_ACCESS, true, '商品与库存'),
+  opsRoute('/ops/products', '商品管理', '本店商品列表：状态/类目/关键词筛选与分页排序，展示合规/风险/版本/最低价；STORE_ADMIN/OPS 可新建/编辑草稿、合规检查与提交审批提案，CS/APPROVER 只读。', STORE_ACCESS, true, '商品与库存'),
+  opsRoute('/ops/products/:id', '商品详情', '商品详情：展示 OpsProductDetail、SKU、当前审批跳转与合规问题/建议、版本历史快照；发布/改价/下架/回滚只创建审批提案不直接执行。', STORE_ACCESS, false, '商品与库存'),
+  opsRoute('/ops/inventory', '库存管理', '本店库存列表：展示 on_hand/reserved/locked/available、销量/可售天数/建议补货与预警投影；SKU 详情/侧栏展示策略，STORE_ADMIN/OPS 可编辑策略并提交库存调整/采购审批提案，CS/APPROVER 只读。', STORE_ACCESS, true, '商品与库存'),
+  opsRoute('/ops/inventory/alerts', '库存预警', '库存预警列表：状态/类型/SKU 过滤、分页排序与证据展示；STORE_ADMIN/OPS 可确认（OPEN→ACKNOWLEDGED）或人工关闭（原因必填≤255），CLOSED 不再操作。', STORE_ACCESS, true, '商品与库存'),
+  opsRoute('/ops/purchase-orders', '采购单', '本店采购单列表：状态/SKU 筛选、分页排序与到货确认（quantity 1..剩余未到、note≤512、幂等键）；STORE_ADMIN/OPS 可操作，CS/APPROVER 只读（同时提供 /ops/procurement 别名）。', STORE_ACCESS, true, '商品与库存'),
 
   // Ops orders/refunds/support
   opsRoute('/ops/orders', '订单管理', '运营订单列表：本店订单/支付/退款摘要与分页筛选，STORE_ADMIN/OPS 可发货，CS/APPROVER 只读。', STORE_ACCESS, true, '订单与售后'),

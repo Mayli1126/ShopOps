@@ -12,6 +12,8 @@ import com.shopops.catalog.repository.CatalogRows;
 import com.shopops.catalog.repository.OpsProductRepository;
 import com.shopops.catalog.support.CatalogQuerySupport;
 import com.shopops.catalog.support.ProductJsonSupport;
+import com.shopops.approval.repository.ApprovalRepository;
+import com.shopops.approval.service.ApprovalViewMapper;
 import com.shopops.common.audit.SecurityAuditService;
 import com.shopops.common.error.ApiException;
 import com.shopops.common.error.ErrorCode;
@@ -32,17 +34,23 @@ public class OpsProductService {
     private final StoreAuthzService storeAuthzService;
     private final SecurityAuditService securityAuditService;
     private final ProductJsonSupport jsonSupport;
+    private final ApprovalRepository approvalRepository;
+    private final ApprovalViewMapper approvalViewMapper;
 
     public OpsProductService(OpsProductRepository opsProductRepository,
                              CatalogCategoryRepository categoryRepository,
                              StoreAuthzService storeAuthzService,
                              SecurityAuditService securityAuditService,
-                             ProductJsonSupport jsonSupport) {
+                             ProductJsonSupport jsonSupport,
+                             ApprovalRepository approvalRepository,
+                             ApprovalViewMapper approvalViewMapper) {
         this.opsProductRepository = opsProductRepository;
         this.categoryRepository = categoryRepository;
         this.storeAuthzService = storeAuthzService;
         this.securityAuditService = securityAuditService;
         this.jsonSupport = jsonSupport;
+        this.approvalRepository = approvalRepository;
+        this.approvalViewMapper = approvalViewMapper;
     }
 
     public PageResult<OpsProductSummaryResponse> listProducts(String status, String categoryId,
@@ -108,7 +116,8 @@ public class OpsProductService {
                 product.createdAt(),
                 product.updatedAt(),
                 compliance,
-                null);
+                approvalRepository.findCurrentByBiz(context.storeId(), "product", product.id())
+                        .map(approvalViewMapper::toResponse).orElse(null));
     }
 
     public PageResult<ProductVersionResponse> listVersions(String id, Integer page, Integer pageSize) {

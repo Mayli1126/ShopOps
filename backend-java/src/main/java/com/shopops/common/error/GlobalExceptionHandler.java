@@ -50,6 +50,13 @@ public class GlobalExceptionHandler {
         return build(ex.getErrorCode(), ex.getMessage(), ex.getDetails());
     }
 
+    @ExceptionHandler(UnprocessableValidationException.class)
+    public ResponseEntity<ErrorResponse> handleUnprocessableValidation(
+            UnprocessableValidationException ex) {
+        return ResponseEntity.status(422).body(ErrorResponse.of(
+                ErrorCode.VALIDATION_ERROR, ex.getMessage(), ex.getDetails()));
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleMethodArgumentNotValid(MethodArgumentNotValidException ex) {
         return validationError(ex.getBindingResult().getAllErrors());

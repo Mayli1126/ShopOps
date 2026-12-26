@@ -1,6 +1,6 @@
-# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易 + T09-F 支付模拟 + T10-F 物流/评价/发货 + T11-F 审批中心 + T12-F 退款/退货/质检）
+# ShopOps 前端（T04 骨架 + T06-F 认证/店铺/成员 + T07-F 商城目录 + T08-F 消费者交易 + T09-F 支付模拟 + T10-F 物流/评价/发货 + T11-F 审批中心 + T12-F 退款/退货/质检 + T13-F 商品运营 + T14-F 库存/采购）
 
-React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录、消费者购物车/地址/结算/订单、支付/模拟支付、物流轨迹/确认收货/评价、退款/退货/质检售后，以及运营端订单管理/发货/模拟物流事件、退款处理与审批中心；补偿、秒杀、优惠券等后续业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
+React 18 + TypeScript + Vite + Ant Design 5 + ECharts 6 + SSE 客户端。已接入真实登录/刷新/退出、店铺管理、成员管理、商城目录、消费者购物车/地址/结算/订单、支付/模拟支付、物流轨迹/确认收货/评价、退款/退货/质检售后、商品运营/合规/版本、库存/预警/采购单，以及运营端订单管理/发货/模拟物流事件、退款处理与审批中心；补偿、秒杀、优惠券等后续业务页面仍为占位/禁用状态，明确标识「待后续接入」，不展示伪造的业务成功数据。
 
 ## 环境与命令
 
@@ -30,7 +30,7 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - 公共：`/login`、`/register`
 - 商城公共：`/`、`/category/:categoryId`、`/search`、`/products/:id`、`/flash-sales`、`/flash-sales/:activityId`、`/coupons`
 - 消费者：`/cart`、`/checkout`、`/addresses`、`/orders`、`/orders/:id`、`/my-coupons`、`/notifications`、`/support`、`/support/:ticketId`
-- 运营端：`/ops` 及商品/库存/采购/订单/退款/广告/客服/异常/营销/审批/审计/通知/Agent/Trace/评测/知识/记忆/店铺/成员 全部子路由；其中 `/ops/orders`、`/ops/refunds` 与详情已接入真实页面
+- 运营端：`/ops` 及商品/库存/采购/订单/退款/广告/客服/异常/营销/审批/审计/通知/Agent/Trace/评测/知识/记忆/店铺/成员 全部子路由；其中 `/ops/products`、`/ops/products/:id`、`/ops/inventory`、`/ops/inventory/alerts`、`/ops/purchase-orders`（兼容 `/ops/procurement` 别名）、`/ops/orders`、`/ops/refunds` 与详情已接入真实页面
 
 `src/app/routes.tsx` 使用集中式 `RouteAccess` 元数据与守卫：
 
@@ -120,7 +120,21 @@ pnpm gen:api       # 从 ../specs 重新生成 OpenAPI 类型与错误码目录
 - 消费者订单详情 `OrderRefundsSection`：退款入口与可退信息完全依据后端 `refund_eligible/refundable_cents/refundable_items/refund_window_ends_at`，不从订单状态推断资格；申请弹窗仅允许 `REFUND_ONLY`（选择后端返回的全部可退明细）与 `RETURN_REFUND`（可勾选明细），`reason_code` 必填、`reason_text` trim≤512，金额只读展示由后端计算，不提交前端金额；取消仅 `PENDING_APPROVAL` 或 `AWAITING_RETURN` 且退货单 `CREATED`；提交退货物流仅 `AWAITING_RETURN` 且退货单 `CREATED`，`tracking_no` trim 1..128；`INSPECTING/REFUNDING` 只读，终态无操作；展示退款状态/类型/原因/金额/明细/退货单/质检/失败原因，不展示 `payment_refund_no`/`external_refund_no`；所有操作后刷新订单详情。
 - 运营端 `/ops/refunds`：URL 状态 `status/refund_type/from/to/page/page_size/sort`（status/refund_type 仅枚举值，sort 白名单仅 `created_at`，默认 `-created_at`，`page_size≤100`）；仅展示当前店铺退款，所有 active 店铺角色可只读查看，平台管理员显示无权限且不请求；卡片展示状态/类型/金额/原因/退货进度/创建时间，仅当 `approval_id` 存在时提供 `/ops/approvals/{approvalId}` “查看审批”链接。
 - 运营端 `/ops/refunds/:id`：展示基本信息、金额与结果、退款明细、退货单、质检备注与失败原因；内部支付/退款单号不展示。D24 操作矩阵：`return-received` 仅退款 `AWAITING_RETURN` 且退货单 `CREATED/IN_TRANSIT`，角色 `STORE_ADMIN/OPS/CS`；`inspection` 仅退款与退货单均 `INSPECTING`，角色 `STORE_ADMIN/OPS`，备注必填 1..2000 字符、证据可选 JSON 对象（拒绝数组/非法 JSON）；`manual-close` 仅退款 `REFUNDING/FAILED`，角色 `STORE_ADMIN/OPS/APPROVER`，原因必填 trim≤512；CS/APPROVER 其余状态只读，平台管理员不可进入；冲突错误展示 errorCatalog 文案并保留当前操作以支持同 key 重试。
-- T12-F 不提供补偿申请表单、不调用 `/api/ops/actions`；退款详情的审批入口仅为跳转 `/ops/approvals/{approvalId}`。不实现 T13+ 真实退款通道与后续业务。
+- T12-F 模块不提供补偿申请表单、不调用 `/api/ops/actions`；退款详情的审批入口仅为跳转 `/ops/approvals/{approvalId}`。不实现 T13+ 真实退款通道与后续业务。
+
+## 商品运营（T13-F / D25）
+
+- API：`src/api/opsProducts.ts` 封装 `GET/POST /api/ops/products`、`GET/PUT /api/ops/products/{id}`、`POST /api/ops/products/{id}/compliance`、`GET /api/ops/products/{id}/versions`；`src/api/opsActions.ts` 封装 `POST /api/ops/actions`（均 `storeScoped:true`/`X-Store-Id`，写操作显式 UUIDv7 `Idempotency-Key`）。
+- `/ops/products`：URL 状态 `status/category_id/keyword/page/page_size/sort`（sort 白名单仅 `created_at`，默认 `-created_at`）；展示状态/合规/风险/版本/最低价/创建时间；`STORE_ADMIN/OPS` 可新建草稿（`POST /api/ops/products`，表单校验 SPU/类目 UUID/标题/SKU 编码/价格成本非负/规格 JSON/安全图片 URL，元转分）与编辑草稿（加载详情后 `PUT`，携带 `expected_version`），`CS/APPROVER` 只读，平台管理员不进入；`PUBLISHING/ONLINE/DELETED` 隐藏编辑入口。
+- `/ops/products/:id`：展示 `OpsProductDetail`、SKU、当前审批跳转 `/ops/approvals/{id}`、合规检查结果（issues 的 severity/field/message/suggestion）与版本历史（`version_no DESC`，快照/合规/来源）；`STORE_ADMIN/OPS` 可编辑草稿（仅 DRAFT/PENDING_REVIEW/APPROVED/REJECTED/OFFLINE/PUBLISH_FAILED）、触发合规检查（POST compliance）并通过 `POST /api/ops/actions` 提交 `PUBLISH_PRODUCT`（需合规 PASS）/`UPDATE_PRODUCT_PRICE`（仅 ONLINE，`sku_prices` 对象为变更 SKU 分价）/`OFFLINE_PRODUCT`（仅 ONLINE）/`ROLLBACK_PRODUCT_VERSION`（ONLINE/OFFLINE，`target_version_no`）审批提案；不直接执行发布/改价/下架/回滚，成功后刷新并提示审批链接。
+- 所有写操作使用 `useIdempotentAction` 防双击、失败保留同 key 重试、成功后刷新，不乐观更新；错误走 errorCatalog，不展示堆栈/密钥/PII。
+
+## 库存/预警/采购（T14-F / D25）
+
+- API：`src/api/opsInventory.ts` 封装库存列表/详情、预警列表/ack/close、策略列表/更新、采购单列表/到货确认（均 `X-Store-Id`；到货确认显式 `Idempotency-Key`）；`/ops/procurement` 复用采购单页面。
+- `/ops/inventory`：URL 状态 `status`（预警类型投影筛选）/`sku_id/page/page_size/sort`；展示 `on_hand/reserved/locked/available`、销量/可售天数/建议补货与有效预警投影；SKU 详情侧栏加载库存与策略，`STORE_ADMIN/OPS` 可编辑策略（六字段非负整数、携带 `expected_version`，保存后重新 GET 库存与策略）并提交 `ADJUST_INVENTORY`（`sku_id/delta/reason`）与 `CREATE_PURCHASE_ORDER`（`sku_id/quantity/supplier/expected_at`）审批提案；`CS/APPROVER` 只读，平台管理员不进入。
+- `/ops/inventory/alerts`：URL 状态 `status/alert_type/sku_id/page/page_size/sort`；展示预警状态/类型/严重度/证据 JSON 与关闭信息；仅 `STORE_ADMIN/OPS` 可操作：`OPEN→ACKNOWLEDGED` 确认、`OPEN/ACKNOWLEDGED→CLOSED` 人工关闭（原因 trim 必填≤255），`CLOSED` 不再显示操作；写操作使用幂等 key，成功后刷新。
+- `/ops/purchase-orders`：URL 状态 `status/sku_id/page/page_size/sort`；展示状态、供应商、预计到货、采购/已收/剩余数量与审批链接；仅 `STORE_ADMIN/OPS` 可对 `ORDERED/PARTIALLY_RECEIVED` 执行到货确认（quantity 必须为 `1..剩余未到` 整数、note 可选≤512、显式 `Idempotency-Key`），成功后重新 GET 刷新状态；`CS/APPROVER` 只读，平台管理员不进入。
 
 ## 请求层
 
@@ -164,5 +178,5 @@ scripts/healthcheck core
 ## 明确不包含（当前边界）
 
 - 不伪造登录成功或业务数据；认证/店铺/成员接口失败时展示真实接口错误与可恢复状态。
-- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；T09-F 实现消费者支付/模拟支付交互（不接真实第三方支付、不持有签名 secret）；T10-F 实现消费者物流/确认收货/评价与运营订单/发货/模拟物流事件（不实现补发、真实物流承运商）；T11-F 实现审批/确认中心页面与 D16/D21 决策交互（不实现后端业务执行）；T12-F 实现消费者退款/退货申请与运营退款/退货/质检/手工关闭页面（不实现补偿表单、`/api/ops/actions`、真实退款通道、T13+ 业务）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现秒杀/优惠券等 T15/T18 业务逻辑。
+- T06-F 只实现认证会话、店铺（名称/时区）与成员管理；T07-F 实现商城目录只读页面（首页/类目/搜索/详情）；T08-F 实现购物车/地址/结算/订单页面与真实加购；T09-F 实现消费者支付/模拟支付交互（不接真实第三方支付、不持有签名 secret）；T10-F 实现消费者物流/确认收货/评价与运营订单/发货/模拟物流事件（不实现补发、真实物流承运商）；T11-F 实现审批/确认中心页面与 D16/D21 决策交互（不实现后端业务执行）；T12-F 实现消费者退款/退货申请与运营退款/退货/质检/手工关闭页面（不实现补偿表单、`/api/ops/actions`、真实退款通道）；T13-F 实现商品运营草稿/合规/版本与发布/改价/下架/回滚审批提案（不直接执行发布或修改线上状态）；T14-F 实现库存/策略/预警确认关闭/采购单到货确认与库存调整/采购审批提案（不直接执行库存调整或创建采购单）；不实现店铺 owner 转让、其他店铺配置编辑，也不实现 T15～T19/T24 秒杀/优惠券/广告/Agent 页面与真实外部平台。
 - 不接真实 Run/SSE 后端（T21/T24），不引入 Playwright E2E（T29 负责）。

@@ -63,6 +63,20 @@ public class ApprovalRepository {
         return rows.stream().findFirst();
     }
 
+    public Optional<ApprovalRow> findCurrentByBiz(String storeId, String bizType, String bizId) {
+        List<ApprovalRow> rows = jdbcTemplate.query(
+                "SELECT a.*, " + displayName("ru") + " AS requester_name, "
+                        + displayName("du") + " AS decided_by_name "
+                        + "FROM approval_requests a "
+                        + "LEFT JOIN users ru ON ru.id = a.requester_user_id "
+                        + "LEFT JOIN users du ON du.id = a.decided_by "
+                        + "WHERE a.store_id = ? AND a.biz_type = ? AND a.biz_id = ? "
+                        + "AND a.status IN ('PENDING','APPROVED') "
+                        + "ORDER BY a.created_at DESC, a.id DESC LIMIT 1",
+                (rs, rowNum) -> mapApproval(rs), storeId, bizType, bizId);
+        return rows.stream().findFirst();
+    }
+
     public Optional<ApprovalRow> findByRequestKey(String requestKey) {
         List<ApprovalRow> rows = jdbcTemplate.query(
                 "SELECT a.*, " + displayName("ru") + " AS requester_name, "

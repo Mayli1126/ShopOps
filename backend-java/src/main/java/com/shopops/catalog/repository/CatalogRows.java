@@ -43,7 +43,8 @@ public final class CatalogRows {
 
     public record OpsSkuRow(String id, String storeId, String productId, String skuCode,
                             String specJson, long priceCents, long costCents, String status,
-                            long version, Long onHand, Long reserved, Long locked) {
+                            long version, LocalDateTime deletedAt, Long onHand, Long reserved,
+                            Long locked) {
     }
 
     public record ComplianceCheckRow(String id, String storeId, String productId, int versionNo,

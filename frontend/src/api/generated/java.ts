@@ -1009,13 +1009,13 @@ export interface paths {
         };
         /**
          * 本店商品分页/筛选
-         * @description 本店商品分页/筛选
+         * @description 本店商品分页/筛选（D25）：status/category_id（含后代）/keyword（title/brand/description/spu_code）；page/page_size/sort 白名单 created_at；active 店铺成员只读
          */
         get: operations["listOpsProducts"];
         put?: never;
         /**
          * 创建商品草稿
-         * @description 创建商品草稿
+         * @description 创建商品草稿（D25）：STORE_ADMIN/OPS；生成产品 DRAFT + 初始 SKU（ACTIVE）+ version_no=1 快照（source=CREATE）+ 审计；spu_code 店内唯一；返回 201 Product
          */
         post: operations["createOpsProduct"];
         delete?: never;
@@ -1038,7 +1038,7 @@ export interface paths {
         get: operations["getOpsProduct"];
         /**
          * 编辑草稿/撤回重编辑；写新版本
-         * @description 编辑草稿/撤回重编辑；写新版本
+         * @description 编辑商品草稿/撤回重编辑（D25）：STORE_ADMIN/OPS；仅 DRAFT/PENDING_REVIEW/APPROVED/REJECTED/OFFLINE/PUBLISH_FAILED；PUBLISHING/ONLINE/DELETED 返回 STATE_CONFLICT；PENDING_REVIEW/APPROVED 期间编辑会终止原审批并置回 DRAFT；修改内容递增 version_no 并追加 product_versions 快照（source DRAFT_EDIT；如含 SKU 价格变化记录快照），重置 compliance_status 需重新检查；expected_version 提供时不一致返回 PRODUCT_VERSION_CONFLICT；skus 按 sku_id/sku_code 更新或新增，不删除未列 SKU
          */
         put: operations["updateOpsProduct"];
         post?: never;
@@ -1059,7 +1059,7 @@ export interface paths {
         put?: never;
         /**
          * 触发/重新检查合规
-         * @description 触发/重新检查合规
+         * @description 触发/重新检查合规（D25）：STORE_ADMIN/OPS；针对当前 version_no 执行确定性检查，写入 product_compliance_checks 与 products.compliance_status，返回 ComplianceResult；DRAFT/PENDING_REVIEW/APPROVED/REJECTED/OFFLINE/PUBLISH_FAILED 可检查；PUBLISHING/ONLINE/DELETED 返回 STATE_CONFLICT；FAIL 返回 200 ComplianceResult（issues 非空），不抛 422；审计
          */
         post: operations["checkProductCompliance"];
         delete?: never;
@@ -1077,7 +1077,7 @@ export interface paths {
         };
         /**
          * 商品版本列表/快照
-         * @description 商品版本列表/快照
+         * @description 商品版本列表/快照（D25）：返回 PageData<ProductVersion>，按 version_no DESC；source 记录 CREATE/DRAFT_EDIT/SUBMIT/PRICE_CHANGE/ROLLBACK；不可修改快照
          */
         get: operations["listOpsProductVersions"];
         put?: never;
@@ -1117,7 +1117,7 @@ export interface paths {
         };
         /**
          * 本店库存列表
-         * @description 本店库存列表
+         * @description 本店库存列表（D25）：返回 Inventory（含 available、销量/可售天数/建议补货、有效预警类型投影）；active 店铺成员只读；page/page_size/sort(created_at)
          */
         get: operations["listOpsInventory"];
         put?: never;
@@ -1137,7 +1137,7 @@ export interface paths {
         };
         /**
          * 库存、预留、锁定、可用
-         * @description 库存、预留、锁定、可用
+         * @description SKU 库存详情（D25）：available=on_hand-reserved-locked>=0；含销量/建议补货/有效预警投影；不存在 404
          */
         get: operations["getOpsInventory"];
         put?: never;
@@ -1157,7 +1157,7 @@ export interface paths {
         };
         /**
          * 库存预警列表/证据
-         * @description 库存预警列表/证据
+         * @description 库存预警列表/证据（D25）：active 店铺成员只读；按 status/alert_type/sku_id 过滤；分页/sort(created_at)；OPEN/ACKNOWLEDGED/CLOSED 与 active_key 去重
          */
         get: operations["listOpsInventoryAlerts"];
         put?: never;
@@ -1179,7 +1179,7 @@ export interface paths {
         put?: never;
         /**
          * 确认库存预警
-         * @description 确认库存预警
+         * @description 确认库存预警（D25）：STORE_ADMIN/OPS；仅 OPEN→ACKNOWLEDGED（已 ACKNOWLEDGED 同状态幂等返回，CLOSED 返回 409 STATE_CONFLICT）；写审计
          */
         post: operations["ackOpsInventoryAlert"];
         delete?: never;
@@ -1199,7 +1199,7 @@ export interface paths {
         put?: never;
         /**
          * 人工关闭不一致等预警（必须原因）
-         * @description 人工关闭不一致等预警（必须原因）
+         * @description 人工关闭不一致等预警（D25）：STORE_ADMIN/OPS；reason trim 必填≤255；OPEN/ACKNOWLEDGED→CLOSED，置 closed_at、close_reason、active_key=NULL，写审计；已 CLOSED 同状态幂等返回；其他非法转换 409 STATE_CONFLICT
          */
         post: operations["closeOpsInventoryAlert"];
         delete?: never;
@@ -1217,7 +1217,7 @@ export interface paths {
         };
         /**
          * 库存策略列表
-         * @description 库存策略列表
+         * @description 库存策略列表（D25）：active 店铺成员只读；分页返回 PageData<InventoryPolicy>
          */
         get: operations["listOpsInventoryPolicies"];
         put?: never;
@@ -1238,7 +1238,7 @@ export interface paths {
         get?: never;
         /**
          * 设置 SKU 安全库存/提前期策略（只改策略不改库存）
-         * @description 设置 SKU 安全库存/提前期策略（只改策略不改库存）
+         * @description 设置 SKU 安全库存/提前期策略（D25）：STORE_ADMIN/OPS；只改策略不改库存；字段非负；expected_version 提供时与现有库存策略 version 不一致返回 409 VERSION_CONFLICT；写审计；返回 InventoryPolicy
          */
         put: operations["updateOpsInventoryPolicy"];
         post?: never;
@@ -1257,7 +1257,7 @@ export interface paths {
         };
         /**
          * 采购单列表
-         * @description 采购单列表
+         * @description 采购单列表（D25）：active 店铺成员只读；按 status/sku_id 过滤；分页/sort(created_at)；含 received_quantity/approval_id/供应商/预计到货
          */
         get: operations["listOpsPurchaseOrders"];
         put?: never;
@@ -1279,7 +1279,7 @@ export interface paths {
         put?: never;
         /**
          * 采购到货确认（幂等，增加库存/流水）
-         * @description 采购到货确认（幂等，增加库存/流水）
+         * @description 采购到货确认（D25）：STORE_ADMIN/OPS + X-Store-Id + Idempotency-Key；仅 ORDERED/PARTIALLY_RECEIVED；quantity 1..剩余未到数量（超出 422 VALIDATION_ERROR）；同事务写 purchase_order_receipts、inventory on_hand+=quantity（PURCHASE_RECEIPT 流水）、更新 received_quantity 与状态 PARTIALLY_RECEIVED/RECEIVED、审计；同 key 重放首次 PurchaseOrder；返回 201
          */
         post: operations["receiveOpsPurchaseOrder"];
         delete?: never;
@@ -2854,21 +2854,23 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** @description 合规检查结果；PASS 才允许提交发布；D25 */
         ComplianceResult: {
             /** Format: uuid */
             product_id: string;
             version_no: number;
-            status: string;
+            status: components["schemas"]["ComplianceStatus"];
             issues: {
-                code?: string;
-                severity?: string;
-                field?: string;
-                message?: string;
-                suggestion?: string;
+                code: string;
+                /** @enum {string} */
+                severity: "ERROR" | "WARNING" | "INFO";
+                field?: string | null;
+                message: string;
+                suggestion?: string | null;
             }[];
-            checker_version?: string;
+            checker_version?: string | null;
             /** Format: date-time */
-            checked_at?: string;
+            checked_at?: string | null;
         };
         /** @description 响应体只包含 access token 元数据；refresh token 仅通过 HttpOnly Cookie 传输，不在 body 返回。 */
         AuthTokens: {
@@ -2922,6 +2924,7 @@ export interface components {
             /** @enum {string} */
             status: "ACTIVE" | "DISABLED";
         };
+        /** @description 商品（D25）；status 9 态；min_price_cents 由有效 SKU 派生；compliance_status/risk_level 可空 */
         Product: {
             /** Format: uuid */
             id: string;
@@ -2931,16 +2934,16 @@ export interface components {
             /** Format: uuid */
             category_id?: string;
             title: string;
-            brand?: string;
-            description?: string;
-            selling_points_json?: string[];
-            images_json?: string[];
-            status: string;
+            brand?: string | null;
+            description?: string | null;
+            selling_points_json?: string[] | null;
+            images_json?: string[] | null;
+            status: components["schemas"]["ProductStatus"];
             current_version_no: number;
-            compliance_status?: string;
-            risk_level?: string;
+            compliance_status?: components["schemas"]["ComplianceStatus"] | null;
+            risk_level?: components["schemas"]["Severity"] | null;
             version?: number;
-            min_price_cents?: number;
+            min_price_cents?: number | null;
             skus?: components["schemas"]["ProductSku"][];
             /** Format: date-time */
             created_at?: string;
@@ -2955,27 +2958,35 @@ export interface components {
             /** Format: uuid */
             product_id: string;
             sku_code: string;
-            spec_json?: Record<string, never>;
+            spec_json?: {
+                [key: string]: unknown;
+            } | null;
             price_cents: number;
             cost_cents: number;
-            status: string;
+            status: components["schemas"]["ProductSkuStatus"];
             version?: number;
-            available?: number;
+            available?: number | null;
         };
+        /** @description 不可变商品版本快照；version_no 单调递增，source 记录 CREATE/DRAFT_EDIT/SUBMIT/PRICE_CHANGE/ROLLBACK */
         ProductVersion: {
             /** Format: uuid */
             id?: string;
             /** Format: uuid */
             product_id?: string;
             version_no: number;
-            snapshot_json: Record<string, never>;
-            compliance_json?: Record<string, never>;
+            snapshot_json: {
+                [key: string]: unknown;
+            };
+            compliance_json?: {
+                [key: string]: unknown;
+            } | null;
             /** Format: uuid */
-            operator_id?: string;
-            source: string;
+            operator_id?: string | null;
+            source: components["schemas"]["ProductVersionSource"];
             /** Format: date-time */
-            created_at?: string;
+            created_at?: string | null;
         };
+        /** @description 库存记录（D25）：available=on_hand-reserved-locked>=0；附加字段为销量/建议补货/预警投影（可空） */
         Inventory: {
             /** Format: uuid */
             id?: string;
@@ -2990,7 +3001,22 @@ export interface components {
             version?: number;
             /** Format: date-time */
             updated_at?: string;
+            sku_code?: string | null;
+            product_id?: string | null;
+            product_title?: string | null;
+            spec_json?: {
+                [key: string]: unknown;
+            } | null;
+            suggested_qty?: number | null;
+            sellable_days?: number | null;
+            paid_qty_7d?: number | null;
+            net_sales_qty_7d?: number | null;
+            avg_daily_net_sales_7d?: number | null;
+            on_order_qty?: number | null;
+            target_stock?: number | null;
+            alert_types?: components["schemas"]["InventoryAlertType"][];
         };
+        /** @description SKU 库存策略覆盖（只改策略不改库存；D25） */
         InventoryPolicy: {
             /** Format: uuid */
             id?: string;
@@ -3006,6 +3032,7 @@ export interface components {
             slow_moving_min_available: number;
             version?: number;
         };
+        /** @description 库存预警（D25）：同一 store+sku+alert_type 未关闭仅一条 active_key；证据含阈值/计算时间 */
         InventoryAlert: {
             /** Format: uuid */
             id: string;
@@ -3013,17 +3040,22 @@ export interface components {
             store_id?: string;
             /** Format: uuid */
             sku_id: string;
-            alert_type: string;
-            status: string;
-            severity: string;
-            evidence_json: Record<string, never>;
-            active_key?: string;
+            alert_type: components["schemas"]["InventoryAlertType"];
+            status: components["schemas"]["InventoryAlertStatus"];
+            severity: components["schemas"]["Severity"];
+            evidence_json: {
+                [key: string]: unknown;
+            };
+            active_key?: string | null;
             /** Format: date-time */
-            opened_at?: string;
+            opened_at?: string | null;
             /** Format: date-time */
-            closed_at?: string;
-            close_reason?: string;
+            closed_at?: string | null;
+            close_reason?: string | null;
+            /** Format: date-time */
+            acknowledged_at?: string | null;
         };
+        /** @description 采购单（D25）：仅 CREATE_PURCHASE_ORDER 审批执行成功后创建（ORDERED）；到货确认增加库存并写 PURCHASE_RECEIPT 流水 */
         PurchaseOrder: {
             /** Format: uuid */
             id: string;
@@ -3033,15 +3065,17 @@ export interface components {
             sku_id: string;
             quantity: number;
             received_quantity: number;
-            status: string;
+            status: components["schemas"]["PurchaseOrderStatus"];
             /** Format: uuid */
-            approval_id?: string;
-            supplier?: string;
+            approval_id?: string | null;
+            supplier?: string | null;
             /** Format: date-time */
-            expected_at?: string;
+            expected_at?: string | null;
             version?: number;
             /** Format: date-time */
-            created_at?: string;
+            created_at?: string | null;
+            sku_code?: string | null;
+            product_title?: string | null;
         };
         Cart: {
             /** Format: uuid */
@@ -3849,12 +3883,8 @@ export interface components {
             skus: components["schemas"]["MallProductSku"][];
         };
         OpsProductDetail: components["schemas"]["Product"] & {
-            compliance?: {
-                [key: string]: unknown;
-            } | null;
-            current_approval?: {
-                [key: string]: unknown;
-            } | null;
+            compliance?: components["schemas"]["ComplianceResult"] | null;
+            current_approval?: components["schemas"]["ApprovalRequest"] | null;
         };
         CheckoutPreviewItem: {
             /** Format: uuid */
@@ -4132,6 +4162,37 @@ export interface components {
             completed_at?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** @enum {string} */
+        ProductStatus: "DRAFT" | "PENDING_REVIEW" | "APPROVED" | "PUBLISHING" | "ONLINE" | "PUBLISH_FAILED" | "REJECTED" | "OFFLINE" | "DELETED";
+        /** @enum {string} */
+        ProductSkuStatus: "ACTIVE" | "INACTIVE";
+        /** @enum {string} */
+        ComplianceStatus: "PASS" | "FAIL";
+        /** @enum {string} */
+        ProductVersionSource: "CREATE" | "DRAFT_EDIT" | "SUBMIT" | "PRICE_CHANGE" | "ROLLBACK";
+        /** @enum {string} */
+        InventoryAlertType: "OUT_OF_STOCK" | "LOW_STOCK" | "STOCKOUT_SOON" | "SLOW_MOVING" | "INVENTORY_INCONSISTENT";
+        /** @enum {string} */
+        InventoryAlertStatus: "OPEN" | "ACKNOWLEDGED" | "CLOSED";
+        /** @enum {string} */
+        Severity: "LOW" | "MEDIUM" | "HIGH";
+        /** @enum {string} */
+        PurchaseOrderStatus: "ORDERED" | "PARTIALLY_RECEIVED" | "RECEIVED" | "CANCELLED";
+        ProductDraftSku: {
+            /**
+             * Format: uuid
+             * @description 更新已有 SKU 时可传；创建/新增时省略
+             */
+            sku_id?: string;
+            sku_code: string;
+            spec?: {
+                [key: string]: unknown;
+            } | null;
+            price_cents: number;
+            cost_cents: number;
+            /** @default true */
+            active: boolean;
         };
     };
     responses: {
@@ -8835,7 +8896,7 @@ export interface operations {
     listOpsProducts: {
         parameters: {
             query?: {
-                status?: string;
+                status?: components["schemas"]["ProductStatus"];
                 category_id?: string;
                 keyword?: string;
                 /** @description 页码，从 1 开始 */
@@ -8940,16 +9001,11 @@ export interface operations {
                     /** Format: uuid */
                     category_id: string;
                     title: string;
-                    brand: string;
-                    description: string;
-                    selling_points?: string[];
-                    images?: string[];
-                    skus: {
-                        sku_code: string;
-                        spec?: Record<string, never>;
-                        price_cents: number;
-                        cost_cents: number;
-                    }[];
+                    brand: string | null;
+                    description: string | null;
+                    selling_points?: string[] | null;
+                    images?: string[] | null;
+                    skus: components["schemas"]["ProductDraftSku"][];
                 };
             };
         };
@@ -9127,11 +9183,12 @@ export interface operations {
             content: {
                 "application/json": {
                     title?: string;
-                    brand?: string;
-                    description?: string;
-                    selling_points?: string[];
-                    images?: string[];
-                    skus?: Record<string, never>[];
+                    brand?: string | null;
+                    description?: string | null;
+                    selling_points?: string[] | null;
+                    images?: string[] | null;
+                    skus?: components["schemas"]["ProductDraftSku"][];
+                    /** @description 提供时校验 products.version；不一致 409 PRODUCT_VERSION_CONFLICT */
                     expected_version?: number;
                 };
             };
@@ -9492,7 +9549,14 @@ export interface operations {
         parameters: {
             query?: {
                 sku_id?: string;
-                status?: string;
+                /** @description 按当前有效预警类型筛选 */
+                status?: "OUT_OF_STOCK" | "LOW_STOCK" | "STOCKOUT_SOON" | "SLOW_MOVING" | "INVENTORY_INCONSISTENT";
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -9656,9 +9720,15 @@ export interface operations {
     listOpsInventoryAlerts: {
         parameters: {
             query?: {
-                status?: string;
-                alert_type?: string;
+                status?: components["schemas"]["InventoryAlertStatus"];
+                alert_type?: components["schemas"]["InventoryAlertType"];
                 sku_id?: string;
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -9928,6 +9998,10 @@ export interface operations {
         parameters: {
             query?: {
                 sku_id?: string;
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -10112,8 +10186,14 @@ export interface operations {
     listOpsPurchaseOrders: {
         parameters: {
             query?: {
-                status?: string;
+                status?: components["schemas"]["PurchaseOrderStatus"];
                 sku_id?: string;
+                /** @description 页码，从 1 开始 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页数量，默认 20，最大 100 */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 排序白名单仅 created_at：created_at 升序或 -created_at 降序 */
+                sort?: components["parameters"]["Sort"];
             };
             header: {
                 /** @description 店铺上下文；服务端实时校验成员关系 */
@@ -10211,7 +10291,7 @@ export interface operations {
             content: {
                 "application/json": {
                     quantity: number;
-                    note?: string;
+                    note?: string | null;
                 };
             };
         };

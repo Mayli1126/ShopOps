@@ -17,6 +17,8 @@ shopops:
     cookie:
       secure: false
   service-token: test-service-token
+  test:
+    mock-action-handlers: true
   order:
     timeout-scan-enabled: false
   approval:

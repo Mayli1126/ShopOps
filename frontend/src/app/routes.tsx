@@ -27,9 +27,15 @@ import { OpsOrdersPage } from '@/pages/ops/OpsOrdersPage';
 import { OpsOrderDetailPage } from '@/pages/ops/OpsOrderDetailPage';
 import { OpsRefundsPage } from '@/pages/ops/OpsRefundsPage';
 import { OpsRefundDetailPage } from '@/pages/ops/OpsRefundDetailPage';
+import { OpsProductsPage } from '@/pages/ops/OpsProductsPage';
+import { OpsProductDetailPage } from '@/pages/ops/OpsProductDetailPage';
+import { OpsInventoryPage } from '@/pages/ops/OpsInventoryPage';
+import { OpsInventoryAlertsPage } from '@/pages/ops/OpsInventoryAlertsPage';
+import { OpsPurchaseOrdersPage } from '@/pages/ops/OpsPurchaseOrdersPage';
 import { PublicOnly } from '@/components/guards/PublicOnly';
 import { RequireAccess } from '@/components/guards/RequireAccess';
 import { RequireAuth } from '@/components/guards/RequireAuth';
+import type { RouteAccess } from '@/types';
 
 function pageForSpec(spec: RouteSpec): ReactNode {
   if (spec.path === '/') return <MallHomePage />;
@@ -51,6 +57,11 @@ function pageForSpec(spec: RouteSpec): ReactNode {
   if (spec.path === '/ops/orders/:id') return <OpsOrderDetailPage />;
   if (spec.path === '/ops/refunds') return <OpsRefundsPage />;
   if (spec.path === '/ops/refunds/:id') return <OpsRefundDetailPage />;
+  if (spec.path === '/ops/products') return <OpsProductsPage />;
+  if (spec.path === '/ops/products/:id') return <OpsProductDetailPage />;
+  if (spec.path === '/ops/inventory') return <OpsInventoryPage />;
+  if (spec.path === '/ops/inventory/alerts') return <OpsInventoryAlertsPage />;
+  if (spec.path === '/ops/purchase-orders') return <OpsPurchaseOrdersPage />;
   return <PlaceholderPage route={spec} />;
 }
 
@@ -67,6 +78,11 @@ const mallChildren: RouteObject[] = [
   { path: '*', element: <NotFoundPage /> },
 ];
 
+const STORE_BUSINESS_ACCESS: RouteAccess = {
+  kind: 'store',
+  roles: ['STORE_ADMIN', 'OPS', 'CS', 'APPROVER'],
+};
+
 const opsChildren: RouteObject[] = [
   ...OPS_ROUTE_SPECS.map((spec): RouteObject => {
     const relative = spec.path === '/ops' ? '' : spec.path.replace(/^\/ops\//, '');
@@ -77,6 +93,14 @@ const opsChildren: RouteObject[] = [
       ? { index: true, element }
       : { path: relative, element };
   }),
+  {
+    path: 'procurement',
+    element: (
+      <RequireAccess access={STORE_BUSINESS_ACCESS}>
+        <OpsPurchaseOrdersPage />
+      </RequireAccess>
+    ),
+  },
   { path: '*', element: <NotFoundPage /> },
 ];
 

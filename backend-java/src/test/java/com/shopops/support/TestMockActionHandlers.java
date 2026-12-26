@@ -14,6 +14,7 @@ import com.shopops.approval.spi.PreHookResult;
 import com.shopops.common.error.ApiException;
 import com.shopops.common.error.ErrorCode;
 import com.shopops.common.id.UuidV7;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -34,6 +35,8 @@ import java.util.UUID;
  */
 @Configuration
 @Profile("test")
+@ConditionalOnProperty(prefix = "shopops.test", name = "mock-action-handlers",
+        havingValue = "true", matchIfMissing = true)
 public class TestMockActionHandlers {
     private static final List<String> PUBLISH_ALLOWED_PROPOSE_STATES = List.of(
             "DRAFT", "PENDING_REVIEW", "REJECTED", "PUBLISH_FAILED");
