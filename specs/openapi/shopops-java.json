@@ -7687,7 +7687,7 @@
           "ops-product"
         ],
         "summary": "本店商品分页/筛选",
-        "description": "本店商品分页/筛选",
+        "description": "本店商品分页/筛选（D25）：status/category_id（含后代）/keyword（title/brand/description/spu_code）；page/page_size/sort 白名单 created_at；active 店铺成员只读",
         "security": [
           {
             "bearerAuth": []
@@ -7699,7 +7699,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/ProductStatus"
             }
           },
           {
@@ -7853,7 +7853,7 @@
           "ops-product"
         ],
         "summary": "创建商品草稿",
-        "description": "创建商品草稿",
+        "description": "创建商品草稿（D25）：STORE_ADMIN/OPS；生成产品 DRAFT + 初始 SKU（ACTIVE）+ version_no=1 快照（source=CREATE）+ 审计；spu_code 店内唯一；返回 201 Product",
         "security": [
           {
             "bearerAuth": []
@@ -7990,19 +7990,31 @@
                     "type": "string"
                   },
                   "brand": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "description": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "selling_points": {
-                    "type": "array",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
                     "items": {
                       "type": "string"
                     }
                   },
                   "images": {
-                    "type": "array",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
                     "items": {
                       "type": "string"
                     }
@@ -8011,29 +8023,7 @@
                     "type": "array",
                     "minItems": 1,
                     "items": {
-                      "type": "object",
-                      "properties": {
-                        "sku_code": {
-                          "type": "string"
-                        },
-                        "spec": {
-                          "type": "object"
-                        },
-                        "price_cents": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "cost_cents": {
-                          "type": "integer",
-                          "minimum": 0
-                        }
-                      },
-                      "required": [
-                        "sku_code",
-                        "price_cents",
-                        "cost_cents"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ProductDraftSku"
                     }
                   }
                 },
@@ -8182,7 +8172,7 @@
           "ops-product"
         ],
         "summary": "编辑草稿/撤回重编辑；写新版本",
-        "description": "编辑草稿/撤回重编辑；写新版本",
+        "description": "编辑商品草稿/撤回重编辑（D25）：STORE_ADMIN/OPS；仅 DRAFT/PENDING_REVIEW/APPROVED/REJECTED/OFFLINE/PUBLISH_FAILED；PUBLISHING/ONLINE/DELETED 返回 STATE_CONFLICT；PENDING_REVIEW/APPROVED 期间编辑会终止原审批并置回 DRAFT；修改内容递增 version_no 并追加 product_versions 快照（source DRAFT_EDIT；如含 SKU 价格变化记录快照），重置 compliance_status 需重新检查；expected_version 提供时不一致返回 PRODUCT_VERSION_CONFLICT；skus 按 sku_id/sku_code 更新或新增，不删除未列 SKU",
         "security": [
           {
             "bearerAuth": []
@@ -8332,19 +8322,31 @@
                     "type": "string"
                   },
                   "brand": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "description": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "selling_points": {
-                    "type": "array",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
                     "items": {
                       "type": "string"
                     }
                   },
                   "images": {
-                    "type": "array",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
                     "items": {
                       "type": "string"
                     }
@@ -8352,11 +8354,13 @@
                   "skus": {
                     "type": "array",
                     "items": {
-                      "type": "object"
+                      "$ref": "#/components/schemas/ProductDraftSku"
                     }
                   },
                   "expected_version": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "提供时校验 products.version；不一致 409 PRODUCT_VERSION_CONFLICT"
                   }
                 },
                 "required": [],
@@ -8374,7 +8378,7 @@
           "ops-product"
         ],
         "summary": "触发/重新检查合规",
-        "description": "触发/重新检查合规",
+        "description": "触发/重新检查合规（D25）：STORE_ADMIN/OPS；针对当前 version_no 执行确定性检查，写入 product_compliance_checks 与 products.compliance_status，返回 ComplianceResult；DRAFT/PENDING_REVIEW/APPROVED/REJECTED/OFFLINE/PUBLISH_FAILED 可检查；PUBLISHING/ONLINE/DELETED 返回 STATE_CONFLICT；FAIL 返回 200 ComplianceResult（issues 非空），不抛 422；审计",
         "security": [
           {
             "bearerAuth": []
@@ -8522,7 +8526,7 @@
           "ops-product"
         ],
         "summary": "商品版本列表/快照",
-        "description": "商品版本列表/快照",
+        "description": "商品版本列表/快照（D25）：返回 PageData<ProductVersion>，按 version_no DESC；source 记录 CREATE/DRAFT_EDIT/SUBMIT/PRICE_CHANGE/ROLLBACK；不可修改快照",
         "security": [
           {
             "bearerAuth": []
@@ -8785,7 +8789,7 @@
           "ops-inventory"
         ],
         "summary": "本店库存列表",
-        "description": "本店库存列表",
+        "description": "本店库存列表（D25）：返回 Inventory（含 available、销量/可售天数/建议补货、有效预警类型投影）；active 店铺成员只读；page/page_size/sort(created_at)",
         "security": [
           {
             "bearerAuth": []
@@ -8806,8 +8810,25 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "enum": [
+                "OUT_OF_STOCK",
+                "LOW_STOCK",
+                "STOCKOUT_SOON",
+                "SLOW_MOVING",
+                "INVENTORY_INCONSISTENT"
+              ]
+            },
+            "description": "按当前有效预警类型筛选"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -8924,7 +8945,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/ops/inventory/{skuId}": {
@@ -8934,7 +8957,7 @@
           "ops-inventory"
         ],
         "summary": "库存、预留、锁定、可用",
-        "description": "库存、预留、锁定、可用",
+        "description": "SKU 库存详情（D25）：available=on_hand-reserved-locked>=0；含销量/建议补货/有效预警投影；不存在 404",
         "security": [
           {
             "bearerAuth": []
@@ -9059,7 +9082,7 @@
           "ops-inventory"
         ],
         "summary": "库存预警列表/证据",
-        "description": "库存预警列表/证据",
+        "description": "库存预警列表/证据（D25）：active 店铺成员只读；按 status/alert_type/sku_id 过滤；分页/sort(created_at)；OPEN/ACKNOWLEDGED/CLOSED 与 active_key 去重",
         "security": [
           {
             "bearerAuth": []
@@ -9071,7 +9094,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/InventoryAlertStatus"
             }
           },
           {
@@ -9079,7 +9102,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/InventoryAlertType"
             }
           },
           {
@@ -9090,6 +9113,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -9206,7 +9238,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/ops/inventory/alerts/{id}/ack": {
@@ -9216,7 +9250,7 @@
           "ops-inventory"
         ],
         "summary": "确认库存预警",
-        "description": "确认库存预警",
+        "description": "确认库存预警（D25）：STORE_ADMIN/OPS；仅 OPEN→ACKNOWLEDGED（已 ACKNOWLEDGED 同状态幂等返回，CLOSED 返回 409 STATE_CONFLICT）；写审计",
         "security": [
           {
             "bearerAuth": []
@@ -9352,7 +9386,7 @@
           "ops-inventory"
         ],
         "summary": "人工关闭不一致等预警（必须原因）",
-        "description": "人工关闭不一致等预警（必须原因）",
+        "description": "人工关闭不一致等预警（D25）：STORE_ADMIN/OPS；reason trim 必填≤255；OPEN/ACKNOWLEDGED→CLOSED，置 closed_at、close_reason、active_key=NULL，写审计；已 CLOSED 同状态幂等返回；其他非法转换 409 STATE_CONFLICT",
         "security": [
           {
             "bearerAuth": []
@@ -9487,7 +9521,9 @@
                 "type": "object",
                 "properties": {
                   "reason": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
                   }
                 },
                 "required": [
@@ -9507,7 +9543,7 @@
           "ops-inventory"
         ],
         "summary": "库存策略列表",
-        "description": "库存策略列表",
+        "description": "库存策略列表（D25）：active 店铺成员只读；分页返回 PageData<InventoryPolicy>",
         "security": [
           {
             "bearerAuth": []
@@ -9522,6 +9558,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -9648,7 +9690,7 @@
           "ops-inventory"
         ],
         "summary": "设置 SKU 安全库存/提前期策略（只改策略不改库存）",
-        "description": "设置 SKU 安全库存/提前期策略（只改策略不改库存）",
+        "description": "设置 SKU 安全库存/提前期策略（D25）：STORE_ADMIN/OPS；只改策略不改库存；字段非负；expected_version 提供时与现有库存策略 version 不一致返回 409 VERSION_CONFLICT；写审计；返回 InventoryPolicy",
         "security": [
           {
             "bearerAuth": []
@@ -9783,22 +9825,28 @@
                 "type": "object",
                 "properties": {
                   "safety_stock": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                   },
                   "lead_time_days": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                   },
                   "safety_cover_days": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                   },
                   "near_stockout_days": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                   },
                   "slow_moving_days": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                   },
                   "slow_moving_min_available": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                   },
                   "expected_version": {
                     "type": "integer"
@@ -9826,7 +9874,7 @@
           "ops-inventory"
         ],
         "summary": "采购单列表",
-        "description": "采购单列表",
+        "description": "采购单列表（D25）：active 店铺成员只读；按 status/sku_id 过滤；分页/sort(created_at)；含 received_quantity/approval_id/供应商/预计到货",
         "security": [
           {
             "bearerAuth": []
@@ -9838,7 +9886,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/PurchaseOrderStatus"
             }
           },
           {
@@ -9849,6 +9897,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
           },
           {
             "$ref": "#/components/parameters/StoreIdHeader"
@@ -9965,7 +10022,9 @@
         ],
         "x-idempotency-required": false,
         "x-store-header-required": true,
-        "x-sort-whitelist": []
+        "x-sort-whitelist": [
+          "created_at"
+        ]
       }
     },
     "/api/ops/purchase-orders/{id}/receipts": {
@@ -9975,7 +10034,7 @@
           "ops-inventory"
         ],
         "summary": "采购到货确认（幂等，增加库存/流水）",
-        "description": "采购到货确认（幂等，增加库存/流水）",
+        "description": "采购到货确认（D25）：STORE_ADMIN/OPS + X-Store-Id + Idempotency-Key；仅 ORDERED/PARTIALLY_RECEIVED；quantity 1..剩余未到数量（超出 422 VALIDATION_ERROR）；同事务写 purchase_order_receipts、inventory on_hand+=quantity（PURCHASE_RECEIPT 流水）、更新 received_quantity 与状态 PARTIALLY_RECEIVED/RECEIVED、审计；同 key 重放首次 PurchaseOrder；返回 201",
         "security": [
           {
             "bearerAuth": []
@@ -10120,7 +10179,11 @@
                     "minimum": 1
                   },
                   "note": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 512
                   }
                 },
                 "required": [
@@ -22266,36 +22329,59 @@
             "type": "integer"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/ComplianceStatus"
           },
           "issues": {
             "type": "array",
             "items": {
               "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "code",
+                "severity",
+                "message"
+              ],
               "properties": {
                 "code": {
                   "type": "string"
                 },
                 "severity": {
-                  "type": "string"
+                  "type": "string",
+                  "enum": [
+                    "ERROR",
+                    "WARNING",
+                    "INFO"
+                  ]
                 },
                 "field": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "message": {
                   "type": "string"
                 },
                 "suggestion": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
           },
           "checker_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "checked_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         },
@@ -22304,7 +22390,8 @@
           "version_no",
           "status",
           "issues"
-        ]
+        ],
+        "description": "合规检查结果；PASS 才允许提交发布；D25"
       },
       "AuthTokens": {
         "type": "object",
@@ -22498,40 +22585,69 @@
             "type": "string"
           },
           "brand": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "description": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "selling_points_json": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "type": "string"
             }
           },
           "images_json": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "type": "string"
             }
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/ProductStatus"
           },
           "current_version_no": {
             "type": "integer"
           },
           "compliance_status": {
-            "type": "string"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComplianceStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "risk_level": {
-            "type": "string"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Severity"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "type": "integer"
           },
           "min_price_cents": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 0
           },
           "skus": {
@@ -22556,7 +22672,8 @@
           "title",
           "status",
           "current_version_no"
-        ]
+        ],
+        "description": "商品（D25）；status 9 态；min_price_cents 由有效 SKU 派生；compliance_status/risk_level 可空"
       },
       "ProductSku": {
         "type": "object",
@@ -22577,7 +22694,11 @@
             "type": "string"
           },
           "spec_json": {
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
           },
           "price_cents": {
             "type": "integer",
@@ -22588,13 +22709,16 @@
             "minimum": 0
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/ProductSkuStatus"
           },
           "version": {
             "type": "integer"
           },
           "available": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 0
           }
         },
@@ -22622,20 +22746,31 @@
             "type": "integer"
           },
           "snapshot_json": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": true
           },
           "compliance_json": {
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
           },
           "operator_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "source": {
-            "type": "string"
+            "$ref": "#/components/schemas/ProductVersionSource"
           },
           "created_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         },
@@ -22643,7 +22778,8 @@
           "version_no",
           "snapshot_json",
           "source"
-        ]
+        ],
+        "description": "不可变商品版本快照；version_no 单调递增，source 记录 CREATE/DRAFT_EDIT/SUBMIT/PRICE_CHANGE/ROLLBACK"
       },
       "Inventory": {
         "type": "object",
@@ -22661,16 +22797,20 @@
             "format": "uuid"
           },
           "on_hand": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "reserved": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "locked": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "available": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "version": {
             "type": "integer"
@@ -22678,6 +22818,86 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "sku_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "spec_json": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "suggested_qty": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "sellable_days": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "paid_qty_7d": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "net_sales_qty_7d": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "avg_daily_net_sales_7d": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "on_order_qty": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "target_stock": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "alert_types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InventoryAlertType"
+            }
           }
         },
         "required": [
@@ -22686,7 +22906,8 @@
           "reserved",
           "locked",
           "available"
-        ]
+        ],
+        "description": "库存记录（D25）：available=on_hand-reserved-locked>=0；附加字段为销量/建议补货/预警投影（可空）"
       },
       "InventoryPolicy": {
         "type": "object",
@@ -22704,22 +22925,28 @@
             "format": "uuid"
           },
           "safety_stock": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "lead_time_days": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "safety_cover_days": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "near_stockout_days": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "slow_moving_days": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "slow_moving_min_available": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "version": {
             "type": "integer"
@@ -22733,7 +22960,8 @@
           "near_stockout_days",
           "slow_moving_days",
           "slow_moving_min_available"
-        ]
+        ],
+        "description": "SKU 库存策略覆盖（只改策略不改库存；D25）"
       },
       "InventoryAlert": {
         "type": "object",
@@ -22751,30 +22979,50 @@
             "format": "uuid"
           },
           "alert_type": {
-            "type": "string"
+            "$ref": "#/components/schemas/InventoryAlertType"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/InventoryAlertStatus"
           },
           "severity": {
-            "type": "string"
+            "$ref": "#/components/schemas/Severity"
           },
           "evidence_json": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": true
           },
           "active_key": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "opened_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "closed_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "close_reason": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "acknowledged_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [
@@ -22784,7 +23032,8 @@
           "status",
           "severity",
           "evidence_json"
-        ]
+        ],
+        "description": "库存预警（D25）：同一 store+sku+alert_type 未关闭仅一条 active_key；证据含阈值/计算时间"
       },
       "PurchaseOrder": {
         "type": "object",
@@ -22808,25 +23057,49 @@
             "type": "integer"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/PurchaseOrderStatus"
           },
           "approval_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "supplier": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "expected_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "version": {
             "type": "integer"
           },
           "created_at": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
+          },
+          "sku_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_title": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -22835,7 +23108,8 @@
           "quantity",
           "received_quantity",
           "status"
-        ]
+        ],
+        "description": "采购单（D25）：仅 CREATE_PURCHASE_ORDER 审批执行成功后创建（ORDERED）；到货确认增加库存并写 PURCHASE_RECEIPT 流水"
       },
       "Cart": {
         "type": "object",
@@ -25381,20 +25655,27 @@
             "additionalProperties": false,
             "properties": {
               "compliance": {
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "additionalProperties": true
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ComplianceResult"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "current_approval": {
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "additionalProperties": true
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ApprovalRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
-            }
+            },
+            "description": "商品详情（D25）：Product 基础字段 + 最新合规结果 + 当前进行中审批（可空）"
           }
         ]
       },
@@ -26541,6 +26822,118 @@
           }
         },
         "description": "退款回调 payload；refund.succeeded 必填 payment_refund_no；refund.failed 可带 failure_reason"
+      },
+      "ProductStatus": {
+        "type": "string",
+        "enum": [
+          "DRAFT",
+          "PENDING_REVIEW",
+          "APPROVED",
+          "PUBLISHING",
+          "ONLINE",
+          "PUBLISH_FAILED",
+          "REJECTED",
+          "OFFLINE",
+          "DELETED"
+        ]
+      },
+      "ProductSkuStatus": {
+        "type": "string",
+        "enum": [
+          "ACTIVE",
+          "INACTIVE"
+        ]
+      },
+      "ComplianceStatus": {
+        "type": "string",
+        "enum": [
+          "PASS",
+          "FAIL"
+        ]
+      },
+      "ProductVersionSource": {
+        "type": "string",
+        "enum": [
+          "CREATE",
+          "DRAFT_EDIT",
+          "SUBMIT",
+          "PRICE_CHANGE",
+          "ROLLBACK"
+        ]
+      },
+      "InventoryAlertType": {
+        "type": "string",
+        "enum": [
+          "OUT_OF_STOCK",
+          "LOW_STOCK",
+          "STOCKOUT_SOON",
+          "SLOW_MOVING",
+          "INVENTORY_INCONSISTENT"
+        ]
+      },
+      "InventoryAlertStatus": {
+        "type": "string",
+        "enum": [
+          "OPEN",
+          "ACKNOWLEDGED",
+          "CLOSED"
+        ]
+      },
+      "Severity": {
+        "type": "string",
+        "enum": [
+          "LOW",
+          "MEDIUM",
+          "HIGH"
+        ]
+      },
+      "PurchaseOrderStatus": {
+        "type": "string",
+        "enum": [
+          "ORDERED",
+          "PARTIALLY_RECEIVED",
+          "RECEIVED",
+          "CANCELLED"
+        ]
+      },
+      "ProductDraftSku": {
+        "type": "object",
+        "required": [
+          "sku_code",
+          "price_cents",
+          "cost_cents"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "更新已有 SKU 时可传；创建/新增时省略"
+          },
+          "sku_code": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "spec": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "price_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active": {
+            "type": "boolean",
+            "default": true
+          }
+        }
       }
     },
     "parameters": {
