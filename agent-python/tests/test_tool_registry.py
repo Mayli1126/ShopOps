@@ -53,6 +53,14 @@ def test_catalog_loads_all_62_tools_with_deterministic_hash() -> None:
     assert "generate_listing" in names
     assert "search_policy" in names
     assert "search_sop" in names
+    purchase_tool = first.require("propose_purchase_order")
+    assert set(purchase_tool.input_schema["required"]) == {
+        "sku_id",
+        "quantity",
+        "supplier",
+        "expected_at",
+    }
+    assert len(purchase_tool.input_schema["required"]) == 4
 
 
 def test_registry_filters_by_roles_domain_and_expert_allowlist() -> None:

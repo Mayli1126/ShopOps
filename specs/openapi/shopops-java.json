@@ -22337,6 +22337,170 @@
         "x-store-header-required": true,
         "x-sort-whitelist": []
       }
+    },
+    "/api/internal/approvals/{approvalId}/cancel": {
+      "post": {
+        "operationId": "cancelInternalApproval",
+        "tags": [
+          "internal"
+        ],
+        "summary": "Agent 运行取消时取消等待中的审批/确认（委托令牌 + 服务凭证）",
+        "description": "供 Python Runtime 在 Run 取消时尝试取消关联的 PENDING 审批/确认：仅允许委托令牌用户为审批申请人且审批属于同一店铺；若审批已执行/不可取消返回 STATE_CONFLICT 等；已执行动作不回滚；幂等键必填。",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "serviceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "approvalId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/AgentRunIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/TraceIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 512
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/ApprovalDecisionResponse"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-error-catalog": "../errors/error-codes.json",
+        "x-error-codes": [
+          "VALIDATION_ERROR",
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "CROSS_STORE_ACCESS",
+          "NOT_FOUND",
+          "STATE_CONFLICT",
+          "IDEMPOTENCY_CONFLICT",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR"
+        ],
+        "x-idempotency-required": true,
+        "x-store-header-required": false,
+        "x-sort-whitelist": []
+      }
     }
   },
   "components": {

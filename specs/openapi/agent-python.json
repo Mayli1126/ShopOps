@@ -563,7 +563,7 @@
             "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
-        "description": "将非终态 Run 置 CANCELLED；PENDING 审批尝试取消；APPROVED 尚未执行可竞争取消；已执行动作不可回滚；返回已执行/无法回滚动作。",
+        "description": "将非终态 Run 置 CANCELLED；PENDING 审批尝试取消；APPROVED 尚未执行可竞争取消；已执行动作不可回滚；返回已执行/无法回滚动作。；取消时尝试取消该 Run 等待中的 Java PENDING 审批/确认（best-effort），已执行动作不回滚并在响应中返回。",
         "parameters": [
           {
             "name": "runId",

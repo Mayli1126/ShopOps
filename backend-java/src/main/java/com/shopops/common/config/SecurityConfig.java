@@ -88,6 +88,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/internal/auth/delegation").authenticated()
                         .requestMatchers("/api/internal/tools/invoke")
                         .hasAuthority("ROLE_DELEGATION")
+                        .requestMatchers(HttpMethod.POST, "/api/internal/approvals/*/cancel")
+                        .hasAuthority("ROLE_DELEGATION")
                         .requestMatchers("/api/auth/logout", "/api/auth/me", "/api/stores/**")
                         .authenticated()
                         .requestMatchers(

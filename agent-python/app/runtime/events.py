@@ -194,15 +194,18 @@ class RabbitMQEventConsumerThread:
     def stop(self) -> None:
         self._stop.set()
         self.connected.clear()
-        connection = self._connection
-        if connection is not None:
-            try:
-                if connection.is_open:
-                    connection.close()
-            except Exception:
-                pass
         if self._thread is not None:
+            # Let the consumer thread close its own pika connection cleanly.
             self._thread.join(timeout=3.0)
+            if self._thread.is_alive():
+                connection = self._connection
+                if connection is not None:
+                    try:
+                        if connection.is_open:
+                            connection.close()
+                    except Exception:
+                        pass
+                self._thread.join(timeout=1.0)
             self._thread = None
 
     def _declare(self, channel: Any) -> None:

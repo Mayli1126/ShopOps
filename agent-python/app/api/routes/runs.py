@@ -239,7 +239,11 @@ async def cancel_run(
     run = _load_run(session, runId)
     service = _run_service(request)
     await service.access.ensure_run_access(run=run, user=user, trace_id=_trace_id(request))
-    cancelled, actions, message = service.cancel_run(session, run.id)
+    cancelled, actions, message = await service.cancel_run(
+        session,
+        run.id,
+        trace_id=_trace_id(request),
+    )
     return success_response(
         request,
         {

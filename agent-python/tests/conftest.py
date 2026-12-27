@@ -166,16 +166,13 @@ def _ensure_schema(url: str) -> None:
 
 @pytest.fixture(scope="session")
 def runtime_db_url() -> Iterator[str]:
-    candidates = [
-        os.environ.get("SHOPOPS_TEST_MYSQL_URL"),
-        os.environ.get("SHOPOPS_AGENT_DB_URL"),
-        "mysql+pymysql://shopops_python:change-me-python-db-password@127.0.0.1:3306/shopops_agent?charset=utf8mb4",
-    ]
-    for candidate in candidates:
-        if candidate and _can_connect(candidate):
-            _ensure_schema(candidate)
-            yield candidate
-            return
+    # Use an explicit disposable test database when provided; otherwise start an isolated
+    # Testcontainers MySQL so a running compose agent worker can never observe test runs.
+    override = os.environ.get("SHOPOPS_TEST_MYSQL_URL")
+    if override and _can_connect(override):
+        _ensure_schema(override)
+        yield override
+        return
     from testcontainers.mysql import MySqlContainer
 
     with MySqlContainer(

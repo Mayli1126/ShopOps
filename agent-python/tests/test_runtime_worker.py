@@ -189,7 +189,7 @@ async def test_worker_hitl_wait_event_resume_and_duplicate_event_idempotency(
                 ToolCallRequest(
                     call_id="call-po-1",
                     name="propose_purchase_order",
-                    arguments={"sku_id": SKU_ID, "quantity": 5},
+                    arguments={"sku_id": SKU_ID, "quantity": 5, "supplier": "供应商A", "expected_at": "2026-12-31T00:00:00Z"},
                 )
             ],
         ),
@@ -292,7 +292,7 @@ async def test_worker_hitl_approval_decided_rejected_continues_without_reexecuti
                 ToolCallRequest(
                     call_id="call-po-2",
                     name="propose_purchase_order",
-                    arguments={"sku_id": SKU_ID, "quantity": 1},
+                    arguments={"sku_id": SKU_ID, "quantity": 1, "supplier": "供应商A", "expected_at": "2026-12-31T00:00:00Z"},
                 )
             ],
         ),
@@ -587,7 +587,7 @@ async def test_worker_max_tool_calls_cost_budget_and_hitl_limit(runtime_settings
                     ToolCallRequest(
                         call_id="call-hitl-limit",
                         name="propose_purchase_order",
-                        arguments={"sku_id": SKU_ID, "quantity": 1},
+                        arguments={"sku_id": SKU_ID, "quantity": 1, "supplier": "供应商A", "expected_at": "2026-12-31T00:00:00Z"},
                     )
                 ],
             )
@@ -655,7 +655,7 @@ async def test_scheduler_wait_expiry_delegation_expiry_max_hours_and_active_time
                 ToolCallRequest(
                     call_id="call-wait-expire",
                     name="propose_purchase_order",
-                    arguments={"sku_id": SKU_ID, "quantity": 1},
+                    arguments={"sku_id": SKU_ID, "quantity": 1, "supplier": "供应商A", "expected_at": "2026-12-31T00:00:00Z"},
                 )
             ],
         ),

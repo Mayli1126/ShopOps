@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -47,6 +48,14 @@ class AuthzDecision:
     roles: list[str]
     store_id: str | None = None
     user_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ApprovalCancelResult:
+    approval_id: str
+    status: str
+    executed: bool = False
+    execution_result: dict[str, Any] | None = None
 
 
 def _safe_message(body: Any) -> str:
@@ -97,6 +106,7 @@ class JavaInternalClient:
         authorization: str | None = None,
         trace_id: str | None = None,
         agent_run_id: str | None = None,
+        idempotency_key: str | None = None,
         json_body: bool = True,
     ) -> dict[str, str]:
         headers = {
@@ -111,6 +121,8 @@ class JavaInternalClient:
             headers["X-Trace-Id"] = trace_id
         if agent_run_id:
             headers["X-Agent-Run-Id"] = agent_run_id
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
         return headers
 
     def _status_default_code(self, status_code: int, operation: str) -> ErrorCode:
@@ -240,6 +252,70 @@ class JavaInternalClient:
             scope=scope,
         )
 
+    async def cancel_approval(
+        self,
+        *,
+        approval_id: str,
+        run_id: str,
+        delegated_token: str,
+        trace_id: str,
+        idempotency_key: str,
+        reason: str = "run cancelled by user",
+        timeout_seconds: float | None = None,
+    ) -> ApprovalCancelResult:
+        """Best-effort cancellation of a pending Java approval/confirmation."""
+        client = self._get_client()
+        path = f"/api/internal/approvals/{quote(approval_id, safe='')}/cancel"
+        payload = {"reason": (reason or "run cancelled by user")[:512]}
+        try:
+            response = await client.post(
+                path,
+                json=payload,
+                headers=self._headers(
+                    authorization=f"Bearer {delegated_token}",
+                    trace_id=trace_id,
+                    agent_run_id=run_id,
+                    idempotency_key=idempotency_key,
+                ),
+                timeout=timeout_seconds or self._timeout,
+            )
+        except httpx.TimeoutException as exc:
+            raise JavaClientError(
+                ErrorCode.INTERNAL_ERROR,
+                "java approval cancel timed out",
+                retryable=True,
+                stage="approval_cancel",
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise JavaClientError(
+                ErrorCode.INTERNAL_ERROR,
+                "java approval cancel unavailable",
+                retryable=True,
+                stage="approval_cancel",
+            ) from exc
+        data = self._parse_success(response, "approval_cancel")
+        if not isinstance(data, dict):
+            raise JavaClientError(
+                ErrorCode.INTERNAL_ERROR,
+                "java approval cancel response invalid",
+                stage="approval_cancel",
+            )
+        returned_id = data.get("approval_id")
+        status = data.get("status")
+        if not isinstance(returned_id, str) or not returned_id.strip() or not isinstance(status, str) or not status.strip():
+            raise JavaClientError(
+                ErrorCode.INTERNAL_ERROR,
+                "java approval cancel response missing fields",
+                stage="approval_cancel",
+            )
+        execution_result = data.get("execution_result")
+        return ApprovalCancelResult(
+            approval_id=returned_id.strip(),
+            status=status.strip(),
+            executed=bool(data.get("executed", False)),
+            execution_result=dict(execution_result) if isinstance(execution_result, dict) else None,
+        )
+
     async def invoke_tool(
         self,
         *,
@@ -306,6 +382,7 @@ def create_java_client(settings: Any) -> JavaInternalClient:
 
 
 __all__ = [
+    "ApprovalCancelResult",
     "AuthzDecision",
     "DelegationCredential",
     "JavaClientError",

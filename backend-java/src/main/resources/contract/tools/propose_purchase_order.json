@@ -59,7 +59,9 @@
     },
     "required": [
       "sku_id",
-      "quantity"
+      "quantity",
+      "supplier",
+      "expected_at"
     ]
   },
   "output_schema": {

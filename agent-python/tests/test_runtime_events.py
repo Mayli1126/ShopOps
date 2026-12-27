@@ -212,7 +212,7 @@ async def test_rabbitmq_consumer_declares_durable_queue_and_processes_event(
                             ToolCallRequest(
                                 call_id="call-rabbit-1",
                                 name="propose_purchase_order",
-                                arguments={"sku_id": SKU_ID, "quantity": 2},
+                                arguments={"sku_id": SKU_ID, "quantity": 2, "supplier": "供应商A", "expected_at": "2026-12-31T00:00:00Z"},
                             )
                         ],
                     ),
@@ -226,10 +226,14 @@ async def test_rabbitmq_consumer_declares_durable_queue_and_processes_event(
         assert session.get(AgentRun, run_id).status == "WAITING_APPROVAL"
 
     consumer_handler = RuntimeEventConsumer(session_factory=db_session_factory)
+    # A dedicated durable test queue bound to the real exchange avoids racing with any
+    # concurrently running compose agent-python consumer on shopops.agent.events.
+    test_queue = f"{EVENT_QUEUE}.test-{uuid.uuid4().hex[:10]}"
     thread = RabbitMQEventConsumerThread(
         rabbitmq_url=rabbit_url,
         handler=consumer_handler,
         reconnect_seconds=0.2,
+        queue_name=test_queue,
     )
     thread.start()
     try:
@@ -253,9 +257,18 @@ async def test_rabbitmq_consumer_declares_durable_queue_and_processes_event(
         publish_connection = _connect_rabbit(rabbit_url)
         try:
             channel = publish_connection.channel()
-            # Queue/exchange are durable and survive broker restart.
-            declared = channel.queue_declare(queue=EVENT_QUEUE, passive=True)
+            # Fixed durable exchange/queue are declared and compatible; the test queue
+            # receives its own copy of the routed event.
+            channel.exchange_declare(
+                exchange=EVENT_EXCHANGE,
+                exchange_type="topic",
+                durable=True,
+                auto_delete=False,
+            )
+            declared = channel.queue_declare(queue=EVENT_QUEUE, durable=True, auto_delete=False)
             assert declared.method.queue == EVENT_QUEUE
+            declared_test = channel.queue_declare(queue=test_queue, passive=True)
+            assert declared_test.method.queue == test_queue
             channel.basic_publish(
                 exchange=EVENT_EXCHANGE,
                 routing_key="approval.executed",
@@ -297,6 +310,11 @@ async def test_rabbitmq_consumer_declares_durable_queue_and_processes_event(
             ) == event_count
     finally:
         thread.stop()
+        cleanup_connection = _connect_rabbit(rabbit_url)
+        try:
+            cleanup_connection.channel().queue_delete(queue=test_queue)
+        finally:
+            cleanup_connection.close()
 
     assert await worker.run_once() == run_id
     with db_session_factory() as session:

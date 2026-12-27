@@ -84,6 +84,44 @@ async def test_gateway_rejects_invalid_schema_and_identity_fields_without_java_c
     statuses = {row.call_id: row.status for row in store.rows}
     assert statuses["call-bad-schema"] == "FAILED"
     assert statuses["call-identity"] == "FAILED"
+    assert statuses["call-nested-identity"] == "FAILED"
+
+
+@pytest.mark.asyncio
+async def test_gateway_propose_purchase_order_requires_supplier_and_expected_at() -> None:
+    store = InMemoryToolCallStore()
+    gateway, java = _gateway(store=store)
+    base_args = {
+        "sku_id": PRODUCT_ID,
+        "quantity": 2,
+        "supplier": "供应商A",
+        "expected_at": "2026-12-31T00:00:00Z",
+    }
+    missing_supplier = {key: value for key, value in base_args.items() if key != "supplier"}
+    missing_expected = {key: value for key, value in base_args.items() if key != "expected_at"}
+
+    for call_id, args in (
+        ("call-missing-supplier", missing_supplier),
+        ("call-missing-expected-at", missing_expected),
+    ):
+        result = await gateway.invoke(
+            run_id=RUN_ID,
+            step_no=0,
+            call_id=call_id,
+            tool_name="propose_purchase_order",
+            args=args,
+            delegated_token="delegated-token",
+            caller_roles=["OPS"],
+            trace_id="trace-1",
+        )
+        assert result.status == "FAILED"
+        assert result.error_code == "VALIDATION_ERROR"
+    assert java.tool_calls == []
+    assert {row.call_id for row in store.rows} == {
+        "call-missing-supplier",
+        "call-missing-expected-at",
+    }
+    assert all(row.status == "FAILED" and row.error_code == "VALIDATION_ERROR" for row in store.rows)
 
 
 @pytest.mark.asyncio

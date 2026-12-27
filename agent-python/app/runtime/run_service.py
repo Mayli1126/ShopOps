@@ -22,7 +22,7 @@ from app.models.entities import (
     AgentRunWait,
     AgentToolCall,
 )
-from app.observability.redaction import redact_value
+from app.observability.redaction import redact_text, redact_value
 from app.runtime.credentials import TokenCipher
 from app.runtime.state_machine import TERMINAL_STATES, WAITING_STATES
 from app.runtime.time_utils import isoformat_utc, to_db_utc, utc_now
@@ -471,7 +471,92 @@ class RunService:
             )
         return actions
 
-    def cancel_run(self, session: Session, run_id: str) -> tuple[AgentRun, list[dict[str, Any]], str]:
+    async def _cancel_remote_approval(
+        self,
+        session: Session,
+        *,
+        run: AgentRun,
+        approval_id: str,
+        trace_id: str,
+    ) -> dict[str, Any]:
+        """Best-effort Java PENDING approval/confirmation cancellation; never raises or leaks tokens."""
+        idempotency_key = f"cancel:{run.id}:{approval_id}"
+        result: dict[str, Any] = {
+            "approval_id": approval_id,
+            "idempotency_key": idempotency_key,
+            "attempted": False,
+            "status": "SKIPPED",
+            "executed": False,
+            "error_code": None,
+            "http_status": None,
+            "message": "",
+            "recorded_at": isoformat_utc(utc_now()),
+        }
+        credential = session.execute(
+            select(AgentRunCredential).where(AgentRunCredential.run_id == run.id)
+        ).scalar_one_or_none()
+        if credential is None:
+            result.update(
+                status="FAILED",
+                error_code=ErrorCode.DELEGATION_EXPIRED.value,
+                message="run delegation credential is missing",
+            )
+            return result
+        try:
+            delegated_token = self.token_cipher.decrypt(bytes(credential.token_ciphertext))
+        except Exception:
+            result.update(
+                status="FAILED",
+                error_code=ErrorCode.INTERNAL_ERROR.value,
+                message="run delegation credential could not be decrypted",
+            )
+            return result
+        result["attempted"] = True
+        try:
+            cancel_result = await self.java_client.cancel_approval(
+                approval_id=approval_id,
+                run_id=run.id,
+                delegated_token=delegated_token,
+                trace_id=trace_id,
+                idempotency_key=idempotency_key,
+                reason="run cancelled by user",
+            )
+        except JavaClientError as exc:
+            result.update(
+                status="FAILED",
+                error_code=exc.code.value,
+                http_status=exc.http_status,
+                message=redact_text(exc.message or "approval cancel failed")[:300],
+            )
+            return result
+        except Exception:
+            result.update(
+                status="FAILED",
+                error_code=ErrorCode.INTERNAL_ERROR.value,
+                message="approval cancel request failed",
+            )
+            return result
+        status = getattr(cancel_result, "status", None) or "CANCELLED"
+        executed = bool(getattr(cancel_result, "executed", False))
+        result.update(
+            status=str(status)[:64],
+            executed=executed,
+            http_status=200,
+            message=(
+                "approval already executed; local run still cancelled"
+                if executed
+                else "approval cancel request completed"
+            ),
+        )
+        return result
+
+    async def cancel_run(
+        self,
+        session: Session,
+        run_id: str,
+        *,
+        trace_id: str | None = None,
+    ) -> tuple[AgentRun, list[dict[str, Any]], str]:
         run = lock_run(session, run_id)
         if run is None:
             raise AppError(ErrorCode.NOT_FOUND, "run not found", stage="cancel")
@@ -481,6 +566,21 @@ class RunService:
             return run, actions, "run was already cancelled"
         if run.status in TERMINAL_STATES:
             raise AppError(ErrorCode.STATE_CONFLICT, "terminal run cannot be cancelled", stage="cancel")
+        state = latest_state(session, run.id)
+        pending_approval = state.get("pending_approval")
+        approval_id: str | None = None
+        if isinstance(pending_approval, dict):
+            candidate = pending_approval.get("approval_id")
+            if isinstance(candidate, str) and candidate.strip():
+                approval_id = candidate.strip()
+        approval_cancel_result: dict[str, Any] | None = None
+        if approval_id:
+            approval_cancel_result = await self._cancel_remote_approval(
+                session,
+                run=run,
+                approval_id=approval_id,
+                trace_id=trace_id or run.trace_id,
+            )
         now = utc_now()
         session.execute(
             update(AgentRunWait)
@@ -495,12 +595,20 @@ class RunService:
                 "trigger": "user_cancel",
                 "executed_actions": actions,
                 "unrollbackable_actions": actions,
+                "approval_cancel_result": approval_cancel_result,
             },
             node="cancelled",
             terminal_reason="USER_CANCELLED",
             progress=run.progress,
             clear_lease=True,
-            state={"pending_approval": None, "pending_wait": None, "resume_event": None, "executed_actions": actions},
+            state={
+                "pending_approval": None,
+                "pending_wait": None,
+                "waiting_tool_call": None,
+                "resume_event": None,
+                "approval_cancel_result": approval_cancel_result,
+                "executed_actions": actions,
+            },
         )
         session.commit()
         session.refresh(run)

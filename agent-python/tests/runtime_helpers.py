@@ -6,7 +6,12 @@ from typing import Any, Callable
 
 from app.runtime.time_utils import utc_now
 from app.tools.contracts import StoredToolCall, ToolGatewayResult, ToolInvokeResult
-from app.tools.java_client import AuthzDecision, DelegationCredential, JavaClientError
+from app.tools.java_client import (
+    ApprovalCancelResult,
+    AuthzDecision,
+    DelegationCredential,
+    JavaClientError,
+)
 
 
 class InMemoryToolCallStore:
@@ -61,6 +66,9 @@ class FakeJavaClient:
         expires_at: datetime | None = None,
         tool_responder: Callable[..., Any] | None = None,
         tool_results: dict[str, ToolInvokeResult] | None = None,
+        approval_cancel_error: Exception | None = None,
+        approval_cancel_result: ApprovalCancelResult | None = None,
+        approval_cancel_responder: Callable[..., Any] | None = None,
     ) -> None:
         self.roles_by_store = roles_by_store or {}
         self.denied_users = denied_users or set()
@@ -70,9 +78,13 @@ class FakeJavaClient:
         self.expires_at = expires_at or (utc_now() + timedelta(hours=48))
         self.tool_responder = tool_responder
         self.tool_results = tool_results or {}
+        self.approval_cancel_error = approval_cancel_error
+        self.approval_cancel_result = approval_cancel_result
+        self.approval_cancel_responder = approval_cancel_responder
         self.authz_calls: list[dict[str, Any]] = []
         self.delegation_calls: list[dict[str, Any]] = []
         self.tool_calls: list[dict[str, Any]] = []
+        self.approval_cancel_calls: list[dict[str, Any]] = []
 
     async def check_authz(
         self,
@@ -151,6 +163,39 @@ class FakeJavaClient:
         if tool_name in self.tool_results:
             return self.tool_results[tool_name]
         return ToolInvokeResult(status="OK", data={"tool": tool_name})
+
+    async def cancel_approval(
+        self,
+        *,
+        approval_id: str,
+        run_id: str,
+        delegated_token: str,
+        trace_id: str,
+        idempotency_key: str,
+        reason: str = "run cancelled by user",
+        timeout_seconds: float | None = None,
+    ) -> ApprovalCancelResult:
+        call = {
+            "approval_id": approval_id,
+            "run_id": run_id,
+            "delegated_token": delegated_token,
+            "trace_id": trace_id,
+            "idempotency_key": idempotency_key,
+            "reason": reason,
+            "timeout_seconds": timeout_seconds,
+        }
+        self.approval_cancel_calls.append(call)
+        if self.approval_cancel_responder is not None:
+            result = self.approval_cancel_responder(**call)
+            if isinstance(result, ApprovalCancelResult):
+                return result
+            if isinstance(result, Exception):
+                raise result
+        if self.approval_cancel_error is not None:
+            raise self.approval_cancel_error
+        if self.approval_cancel_result is not None:
+            return self.approval_cancel_result
+        return ApprovalCancelResult(approval_id=approval_id, status="CANCELLED", executed=False)
 
     async def close(self) -> None:
         return None

@@ -550,6 +550,60 @@ class InternalToolsInvokeIT extends Batch2TestBase {
         assertEquals(1, countRows("SELECT COUNT(*) FROM coupons WHERE store_id = ?", store));
     }
 
+    @Test
+    void proposePurchaseOrderRequiresFourFieldsAndOnlyProposesUntilApproved() {
+        TestUser admin = newDirectUser("po_admin", "管理员");
+        String store = newStore(admin, "Purchase Tool Store");
+        TestUser ops = newMember(store, "po_ops", "OPS", "运营");
+        TestUser approver = newMember(store, "po_appr", "APPROVER", "审批人");
+        String categoryId = newCategory("pocat");
+        ProductFixture product = createProduct(store, ops, categoryId, "spu_po_" + suffix(),
+                "采购测试商品", 1000, 400);
+        String run = UuidV7.nextString();
+        String token = delegate(ops, store, run);
+        LocalDateTime expectedAt = LocalDateTime.now(ZoneOffset.UTC).plusDays(3).withNano(0);
+
+        JsonNode missingExpected = invokeOk(token, run, "propose_purchase_order",
+                TestHttpSupport.map("sku_id", product.skuId(), "quantity", 5,
+                        "supplier", "测试供应商"), "it-po-missing-exp");
+        assertEquals("FAILED", missingExpected.path("data").path("status").asText());
+        assertEquals("VALIDATION_ERROR", missingExpected.path("data").path("error_code").asText());
+        JsonNode missingSupplier = invokeOk(token, run, "propose_purchase_order",
+                TestHttpSupport.map("sku_id", product.skuId(), "quantity", 5,
+                        "expected_at", expectedAt.toInstant(ZoneOffset.UTC).toString()),
+                "it-po-missing-sup");
+        assertEquals("FAILED", missingSupplier.path("data").path("status").asText());
+        assertEquals("VALIDATION_ERROR", missingSupplier.path("data").path("error_code").asText());
+        assertEquals(0, countRows("SELECT COUNT(*) FROM approval_requests WHERE store_id = ? "
+                + "AND action_type = 'CREATE_PURCHASE_ORDER'", store));
+
+        JsonNode proposed = invokeOk(token, run, "propose_purchase_order",
+                TestHttpSupport.map("sku_id", product.skuId(), "quantity", 5,
+                        "supplier", "测试供应商",
+                        "expected_at", expectedAt.toInstant(ZoneOffset.UTC).toString()),
+                "it-po-propose-0001");
+        assertEquals("WAITING_HUMAN", proposed.path("data").path("status").asText());
+        String approvalId = proposed.path("data").path("approval_id").asText();
+        assertTrue(approvalId.length() == 36);
+        assertEquals(1, countRows("SELECT COUNT(*) FROM approval_requests WHERE id = ? "
+                + "AND action_type = 'CREATE_PURCHASE_ORDER' AND approval_mode = 'APPROVAL' "
+                + "AND status = 'PENDING'", approvalId));
+        assertEquals(0, countRows("SELECT COUNT(*) FROM purchase_orders WHERE store_id = ?", store));
+
+        ResponseEntity<JsonNode> approved = approve(store, approver, approvalId,
+                "it-po-approve-0001", "同意采购");
+        assertEquals(200, approved.getStatusCode().value(), String.valueOf(approved.getBody()));
+        assertEquals("EXECUTED", approved.getBody().path("data").path("status").asText());
+        Map<String, Object> order = jdbcTemplate.queryForMap(
+                "SELECT sku_id, quantity, supplier, status, approval_id FROM purchase_orders "
+                        + "WHERE store_id = ?", store);
+        assertEquals(product.skuId(), order.get("sku_id"));
+        assertEquals(5, ((Number) order.get("quantity")).intValue());
+        assertEquals("测试供应商", order.get("supplier"));
+        assertEquals("ORDERED", order.get("status"));
+        assertEquals(approvalId, order.get("approval_id"));
+    }
+
     private String delegate(TestUser user, String storeId, String runId) {
         HttpHeaders headers = TestHttpSupport.jsonHeaders();
         headers.setBearerAuth(user.token());

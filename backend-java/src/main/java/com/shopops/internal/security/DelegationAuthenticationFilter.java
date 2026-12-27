@@ -19,9 +19,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-/** Authenticates run-delegation JWTs only for POST /api/internal/tools/invoke. */
+/** Authenticates run-delegation JWTs only for internal tool invoke and approval cancel paths. */
 public class DelegationAuthenticationFilter extends OncePerRequestFilter {
     private static final String TOOL_INVOKE_PATH = "/api/internal/tools/invoke";
+    private static final java.util.regex.Pattern APPROVAL_CANCEL_PATH =
+            java.util.regex.Pattern.compile("^/api/internal/approvals/[^/]+/cancel$");
 
     private final JwtService jwtService;
     private final ObjectMapper objectMapper;
@@ -33,7 +35,9 @@ public class DelegationAuthenticationFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !TOOL_INVOKE_PATH.equals(request.getRequestURI());
+        String uri = request.getRequestURI();
+        return !TOOL_INVOKE_PATH.equals(uri)
+                && !APPROVAL_CANCEL_PATH.matcher(uri).matches();
     }
 
     @Override

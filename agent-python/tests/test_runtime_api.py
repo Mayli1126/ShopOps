@@ -425,6 +425,217 @@ def test_cancel_semantics_and_resume_manual(
         client.close()
 
 
+def _mark_pending_approval(db_session_factory, run_id: str, approval_id: str) -> None:
+    now = utc_now()
+    with db_session_factory() as session:
+        run = session.get(AgentRun, run_id)
+        run.status = "WAITING_APPROVAL"
+        run.progress = 50
+        session.add(
+            AgentRunWait(
+                id=new_uuid7_str(),
+                run_id=run_id,
+                wait_type="APPROVAL",
+                event_type="approval.decided",
+                correlation_key=approval_id,
+                status="WAITING",
+                expires_at=now + timedelta(hours=24),
+                resolved_at=None,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        checkpoint = session.execute(
+            select(AgentCheckpoint)
+            .where(AgentCheckpoint.run_id == run_id)
+            .order_by(AgentCheckpoint.version.desc())
+            .limit(1)
+        ).scalar_one()
+        state = dict(checkpoint.state_json)
+        state["pending_approval"] = {
+            "tool_name": "propose_purchase_order",
+            "call_id": "call-pending",
+            "action_type": "CREATE_PURCHASE_ORDER",
+            "approval_id": approval_id,
+            "wait_id": None,
+        }
+        checkpoint.state_json = state
+        session.commit()
+
+
+def _latest_checkpoint_and_last_event(db_session_factory, run_id: str):
+    with db_session_factory() as session:
+        checkpoint = session.execute(
+            select(AgentCheckpoint)
+            .where(AgentCheckpoint.run_id == run_id)
+            .order_by(AgentCheckpoint.version.desc())
+            .limit(1)
+        ).scalar_one()
+        event = session.execute(
+            select(AgentRunEvent)
+            .where(AgentRunEvent.run_id == run_id)
+            .order_by(AgentRunEvent.seq.desc())
+            .limit(1)
+        ).scalar_one()
+        wait = session.execute(
+            select(AgentRunWait).where(AgentRunWait.run_id == run_id)
+        ).scalar_one_or_none()
+        return dict(checkpoint.state_json), dict(event.payload_json), wait
+
+
+def test_cancel_pending_approval_calls_java_cancel_and_records_result(
+    runtime_settings, rsa_keypair, db_engine, db_session_factory
+) -> None:
+    user_id = str(uuid.uuid4())
+    store_id = str(uuid.uuid4())
+    fake_java = FakeJavaClient()
+    app, client = _build_client(runtime_settings, fake_java)
+    try:
+        with client:
+            created = client.post(
+                "/api/agent/runs",
+                json={"store_id": store_id, "goal": "取消审批中的 Run"},
+                headers={**_auth(rsa_keypair, user_id), "Idempotency-Key": _idem()},
+            )
+            run_id = created.json()["data"]["run_id"]
+            approval_id = str(uuid.uuid4())
+            _mark_pending_approval(db_session_factory, run_id, approval_id)
+            headers = {**_auth(rsa_keypair, user_id), "Idempotency-Key": _idem()}
+            cancelled = client.post(f"/api/agent/runs/{run_id}/cancel", headers=headers)
+            assert cancelled.status_code == 200
+            assert cancelled.json()["data"]["status"] == "CANCELLED"
+            assert "delegated-secret-token-value" not in cancelled.text
+            assert approval_id not in cancelled.text
+            assert len(fake_java.approval_cancel_calls) == 1
+            call = fake_java.approval_cancel_calls[0]
+            expected_key = f"cancel:{run_id}:{approval_id}"
+            assert call["approval_id"] == approval_id
+            assert call["run_id"] == run_id
+            assert call["delegated_token"] == "delegated-secret-token-value"
+            assert call["idempotency_key"] == expected_key
+            assert call["trace_id"] == cancelled.headers["x-trace-id"]
+            assert call["reason"]
+
+            state, event_payload, wait = _latest_checkpoint_and_last_event(db_session_factory, run_id)
+            result = state["approval_cancel_result"]
+            assert result["approval_id"] == approval_id
+            assert result["idempotency_key"] == expected_key
+            assert result["attempted"] is True
+            assert result["status"] == "CANCELLED"
+            assert result["executed"] is False
+            assert result["error_code"] is None
+            assert result["http_status"] == 200
+            assert state["pending_approval"] is None
+            assert event_payload["approval_cancel_result"] == result
+            assert wait is not None and wait.status == "CANCELLED"
+            with db_session_factory() as session:
+                run = session.get(AgentRun, run_id)
+                assert run.status == "CANCELLED"
+                assert run.terminal_reason == "USER_CANCELLED"
+
+            # Already cancelled: no additional external call or event/checkpoint.
+            with db_session_factory() as session:
+                event_count = len(
+                    session.execute(
+                        select(AgentRunEvent).where(AgentRunEvent.run_id == run_id)
+                    ).scalars().all()
+                )
+            replay = client.post(
+                f"/api/agent/runs/{run_id}/cancel",
+                headers={**_auth(rsa_keypair, user_id), "Idempotency-Key": _idem()},
+            )
+            assert replay.status_code == 200
+            assert replay.json()["data"]["status"] == "CANCELLED"
+            assert len(fake_java.approval_cancel_calls) == 1
+            with db_session_factory() as session:
+                assert len(
+                    session.execute(
+                        select(AgentRunEvent).where(AgentRunEvent.run_id == run_id)
+                    ).scalars().all()
+                ) == event_count
+    finally:
+        client.close()
+
+
+def test_cancel_continues_when_java_cancel_conflicts_or_network_fails(
+    runtime_settings, rsa_keypair, db_engine, db_session_factory
+) -> None:
+    user_id = str(uuid.uuid4())
+    store_id = str(uuid.uuid4())
+    failure_cases = [
+        (JavaClientError("APPROVAL_CONSUMED", "approval already consumed", http_status=409, stage="approval_cancel"), "APPROVAL_CONSUMED", 409),
+        (JavaClientError("STATE_CONFLICT", "approval not cancellable", http_status=409, stage="approval_cancel"), "STATE_CONFLICT", 409),
+        (RuntimeError("network down delegated-secret-token-value"), "INTERNAL_ERROR", None),
+    ]
+    app, client = _build_client(runtime_settings, FakeJavaClient())
+    try:
+        with client:
+            for error, expected_code, expected_http in failure_cases:
+                fake_java = FakeJavaClient(approval_cancel_error=error)
+                app.state.java_client = fake_java
+                created = client.post(
+                    "/api/agent/runs",
+                    json={"store_id": store_id, "goal": "取消失败兜底"},
+                    headers={**_auth(rsa_keypair, user_id), "Idempotency-Key": _idem()},
+                )
+                run_id = created.json()["data"]["run_id"]
+                approval_id = str(uuid.uuid4())
+                _mark_pending_approval(db_session_factory, run_id, approval_id)
+                cancelled = client.post(
+                    f"/api/agent/runs/{run_id}/cancel",
+                    headers={**_auth(rsa_keypair, user_id), "Idempotency-Key": _idem()},
+                )
+                assert cancelled.status_code == 200
+                assert cancelled.json()["data"]["status"] == "CANCELLED"
+                assert "delegated-secret-token-value" not in cancelled.text
+                assert approval_id not in cancelled.text
+                state, event_payload, wait = _latest_checkpoint_and_last_event(db_session_factory, run_id)
+                result = state["approval_cancel_result"]
+                assert result["attempted"] is True
+                assert result["status"] == "FAILED"
+                assert result["error_code"] == expected_code
+                assert result["http_status"] == expected_http
+                assert result["idempotency_key"] == f"cancel:{run_id}:{approval_id}"
+                assert "delegated-secret-token-value" not in str(result)
+                assert event_payload["approval_cancel_result"] == result
+                assert wait is not None and wait.status == "CANCELLED"
+                with db_session_factory() as session:
+                    run = session.get(AgentRun, run_id)
+                    assert run.status == "CANCELLED"
+                    assert run.terminal_reason == "USER_CANCELLED"
+    finally:
+        client.close()
+
+
+def test_cancel_without_pending_approval_skips_java_cancel(
+    runtime_settings, rsa_keypair, db_engine, db_session_factory
+) -> None:
+    user_id = str(uuid.uuid4())
+    store_id = str(uuid.uuid4())
+    fake_java = FakeJavaClient()
+    app, client = _build_client(runtime_settings, fake_java)
+    try:
+        with client:
+            created = client.post(
+                "/api/agent/runs",
+                json={"store_id": store_id, "goal": "无待审批"},
+                headers={**_auth(rsa_keypair, user_id), "Idempotency-Key": _idem()},
+            )
+            run_id = created.json()["data"]["run_id"]
+            cancelled = client.post(
+                f"/api/agent/runs/{run_id}/cancel",
+                headers={**_auth(rsa_keypair, user_id), "Idempotency-Key": _idem()},
+            )
+            assert cancelled.status_code == 200
+            assert cancelled.json()["data"]["status"] == "CANCELLED"
+            assert fake_java.approval_cancel_calls == []
+            state, event_payload, _ = _latest_checkpoint_and_last_event(db_session_factory, run_id)
+            assert state["approval_cancel_result"] is None
+            assert event_payload["approval_cancel_result"] is None
+    finally:
+        client.close()
+
+
 def test_sse_replay_and_trace_after_worker_success(
     runtime_settings, rsa_keypair, db_engine, db_session_factory
 ) -> None:
