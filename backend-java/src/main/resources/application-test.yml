@@ -38,3 +38,8 @@ shopops:
       secret: test-mock-logistics-secret
     auto-complete-scan-enabled: false
     stall-scan-enabled: false
+
+management:
+  health:
+    rabbit:
+      enabled: false
