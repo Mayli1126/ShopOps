@@ -1,0 +1,109 @@
+{
+  "name": "analyze_coupon_performance",
+  "version": "2.1",
+  "description": "查询优惠券领取/锁定/核销/退回/过期及优惠金额统计。",
+  "handler": "JAVA",
+  "access_type": "read",
+  "risk_level": "low",
+  "required_roles": [
+    "STORE_ADMIN",
+    "OPS",
+    "APPROVER"
+  ],
+  "hitl_mode": "NONE",
+  "action_type": null,
+  "timeout_ms": 5000,
+  "retry_policy": {
+    "mode": "READ_RETRY",
+    "max_retries": 2,
+    "backoff_ms": [
+      200,
+      1000
+    ],
+    "retry_on": [
+      "TOOL_TIMEOUT",
+      "TOOL_FAILED"
+    ]
+  },
+  "idempotency_required": false,
+  "error_types": [
+    "CROSS_STORE_ACCESS",
+    "DELEGATION_EXPIRED",
+    "FORBIDDEN",
+    "NOT_FOUND",
+    "TOOL_FAILED",
+    "TOOL_TIMEOUT",
+    "VALIDATION_ERROR"
+  ],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "coupon_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "from": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "to": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "coupon_id"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "status",
+      "data",
+      "error_code",
+      "approval_id",
+      "message"
+    ],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "WAITING_HUMAN",
+          "REJECTED",
+          "FAILED"
+        ]
+      },
+      "data": {
+        "type": "object"
+      },
+      "error_code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          null,
+          "CROSS_STORE_ACCESS",
+          "DELEGATION_EXPIRED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "TOOL_FAILED",
+          "TOOL_TIMEOUT",
+          "VALIDATION_ERROR"
+        ]
+      },
+      "approval_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": "string"
+      }
+    }
+  }
+}

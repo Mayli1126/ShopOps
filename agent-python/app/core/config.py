@@ -90,6 +90,27 @@ class ShopOpsSettings(_EnvSettings):
     rabbitmq_url: SecretStr
     qdrant_url: str
 
+    java_internal_base_url: str = "http://127.0.0.1:8080"
+    java_internal_timeout_seconds: float = Field(default=10.0, gt=0)
+    tools_registry_dir: Path | None = None
+
+    agent_max_steps: int = Field(default=25, ge=1)
+    agent_max_tool_calls: int = Field(default=40, ge=1)
+    agent_max_tokens: int = Field(default=200000, ge=1)
+    agent_max_cost_microcents: int = Field(default=5000000, ge=1)
+    agent_loop_detection_threshold: int = Field(default=3, ge=1)
+    agent_active_timeout_seconds: int = Field(default=1800, ge=1)
+    agent_max_run_hours: int = Field(default=48, ge=1)
+    agent_max_hitl_requests: int = Field(default=5, ge=0)
+    delegation_ttl_hours: int = Field(default=48, ge=1)
+    approval_expiry_hours: int = Field(default=24, ge=1, le=168)
+    agent_worker_enabled: bool = True
+    agent_consumer_enabled: bool = True
+    agent_scheduler_enabled: bool = True
+    agent_worker_poll_interval_seconds: float = Field(default=0.5, gt=0)
+    agent_consumer_reconnect_seconds: float = Field(default=2.0, gt=0)
+    rag_top_k: int = Field(default=8, ge=1)
+
     model_provider: ModelProviderName = "fake"
     model_base_url: str | None = None
     model_api_key: SecretStr | None = None
@@ -108,6 +129,7 @@ class ShopOpsSettings(_EnvSettings):
     @field_validator(
         "jwt_public_key_path",
         "jwt_jwks_url",
+        "tools_registry_dir",
         "model_base_url",
         "model_api_key",
         "model_name",
@@ -118,7 +140,7 @@ class ShopOpsSettings(_EnvSettings):
     def _normalize_optional(cls, value: Any) -> Any:
         return _empty_to_none(value)
 
-    @field_validator("jwt_issuer", "jwt_audience", "qdrant_url")
+    @field_validator("jwt_issuer", "jwt_audience", "qdrant_url", "java_internal_base_url")
     @classmethod
     def _non_empty_str(cls, value: str, info: Any) -> str:
         if not value.strip():
@@ -157,6 +179,8 @@ class ShopOpsSettings(_EnvSettings):
             raise ValueError("either jwt_jwks_url or jwt_public_key_path is required")
         if self.jwt_jwks_url is not None and not self.jwt_jwks_url.startswith(("http://", "https://")):
             raise ValueError("jwt_jwks_url must be http(s)")
+        if not self.java_internal_base_url.startswith(("http://", "https://")):
+            raise ValueError("java_internal_base_url must be http(s)")
         if (
             self.shopops_env == "prod"
             and self.jwt_jwks_url is None

@@ -21,6 +21,9 @@ shopops:
     mock-action-handlers: true
   order:
     timeout-scan-enabled: false
+  outbox:
+    relay:
+      enabled: false
   approval:
     execution-scan-enabled: false
     expiry-scan-enabled: false

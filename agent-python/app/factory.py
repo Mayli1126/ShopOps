@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.api.errors import register_exception_handlers
 from app.api.routes.health import router as health_router
+from app.api.routes.runs import router as runs_router
 from app.core.config import ShopOpsSettings, get_settings
 from app.core.jwks import create_key_provider
 from app.db.session import create_db_engine, create_session_factory
@@ -21,22 +22,40 @@ from app.observability.middleware import (
     SecurityHeadersMiddleware,
 )
 from app.rag.qdrant import QdrantStore
+from app.runtime.background import BackgroundRuntime
+from app.tools.java_client import create_java_client
+from app.tools.registry import load_tool_registry
 
 
 def create_app(
     settings: ShopOpsSettings | None = None,
     *,
     configure_logging: bool = True,
+    start_background_tasks: bool | None = None,
 ) -> FastAPI:
     resolved_settings = settings or get_settings()
     if configure_logging:
         setup_logging(resolved_settings.log_level)
+    if start_background_tasks is None:
+        start_background_tasks = resolved_settings.shopops_env != "test"
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        background = getattr(application.state, "runtime_background", None)
+        if background is not None and start_background_tasks:
+            await background.start()
         try:
             yield
         finally:
+            if background is not None:
+                await background.stop()
+            java_client = getattr(application.state, "java_client", None)
+            if java_client is not None:
+                await java_client.close()
+            model_provider = getattr(application.state, "model_provider", None)
+            close_model = getattr(model_provider, "close", None)
+            if close_model is not None:
+                await close_model()
             key_provider = getattr(application.state, "key_provider", None)
             if key_provider is not None:
                 await key_provider.close()
@@ -56,9 +75,18 @@ def create_app(
     application.state.key_provider = create_key_provider(resolved_settings)
     application.state.model_provider = create_model_provider(resolved_settings)
     application.state.model_gateway = ModelGateway(application.state.model_provider)
+    application.state.tool_registry = load_tool_registry(resolved_settings.tools_registry_dir)
+    application.state.java_client = create_java_client(resolved_settings)
     application.state.qdrant = QdrantStore(resolved_settings)
     application.state.db_engine = create_db_engine(resolved_settings)
     application.state.session_factory = create_session_factory(application.state.db_engine)
+    application.state.runtime_background = BackgroundRuntime(
+        settings=resolved_settings,
+        session_factory=application.state.session_factory,
+        registry=application.state.tool_registry,
+        java_client=application.state.java_client,
+        model_gateway=application.state.model_gateway,
+    )
 
     register_exception_handlers(application)
 
@@ -84,4 +112,5 @@ def create_app(
     application.add_middleware(RequestContextMiddleware)
 
     application.include_router(health_router)
+    application.include_router(runs_router)
     return application

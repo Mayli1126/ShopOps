@@ -36,7 +36,8 @@ public class SecurityConfig {
             RestAccessDeniedHandler accessDeniedHandler,
             CorsConfigurationSource corsConfigurationSource,
             JwtService jwtService,
-            UserRepository userRepository) throws Exception {
+            UserRepository userRepository,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper) throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
@@ -56,6 +57,8 @@ public class SecurityConfig {
                                 "Permissions-Policy", "camera=(), microphone=(), geolocation=()")))
                 .addFilterBefore(new JwtAuthenticationFilter(jwtService, userRepository),
                         UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(new com.shopops.internal.security.DelegationAuthenticationFilter(
+                        jwtService, objectMapper), JwtAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(
@@ -79,9 +82,12 @@ public class SecurityConfig {
                                 "/api/auth/register",
                                 "/api/auth/login",
                                 "/api/auth/refresh",
-                                "/api/auth/jwks",
-                                "/api/internal/authz/check")
+                                "/api/auth/jwks")
                         .permitAll()
+                        .requestMatchers("/api/internal/authz/check").permitAll()
+                        .requestMatchers("/api/internal/auth/delegation").authenticated()
+                        .requestMatchers("/api/internal/tools/invoke")
+                        .hasAuthority("ROLE_DELEGATION")
                         .requestMatchers("/api/auth/logout", "/api/auth/me", "/api/stores/**")
                         .authenticated()
                         .requestMatchers(

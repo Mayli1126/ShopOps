@@ -137,6 +137,17 @@ public class OpsProductWriteService {
     }
 
     public OpsProductDetailResponse update(String productId, ProductUpdateRequest request) {
+        return updateInternal(productId, request, false);
+    }
+
+    /** Execution path for the UPDATE_PRODUCT_DRAFT ActionHandler: never cancels its own approval. */
+    public OpsProductDetailResponse updateFromApproval(String productId,
+                                                       ProductUpdateRequest request) {
+        return updateInternal(productId, request, true);
+    }
+
+    private OpsProductDetailResponse updateInternal(String productId, ProductUpdateRequest request,
+                                                    boolean approvalExecution) {
         StoreContext context = requireWriteContext();
         if (!isUuid(productId)) {
             throw new ApiException(ErrorCode.NOT_FOUND, "商品不存在");
@@ -145,12 +156,14 @@ public class OpsProductWriteService {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, "请求体不能为空");
         }
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        transactionTemplate.executeWithoutResult(tx -> updateInTx(context, productId, request, now));
+        boolean skipApproval = approvalExecution;
+        transactionTemplate.executeWithoutResult(tx -> updateInTx(context, productId, request, now,
+                skipApproval));
         return readService.getProduct(productId);
     }
 
     private void updateInTx(StoreContext context, String productId, ProductUpdateRequest request,
-                            LocalDateTime now) {
+                            LocalDateTime now, boolean approvalExecution) {
         OpsProductRow pre = repository.findProductById(productId).orElseThrow(() ->
                 new ApiException(ErrorCode.NOT_FOUND, "商品不存在"));
         ensureStore(context, pre);
@@ -161,7 +174,7 @@ public class OpsProductWriteService {
             throw new ApiException(ErrorCode.STATE_CONFLICT, "当前商品状态不可编辑",
                     Map.of("status", pre.status()));
         }
-        ApprovalRow activeApproval = approvalRepository
+        ApprovalRow activeApproval = approvalExecution ? null : approvalRepository
                 .findCurrentByBiz(context.storeId(), "product", productId).orElse(null);
         if (activeApproval != null) {
             activeApproval = approvalRepository.findByIdForUpdate(activeApproval.id()).orElse(null);
@@ -224,7 +237,8 @@ public class OpsProductWriteService {
         if (updated != 1) {
             throw new ApiException(ErrorCode.PRODUCT_VERSION_CONFLICT, "商品版本并发冲突");
         }
-        if (activeApproval != null && ("PENDING".equals(activeApproval.status())
+        if (!approvalExecution && activeApproval != null
+                && ("PENDING".equals(activeApproval.status())
                 || "APPROVED".equals(activeApproval.status()))) {
             cancelApproval(activeApproval, context.userId(), now);
         }

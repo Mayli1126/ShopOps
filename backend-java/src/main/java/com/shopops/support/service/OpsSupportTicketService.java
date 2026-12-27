@@ -186,6 +186,50 @@ public class OpsSupportTicketService {
         return response;
     }
 
+    /** Direct low-risk write used by the Agent draft_customer_reply tool: writes DRAFT only. */
+    public SupportMessageResponse draftReply(String userId, String storeId, String ticketId,
+                                             String rawContent, JsonNode citations, String runId,
+                                             String source) {
+        OpsSupport.requireUuidPath(ticketId, "工单不存在");
+        String content = SupportTicketService.requireContent(rawContent);
+        String citationsJson = validateCitations(citations);
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        String effectiveSource = source == null || source.isBlank()
+                ? OpsSupport.SOURCE_OPS_API : source;
+        return transactionTemplate.execute(tx -> {
+            TicketRow ticket = ticketRepository.findByIdForUpdate(ticketId).orElseThrow(() ->
+                    new ApiException(ErrorCode.NOT_FOUND, "工单不存在"));
+            if (!storeId.equals(ticket.storeId())) {
+                support.crossStore(userId, ticket.storeId(), "ticket_belongs_to_other_store",
+                        "/api/internal/tools/invoke");
+            }
+            if ("CLOSED".equals(ticket.status())) {
+                throw new ApiException(ErrorCode.STATE_CONFLICT, "工单已关闭，不能创建回复草稿",
+                        Map.of("status", "CLOSED"));
+            }
+            String messageId = UuidV7.nextString();
+            messageRepository.insert(messageId, ticket.id(), storeId, "AGENT", userId, content,
+                    citationsJson, "DRAFT", runId, null, now);
+            Map<String, Object> after = new LinkedHashMap<>();
+            after.put("ticket_id", ticket.id());
+            after.put("message_id", messageId);
+            after.put("sender_type", "AGENT");
+            after.put("status", "DRAFT");
+            after.put("content_length", content.length());
+            after.put("citations_count", citations == null || citations.isNull()
+                    ? 0 : citations.size());
+            if (runId != null) {
+                after.put("run_id", runId);
+            }
+            securityAuditService.recordStoreWithRun(storeId, "USER", userId, effectiveSource,
+                    "SUPPORT_TICKET", ticket.id(), "SUPPORT_DRAFT_CREATED", null, after, null,
+                    runId);
+            return viewMapper.toMessage(messageRepository.findById(messageId)
+                    .orElseThrow(() -> new ApiException(ErrorCode.INTERNAL_ERROR,
+                            "回复草稿创建失败")));
+        });
+    }
+
     public SupportTicketResponse assign(String userId, String storeId, String ticketId,
                                         SupportAssignRequest request) {
         support.requireAnyRole(userId, storeId, STAFF_ROLES);

@@ -14,8 +14,9 @@ from app.model_gateway.contracts import (
     ToolDefinition,
 )
 from app.model_gateway.errors import ModelFailedError, ModelFormatError, ModelTimeoutError
-from app.model_gateway.factory import ModelProviderNotImplementedError, create_model_provider
+from app.model_gateway.factory import create_model_provider
 from app.model_gateway.fake import FakeModelProvider
+from app.model_gateway.openai_compatible import OpenAICompatibleProvider
 from app.model_gateway.gateway import ModelGateway
 from tests.conftest import build_settings
 
@@ -147,5 +148,6 @@ def test_provider_factory_switches_and_real_provider_is_not_silently_faked(tmp_p
         model_api_key="test-model-key",
         model_name="example-model",
     )
-    with pytest.raises(ModelProviderNotImplementedError):
-        create_model_provider(real_settings)
+    provider = create_model_provider(real_settings)
+    assert isinstance(provider, OpenAICompatibleProvider)
+    assert provider.model_name == "example-model"

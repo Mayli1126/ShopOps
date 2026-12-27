@@ -38,6 +38,11 @@ public class AdFindingRepository {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    public Optional<AdFindingRow> findById(String id) {
+        return jdbcTemplate.query("SELECT " + COLUMNS + " FROM ad_anomaly_findings WHERE id = ?",
+                MAPPER, id).stream().findFirst();
+    }
+
     public Optional<AdFindingRow> findByActiveKey(String activeKey) {
         return jdbcTemplate.query("SELECT " + COLUMNS + " FROM ad_anomaly_findings "
                 + "WHERE active_key = ?", MAPPER, activeKey).stream().findFirst();

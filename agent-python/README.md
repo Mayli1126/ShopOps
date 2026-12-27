@@ -1,7 +1,8 @@
 # ShopOps Agent Harness（agent-python）
 
-T03 阶段 0 骨架：Python 3.12 + FastAPI + SQLAlchemy/Alembic + JWT/JWKS + Fake Model Provider + Qdrant 封装。
-业务 Runtime、工具调用、RAG、评测与真实模型网关分别由 T20–T25 / T30–T32 填充；本目录当前不实现业务 API。
+T20/T21/T22 已实现：62 工具 Registry/Gateway、Java 内部委托/工具客户端、Run/Checkpoint/Wait/Cancel/Resume/SSE/Trace API、
+DB-lease Worker、Scheduler、RabbitMQ 消费、Context/Policy/Memory 基线与 OpenAI-compatible Model Gateway。
+RAG 检索（T23）、六类业务工作流（T24）与多 Agent/评测（T25/T30+）仍待后续任务。
 
 ## 目录结构
 
@@ -12,11 +13,15 @@ app/
   observability/       JSON 日志、脱敏、上下文、middleware
   schemas/             统一 success/error envelope
   db/                  引擎/会话、DeclarativeBase
-  model_gateway/       Provider 契约、FakeModelProvider、Gateway 骨架
-  rag/                 Qdrant 客户端封装骨架
-  models/ runtime/ context/ memory/ tools/ policy/ eval/   后续任务模块骨架
+  model_gateway/       Provider 契约、Fake / OpenAI-compatible Provider、格式修复 Gateway
+  rag/                 Qdrant 客户端封装骨架（T23 接入检索）
+  tools/               62 工具 Registry、Tool Gateway、Java 内部客户端、AGENT_NATIVE 处理器
+  policy/              role/schema/系统字段预检与 §7.10 失败分类
+  runtime/             Run Service、状态机、事件/Checkpoint、Worker、Scheduler、Event Consumer、凭据加密
+  context/ memory/     分层上下文裁剪与 agent_memories 服务
+  models/              15 张 shopops_agent 表 ORM（不替代 Alembic DDL）
 migrations/            Alembic V1（shopops_agent 15 张表）
-tests/                 单元测试 + Testcontainers MySQL 迁移测试
+tests/                 单元测试 + MySQL/RabbitMQ/Testcontainers 集成测试
 ```
 
 ## 本地环境与启动
@@ -53,6 +58,13 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log
   `REDIS_URL`、`RABBITMQ_URL`、`QDRANT_URL`，以及 `JWT_PUBLIC_KEY_PATH` 与 `JWT_JWKS_URL` 二选一。
 - 可选/默认：`MODEL_PROVIDER=fake`、`LOG_LEVEL=INFO`、`CORS_ALLOW_ORIGINS`、
   `MODEL_TIMEOUT_SECONDS=60`、`MODEL_MAX_RETRIES=2`、`EMBEDDING_BACKEND/MODEL`、`RERANKER_MODEL`。
+- T20/T21 新增配置：`JAVA_INTERNAL_BASE_URL`（默认 `http://127.0.0.1:8080`）、`JAVA_INTERNAL_TIMEOUT_SECONDS=10`、
+  `TOOLS_REGISTRY_DIR`（默认仓库相对 `specs/tools`；容器部署需挂载/配置该目录）、
+  `AGENT_MAX_STEPS=25`、`AGENT_MAX_TOOL_CALLS=40`、`AGENT_MAX_TOKENS=200000`、`AGENT_MAX_COST_MICROCENTS=5000000`、
+  `AGENT_LOOP_DETECTION_THRESHOLD=3`、`AGENT_ACTIVE_TIMEOUT_SECONDS=1800`、`AGENT_MAX_RUN_HOURS=48`、
+  `AGENT_MAX_HITL_REQUESTS=5`、`DELEGATION_TTL_HOURS=48`、`APPROVAL_EXPIRY_HOURS=24`、`RAG_TOP_K=8`、
+  `AGENT_WORKER_ENABLED/AGENT_SCHEDULER_ENABLED/AGENT_CONSUMER_ENABLED=true` 与轮询/重连间隔。
+- `test` 环境默认不启动后台 Worker/Scheduler/RabbitMQ 消费者，测试可手动驱动；其它环境启动并在 RabbitMQ/DB 暂不可用时降级重连。
 - 密钥字段使用 `SecretStr`，配置错误仅报告字段名与错误类型，不回显配置值。
 - `prod` 环境拒绝占位密钥、拒绝开启 `SHOPOPS_DEMO_RESET_ENABLED`，并要求 JWT 公钥文件存在。
 - `dev/test/demo` 下 JWT 公钥延迟到首次鉴权加载，缺失不阻塞健康检查；本地联调前生成测试密钥：
@@ -93,17 +105,34 @@ openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-p
 - 迁移测试默认用 Testcontainers 启动 `mysql:8.0`（要求 Docker 可用）；也可设置
   `SHOPOPS_TEST_MYSQL_URL` 指向一个**空的可丢弃 MySQL 测试库**，该库会被升级后降级清空。
 
-## Fake Model Provider
+## Model Gateway
 
 - `MODEL_PROVIDER=fake`（默认）返回 `FakeModelProvider`：无网络、确定性，支持普通文本、
-  结构化 JSON（Gateway 用 `response_schema` 做 JSON Schema 校验）、工具调用请求，
-  以及 `timeout`（`MODEL_TIMEOUT`）、`provider_error`（`MODEL_FAILED`）、
-  `format_error`（`MODEL_FORMAT`）失败模式。
-- 每次调用记录 `ModelCallMetadata`（provider/model/purpose/step/prompt_version/request_id/
-  tokens/cost/latency/status/error_code）并写结构化日志 `event="model.call"`；不持久化数据库，
-  T22 接入真实网关与 `agent_model_calls`。
-- `MODEL_PROVIDER=openai_compatible` 在 T03 显式报未实现错误，不静默回退 Fake、不发起真实请求。
+  结构化 JSON（Gateway 做 JSON Schema 校验与有限次格式修复）、工具调用请求，以及
+  `timeout`（`MODEL_TIMEOUT`）、`provider_error`（`MODEL_FAILED`）、`format_error`（`MODEL_FORMAT`）失败模式。
+- `MODEL_PROVIDER=openai_compatible` 返回 `OpenAICompatibleProvider`：httpx 调用 `/chat/completions`，
+  支持工具定义、`response_format` JSON 输出、`MODEL_MAX_RETRIES` 重试、主备模型故障转移
+  （`MODEL_NAME` → `FALLBACK_MODEL_NAME`）、usage/cost 解析；不打印 API Key，测试使用 MockTransport，不访问真实外网。
+- 每次调用记录 `ModelCallMetadata` 并写 `agent_model_calls`（Worker 持久化），日志仅记录元数据不记录完整 Prompt。
 - Fake 结果不能作为真实能力指标。
+
+## T20/T21 Runtime API 与后台组件
+
+- 业务 API：`POST /api/agent/chat`、`POST/GET /api/agent/runs`、`GET /api/agent/runs/{runId}`、
+  `GET /api/agent/runs/{runId}/events`（SSE + `Last-Event-ID` 回放）、`POST .../cancel`、`POST .../resume`、
+  `GET .../trace`、`GET .../checkpoints`；均复用用户 RS256 JWT，写接口要求 `Idempotency-Key`。
+- Run 创建：Java `/api/internal/authz/check` 校验成员 → Java `/api/internal/auth/delegation` 签发委托令牌 →
+  Fernet 加密存 `agent_run_credentials` → 初始事件/Checkpoint；委托令牌只服务端内存解密传递，不写日志/模型/响应。
+- Worker：MySQL 8 `FOR UPDATE SKIP LOCKED` DB-lease 领取 PENDING/租约过期 RUNNING/RESUMING；Fake/OpenAI 模型 →
+  Context（角色裁剪工具子集）→ Tool Gateway（JSON Schema/系统字段校验、canonical hash、`run_id:call_id` 幂等、
+  Native 或 Java 内部工具、HITL 等待）→ 事件/Checkpoint/模型/工具 Trace → 终态；预算/循环/超时阈值全部来自配置。
+- RabbitMQ：持久化 topic exchange `shopops.events` + durable queue `shopops.agent.events`（`#` 绑定），
+  处理 `ShopOpsEventEnvelope`，按 `approval.*`/业务事件与等待关联键幂等唤醒；RabbitMQ 不可用仅记录日志并退避重连。
+- Scheduler：租约过期、活跃超时、最大生命周期、委托过期、等待/事件超时兜底；恢复前校验成员身份/凭据/最新 Checkpoint。
+- `AGENT_NATIVE` 仅 `generate_listing`（确定性模板、不落库）与 `search_policy/search_sop`（RAG 接口抽象；
+  T23 前显式返回空 items/pending，不编造政策内容）。Memory 服务提供按店铺隔离、版本递增与软删除。
+- 说明：Python 按冻结 OpenAPI 契约调用 Java `/api/internal/authz/check`、`/api/internal/auth/delegation`、
+  `/api/internal/tools/invoke`，测试使用 MockTransport/Fake；Java 侧对等实现由并行任务按同一契约联调。
 
 ## JWT/JWKS 与内部服务凭证
 
@@ -111,7 +140,7 @@ openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-p
   失败统一 `401 UNAUTHORIZED`。
 - `JWT_JWKS_URL` 非空时从 Java JWKS 拉取并缓存公钥，兼容 Java `SuccessEnvelope.data.keys`
   与标准 `{"keys":[]}`；为空时使用 `JWT_PUBLIC_KEY_PATH` 的 PEM 公钥。
-- `app/api/deps.py` 提供 `get_current_user` 与 `require_service_token` 依赖骨架，当前不挂载任何业务路由。
+- `app/api/deps.py` 提供 `get_current_user`、`require_service_token` 与 DB 会话依赖。
 - 内部服务凭证使用常量时间比较，不写日志。
 
 ## Qdrant 封装
@@ -133,8 +162,8 @@ scripts/healthcheck core
 Dockerfile 支持构建参数 `PIP_INDEX_URL`（默认 `https://pypi.tuna.tsinghua.edu.cn/simple`），
 在其它网络环境可通过 `docker build --build-arg PIP_INDEX_URL=https://pypi.org/simple ...` 覆盖。
 
-## 明确不在 T03 范围
+## 当前不在范围
 
-- 业务 Agent API、Runtime/Checkpoint/工具网关、RAG 摄取与检索、评测逻辑、真实模型调用。
-- `/metrics` 指标接口：按主管裁决留给 T26/T27，T03 不新增 `prometheus-client` 依赖。
-- 不修改冻结契约 `specs/**`；不实现审批/业务动作；不宣称任何业务验收编号完成。
+- T23 真实 RAG 摄取/混合检索/重排与知识管理 API；T24 六类业务工作流与 Java Handler 实现；T25 多 Agent 路由；T30+ 评测。
+- `/metrics` 指标接口留给后续观测任务。
+- 不修改冻结契约 `specs/**`；Python 不访问 `shopops` 业务库；写工具只经 Java Action Registry/白名单。

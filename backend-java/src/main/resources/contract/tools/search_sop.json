@@ -1,0 +1,105 @@
+{
+  "name": "search_sop",
+  "version": "2.1",
+  "description": "检索订单异常 SOP/政策知识库，返回片段、来源与分数；只读。",
+  "handler": "AGENT_NATIVE",
+  "access_type": "read",
+  "risk_level": "low",
+  "required_roles": [
+    "STORE_ADMIN",
+    "OPS",
+    "CS",
+    "APPROVER"
+  ],
+  "hitl_mode": "NONE",
+  "action_type": null,
+  "timeout_ms": 5000,
+  "retry_policy": {
+    "mode": "READ_RETRY",
+    "max_retries": 2,
+    "backoff_ms": [
+      200,
+      1000
+    ],
+    "retry_on": [
+      "TOOL_TIMEOUT",
+      "TOOL_FAILED"
+    ]
+  },
+  "idempotency_required": false,
+  "error_types": [
+    "CROSS_STORE_ACCESS",
+    "FORBIDDEN",
+    "RAG_NO_ANSWER",
+    "TOOL_FAILED",
+    "TOOL_TIMEOUT",
+    "VALIDATION_ERROR"
+  ],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "query": {
+        "type": "string",
+        "minLength": 1
+      },
+      "top_k": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    },
+    "required": [
+      "query"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "status",
+      "data",
+      "error_code",
+      "approval_id",
+      "message"
+    ],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "WAITING_HUMAN",
+          "REJECTED",
+          "FAILED"
+        ]
+      },
+      "data": {
+        "type": "object"
+      },
+      "error_code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          null,
+          "CROSS_STORE_ACCESS",
+          "FORBIDDEN",
+          "RAG_NO_ANSWER",
+          "TOOL_FAILED",
+          "TOOL_TIMEOUT",
+          "VALIDATION_ERROR"
+        ]
+      },
+      "approval_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message": {
+        "type": "string"
+      }
+    }
+  }
+}

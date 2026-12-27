@@ -41,18 +41,31 @@ public class InventoryMetricsService {
     }
 
     public Metrics compute(String storeId, InventoryRow inventory, LocalDateTime now) {
+        return compute(storeId, inventory, now, null, null, null);
+    }
+
+    /** Read-only metric calculation with optional parameter overrides (never persists policy). */
+    public Metrics compute(String storeId, InventoryRow inventory, LocalDateTime now,
+                           Integer safetyStockOverride, Integer leadTimeDaysOverride,
+                           Integer safetyCoverDaysOverride) {
         String skuId = inventory.skuId();
         PolicyRow policy = policyRepository.findByStoreSku(storeId, skuId).orElse(null);
         Defaults defaults = policy == null ? configService.load(storeId) : null;
-        int safetyStock = policy == null ? defaults.safetyStock() : policy.safetyStock();
-        int leadTimeDays = policy == null ? defaults.leadTimeDays() : policy.leadTimeDays();
-        int safetyCoverDays = policy == null ? defaults.safetyCoverDays() : policy.safetyCoverDays();
+        int safetyStock = safetyStockOverride != null ? safetyStockOverride
+                : (policy == null ? defaults.safetyStock() : policy.safetyStock());
+        int leadTimeDays = leadTimeDaysOverride != null ? leadTimeDaysOverride
+                : (policy == null ? defaults.leadTimeDays() : policy.leadTimeDays());
+        int safetyCoverDays = safetyCoverDaysOverride != null ? safetyCoverDaysOverride
+                : (policy == null ? defaults.safetyCoverDays() : policy.safetyCoverDays());
         int nearStockoutDays = policy == null ? defaults.nearStockoutDays() : policy.nearStockoutDays();
         int slowMovingDays = policy == null ? defaults.slowMovingDays() : policy.slowMovingDays();
         int slowMovingMin = policy == null ? defaults.slowMovingMinAvailable()
                 : policy.slowMovingMinAvailable();
-        String thresholdVersion = policy == null ? "default"
-                : "policy:" + policy.id() + ":v" + policy.version();
+        boolean overridden = safetyStockOverride != null || leadTimeDaysOverride != null
+                || safetyCoverDaysOverride != null;
+        String thresholdVersion = (policy == null ? "default"
+                : "policy:" + policy.id() + ":v" + policy.version())
+                + (overridden ? ":override" : "");
 
         LocalDateTime start7 = now.minusDays(7);
         LocalDateTime start30 = now.minusDays(30);

@@ -1,0 +1,927 @@
+"""DB-lease runtime worker and minimal real agent loop (T21)."""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.context.context_manager import SYSTEM_PROMPT_VERSION, ContextManager
+from app.core.errors import ErrorCode
+from app.core.ids import new_uuid7_str
+from app.memory.service import MemoryService
+from app.model_gateway.contracts import ModelCallMetadata, ModelRequest
+from app.model_gateway.errors import ModelCallError
+from app.model_gateway.gateway import ModelGateway
+from app.models.entities import (
+    AgentModelCall,
+    AgentRun,
+    AgentRunCredential,
+    AgentRunWait,
+    AgentToolCall,
+)
+from app.observability.context import bind_context
+from app.observability.logging import log_event
+from app.observability.redaction import redact_value
+from app.policy.policy import canonical_args_hash
+from app.runtime.credentials import TokenCipher, token_cipher_from_settings
+from app.runtime.state_machine import WAITING_STATES, is_terminal
+from app.runtime.time_utils import isoformat_utc, utc_now
+from app.runtime.transitions import (
+    append_event,
+    get_latest_checkpoint,
+    latest_state,
+    lock_run,
+    save_checkpoint,
+    set_lease_metadata,
+    transition_run,
+)
+from app.tools.contracts import ToolGatewayResult
+from app.tools.gateway import ToolGateway
+from app.tools.java_client import JavaClientError, JavaInternalClient
+from app.tools.native import NativeToolExecutor
+from app.tools.registry import ToolRegistry
+from app.tools.store import SessionToolCallStore
+
+logger = logging.getLogger("shopops.runtime")
+
+
+class RuntimeWorker:
+    def __init__(
+        self,
+        *,
+        settings: Any,
+        session_factory: sessionmaker[Session],
+        registry: ToolRegistry,
+        java_client: JavaInternalClient | Any,
+        model_gateway: ModelGateway,
+        token_cipher: TokenCipher | None = None,
+        native_executor: NativeToolExecutor | None = None,
+        context_manager: ContextManager | None = None,
+        worker_id: str | None = None,
+    ) -> None:
+        self.settings = settings
+        self.session_factory = session_factory
+        self.registry = registry
+        self.java_client = java_client
+        self.model_gateway = model_gateway
+        self.token_cipher = token_cipher or token_cipher_from_settings(settings)
+        self.native_executor = native_executor or NativeToolExecutor(
+            rag_default_top_k=getattr(settings, "rag_top_k", 8)
+        )
+        self.context_manager = context_manager or ContextManager()
+        self.worker_id = worker_id or f"worker-{new_uuid7_str()}"
+
+    # ------------------------------------------------------------------ claim
+    def claim_next_run(self) -> str | None:
+        now_epoch = utc_now().timestamp()
+        lease_until = now_epoch + float(self.settings.agent_active_timeout_seconds)
+        with self.session_factory() as session:
+            session.begin()
+            candidate_id = session.execute(
+                text(
+                    """
+                    SELECT id FROM agent_runs
+                    WHERE (status = 'PENDING')
+                       OR (
+                           status IN ('RUNNING', 'RESUMING')
+                           AND COALESCE(
+                               CAST(
+                                   JSON_UNQUOTE(
+                                       (
+                                           SELECT JSON_EXTRACT(c.state_json, '$.lease_until_epoch')
+                                           FROM agent_checkpoints c
+                                           WHERE c.run_id = agent_runs.id
+                                           ORDER BY c.version DESC
+                                           LIMIT 1
+                                       )
+                                   ) AS DECIMAL(20, 6)
+                               ),
+                               0
+                           ) <= :now_epoch
+                       )
+                    ORDER BY created_at ASC, id ASC
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                    """
+                ),
+                {"now_epoch": now_epoch},
+            ).scalar_one_or_none()
+            if candidate_id is None:
+                session.rollback()
+                return None
+            run = lock_run(session, str(candidate_id))
+            if run is None or is_terminal(run.status):
+                session.rollback()
+                return None
+            state = latest_state(session, run.id)
+            if run.status == "PENDING":
+                new_state = {
+                    "lease_owner": self.worker_id,
+                    "lease_until_epoch": lease_until,
+                    "heartbeat_at_epoch": now_epoch,
+                    "active_started_at_epoch": now_epoch,
+                }
+                transition_run(
+                    session,
+                    run,
+                    "RUNNING",
+                    payload={"trigger": "worker_claim", "worker_id": self.worker_id},
+                    node="running",
+                    state=new_state,
+                    progress=max(run.progress, 5),
+                    clear_lease=False,
+                )
+            elif run.status == "RESUMING":
+                new_state = {
+                    "lease_owner": self.worker_id,
+                    "lease_until_epoch": lease_until,
+                    "heartbeat_at_epoch": now_epoch,
+                    "active_started_at_epoch": now_epoch,
+                }
+                transition_run(
+                    session,
+                    run,
+                    "RUNNING",
+                    payload={"trigger": "resume_validation_passed", "worker_id": self.worker_id},
+                    node="running",
+                    state=new_state,
+                    progress=max(run.progress, 5),
+                    clear_lease=False,
+                )
+            else:
+                # Lease-expired RUNNING reclaim (same state, refresh lease metadata).
+                set_lease_metadata(
+                    session,
+                    run,
+                    lease_owner=self.worker_id,
+                    lease_until_epoch=lease_until,
+                    heartbeat=True,
+                )
+                checkpoint = get_latest_checkpoint(session, run.id)
+                if checkpoint is not None:
+                    state = dict(checkpoint.state_json or {})
+                    if not state.get("active_started_at_epoch"):
+                        state["active_started_at_epoch"] = now_epoch
+                        checkpoint.state_json = redact_value(state)
+                        checkpoint.updated_at = utc_now()
+                append_event(
+                    session,
+                    run_id=run.id,
+                    event_type="agent.step",
+                    payload={"trigger": "lease_reclaim", "worker_id": self.worker_id},
+                )
+                session.flush()
+            session.commit()
+            return run.id
+
+    async def run_once(self) -> str | None:
+        run_id = self.claim_next_run()
+        if run_id is None:
+            return None
+        await self.process_run(run_id)
+        return run_id
+
+    # -------------------------------------------------------------- heartbeat
+    def _lease_state(self, now=None) -> dict[str, Any]:
+        now_epoch = (now or utc_now()).timestamp()
+        return {
+            "lease_owner": self.worker_id,
+            "lease_until_epoch": now_epoch + float(self.settings.agent_active_timeout_seconds),
+            "heartbeat_at_epoch": now_epoch,
+        }
+
+    def _heartbeat(self, session: Session, run: AgentRun, state: dict[str, Any]) -> None:
+        now = utc_now()
+        state.update(self._lease_state(now))
+        checkpoint = get_latest_checkpoint(session, run.id)
+        if checkpoint is not None:
+            checkpoint.state_json = redact_value(state)
+            checkpoint.updated_at = now
+        run.updated_at = now
+        session.flush()
+
+    # -------------------------------------------------------------- failures
+    def _terminate(
+        self,
+        session: Session,
+        run: AgentRun,
+        state: dict[str, Any],
+        *,
+        target_status: str,
+        terminal_reason: str,
+        error_code: str | None,
+        error_message: str | None,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
+        if is_terminal(run.status):
+            return
+        state = dict(state)
+        state.update({"lease_owner": None, "lease_until_epoch": None})
+        if run.status == "PENDING":
+            transition_run(
+                session,
+                run,
+                "RUNNING",
+                payload={"trigger": "worker_claim"},
+                node="running",
+                state=state,
+                clear_lease=True,
+            )
+        if run.status == "RESUMING":
+            transition_run(
+                session,
+                run,
+                "RUNNING",
+                payload={"trigger": "resume_validation"},
+                node="running",
+                state=state,
+                clear_lease=True,
+            )
+        if run.status == "VERIFYING" and target_status == "RESUMING":
+            target_status = "FAILED"
+        if run.status in WAITING_STATES:
+            # Strict state machine: WAITING_* can only go to RESUMING/MANUAL/CANCELLED.
+            target_status = "MANUAL"
+            if terminal_reason not in {
+                "MANUAL_TAKEOVER",
+                "DELEGATION_EXPIRED",
+                "TIMEOUT",
+                "APPROVAL_EXPIRED",
+                "APPROVAL_REJECTED",
+                "APPROVAL_REVISION_REQUESTED",
+            }:
+                terminal_reason = "MANUAL_TAKEOVER"
+        transition_run(
+            session,
+            run,
+            target_status,
+            payload=payload or {},
+            node=target_status.lower(),
+            state=state,
+            terminal_reason=terminal_reason,
+            error_code=error_code,
+            error_message=error_message,
+            clear_lease=True,
+        )
+        session.commit()
+        log_event(
+            logger,
+            logging.WARNING,
+            "run.terminated",
+            "run reached terminal state",
+            run_id=run.id,
+            trace_id=run.trace_id,
+            status=target_status,
+            error_type=error_code,
+        )
+
+    def _fail(
+        self,
+        session: Session,
+        run: AgentRun,
+        state: dict[str, Any],
+        *,
+        terminal_reason: str,
+        error_code: str | None,
+        message: str,
+        target_status: str = "FAILED",
+    ) -> None:
+        self._terminate(
+            session,
+            run,
+            state,
+            target_status=target_status,
+            terminal_reason=terminal_reason,
+            error_code=error_code,
+            error_message=message,
+        )
+
+    # ---------------------------------------------------------------- persist
+    def _record_model_call(
+        self,
+        session: Session,
+        run: AgentRun,
+        *,
+        step_no: int,
+        metadata: ModelCallMetadata,
+        agent_name: str | None,
+    ) -> None:
+        now = utc_now()
+        row = AgentModelCall(
+            id=new_uuid7_str(),
+            run_id=run.id,
+            step_no=step_no,
+            agent_name=agent_name,
+            provider=metadata.provider,
+            model=metadata.model,
+            purpose=metadata.purpose,
+            prompt_version=metadata.prompt_version,
+            request_id=metadata.request_id,
+            input_tokens=metadata.input_tokens,
+            output_tokens=metadata.output_tokens,
+            cost_microcents=metadata.cost_microcents,
+            latency_ms=metadata.latency_ms,
+            status=metadata.status,
+            error_code=metadata.error_code,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(row)
+        if metadata.status == "OK":
+            run.token_input += metadata.input_tokens
+            run.token_output += metadata.output_tokens
+            run.cost_microcents += metadata.cost_microcents
+        run.updated_at = now
+        session.flush()
+
+    # ------------------------------------------------------------ recovery
+    def _apply_resume_context(self, state: dict[str, Any]) -> None:
+        messages = state.get("messages")
+        if not isinstance(messages, list):
+            messages = []
+            state["messages"] = messages
+        resume_event = state.get("resume_event")
+        waiting_call = state.get("waiting_tool_call")
+        if isinstance(waiting_call, dict):
+            call_id = str(waiting_call.get("call_id") or "")
+            tool_name = str(waiting_call.get("tool_name") or "")
+            event_type = ""
+            event_payload: dict[str, Any] = {}
+            if isinstance(resume_event, dict):
+                event_type = str(resume_event.get("event_type") or "")
+                payload = resume_event.get("payload")
+                if isinstance(payload, dict):
+                    event_payload = payload
+            content: dict[str, Any]
+            if event_type == "approval.executed":
+                content = {
+                    "status": "OK",
+                    "event_type": event_type,
+                    "action_type": event_payload.get("action_type"),
+                    "biz_type": event_payload.get("biz_type"),
+                    "biz_id": event_payload.get("biz_id"),
+                    "message": "审批动作已执行",
+                }
+            elif event_type == "approval.execution_failed":
+                content = {
+                    "status": "FAILED",
+                    "event_type": event_type,
+                    "error_code": event_payload.get("error_type") or ErrorCode.APPROVAL_EXECUTION_FAILED.value,
+                    "message": str(event_payload.get("error_message") or "审批动作执行失败"),
+                }
+            elif event_type in {"approval.decided", "approval.expired"}:
+                decision = str(event_payload.get("status") or ("EXPIRED" if event_type == "approval.expired" else ""))
+                if decision == "REJECTED":
+                    content = {"status": "REJECTED", "event_type": event_type, "approval_status": decision, "message": "审批已拒绝"}
+                elif decision == "REVISION_REQUESTED":
+                    content = {"status": "REJECTED", "event_type": event_type, "approval_status": decision, "error_code": ErrorCode.APPROVAL_REVISION_REQUESTED.value, "message": "审批要求修改"}
+                elif decision in {"EXPIRED", "CANCELLED"}:
+                    content = {"status": "REJECTED", "event_type": event_type, "approval_status": decision, "error_code": ErrorCode.APPROVAL_EXPIRED.value, "message": "审批已过期或取消"}
+                else:
+                    content = {"status": "OK", "event_type": event_type, "approval_status": decision or "APPROVED", "action_type": event_payload.get("action_type"), "message": "审批决定已记录"}
+            elif event_type == "manual.resume":
+                content = {"status": "WAITING_HUMAN", "event_type": event_type, "message": "人工恢复，未自动执行原动作"}
+            elif event_type == "wait.expired":
+                content = {"status": "TIMEOUT", "event_type": event_type, "message": "等待已超时"}
+            elif event_type:
+                content = {
+                    "status": "EVENT_RECEIVED",
+                    "event_type": event_type,
+                    "payload": event_payload,
+                    "message": "等待事件已到达",
+                }
+            else:
+                content = {"status": "OK", "event_type": "resume", "message": "run resumed"}
+            messages.append(
+                {
+                    "role": "tool",
+                    "name": tool_name,
+                    "tool_call_id": call_id,
+                    "content": json.dumps(redact_value(content), ensure_ascii=False, sort_keys=True),
+                }
+            )
+            state["waiting_tool_call"] = None
+            state["pending_approval"] = None
+            state["pending_wait"] = None
+            state["resume_event"] = None
+        elif isinstance(resume_event, dict) and resume_event:
+            event_type = str(resume_event.get("event_type") or "resume")
+            payload = resume_event.get("payload") if isinstance(resume_event.get("payload"), dict) else {}
+            messages.append(
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        redact_value({"event_type": event_type, "payload": payload, "source": resume_event.get("source") or "event"}),
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                }
+            )
+            state["resume_event"] = None
+            state["pending_wait"] = None
+
+    # --------------------------------------------------------------- execute
+    async def process_run(self, run_id: str) -> None:
+        with self.session_factory() as session:
+            run = session.get(AgentRun, run_id)
+            if run is None or is_terminal(run.status):
+                return
+            with bind_context(
+                trace_id=run.trace_id,
+                run_id=run.id,
+                user_id=run.user_id,
+                store_id=run.store_id,
+                agent_name=run.agent_name,
+            ):
+                await self._execute_run(session, run)
+
+    async def _execute_run(self, session: Session, run: AgentRun) -> None:
+        state = latest_state(session, run.id)
+        credential = session.execute(
+            select(AgentRunCredential).where(AgentRunCredential.run_id == run.id)
+        ).scalar_one_or_none()
+        now = utc_now()
+        if credential is None:
+            self._fail(
+                session, run, state,
+                terminal_reason="DELEGATION_EXPIRED",
+                error_code=ErrorCode.DELEGATION_EXPIRED.value,
+                message="run delegation credential is missing",
+            )
+            return
+        if credential.token_expires_at <= now:
+            self._fail(
+                session, run, state,
+                terminal_reason="DELEGATION_EXPIRED",
+                error_code=ErrorCode.DELEGATION_EXPIRED.value,
+                message="run delegation credential has expired",
+            )
+            return
+        try:
+            delegated_token = self.token_cipher.decrypt(credential.token_ciphertext)
+        except Exception:
+            self._fail(
+                session, run, state,
+                terminal_reason="MANUAL_TAKEOVER",
+                error_code=ErrorCode.INTERNAL_ERROR.value,
+                message="run credential could not be decrypted",
+                target_status="MANUAL",
+            )
+            return
+
+        # Recovery validation: store membership is still active.
+        try:
+            decision = await self.java_client.check_authz(
+                user_id=run.user_id,
+                store_id=run.store_id,
+                trace_id=run.trace_id,
+            )
+        except JavaClientError as exc:
+            self._fail(
+                session, run, state,
+                terminal_reason="MANUAL_TAKEOVER",
+                error_code=exc.code.value,
+                message="store authorization check failed during recovery",
+                target_status="MANUAL",
+            )
+            return
+        if not decision.allowed:
+            self._fail(
+                session, run, state,
+                terminal_reason="MANUAL_TAKEOVER",
+                error_code=ErrorCode.CROSS_STORE_ACCESS.value,
+                message="user is no longer authorized for the run store",
+                target_status="MANUAL",
+            )
+            return
+        if decision.roles:
+            state["roles"] = list(decision.roles)
+
+        # Seed lease metadata into state for this execution.
+        state.update(self._lease_state())
+        if not state.get("active_started_at_epoch"):
+            state["active_started_at_epoch"] = now.timestamp()
+        self._apply_resume_context(state)
+
+        gateway = ToolGateway(
+            registry=self.registry,
+            java_client=self.java_client,
+            native_executor=self.native_executor,
+            call_store=SessionToolCallStore(session),
+        )
+
+        while True:
+            now = utc_now()
+            # Lifecycle / timeout checks.
+            max_run_hours = int(self.settings.agent_max_run_hours)
+            if run.created_at is not None and now - run.created_at > timedelta(hours=max_run_hours):
+                self._fail(
+                    session, run, state,
+                    terminal_reason="TIMEOUT",
+                    error_code=ErrorCode.INTERNAL_ERROR.value,
+                    message="run exceeded maximum lifecycle duration",
+                )
+                return
+            active_started = state.get("active_started_at_epoch")
+            if isinstance(active_started, (int, float)):
+                if now.timestamp() - float(active_started) > float(self.settings.agent_active_timeout_seconds):
+                    self._fail(
+                        session, run, state,
+                        terminal_reason="TIMEOUT",
+                        error_code=ErrorCode.INTERNAL_ERROR.value,
+                        message="run exceeded active execution timeout",
+                    )
+                    return
+
+            step_count = int(state.get("step_count") or 0)
+            if step_count >= int(self.settings.agent_max_steps):
+                self._fail(
+                    session, run, state,
+                    terminal_reason="BUDGET_EXCEEDED",
+                    error_code=ErrorCode.INTERNAL_ERROR.value,
+                    message="run exceeded agent_max_steps",
+                )
+                return
+            total_tokens = run.token_input + run.token_output
+            if total_tokens >= int(self.settings.agent_max_tokens) or run.cost_microcents >= int(
+                self.settings.agent_max_cost_microcents
+            ):
+                self._fail(
+                    session, run, state,
+                    terminal_reason="BUDGET_EXCEEDED",
+                    error_code=ErrorCode.INTERNAL_ERROR.value,
+                    message="run exceeded token or cost budget",
+                )
+                return
+
+            roles = state.get("roles") if isinstance(state.get("roles"), list) else []
+            available_tools = self.registry.filter_tools(roles)
+            model_tools = self.registry.model_tool_definitions(available_tools)
+            memories = MemoryService(session).list_active(store_id=run.store_id, limit=10)
+            messages = self.context_manager.build_messages(
+                goal=run.goal,
+                state=state,
+                memories=[row.content for row in memories],
+            )
+            request = ModelRequest(
+                run_id=run.id,
+                step_no=step_count,
+                purpose="agent",
+                prompt_version=SYSTEM_PROMPT_VERSION,
+                messages=messages,
+                tools=model_tools,
+            )
+            self._heartbeat(session, run, state)
+            session.commit()
+
+            step_index = step_count
+            state["step_count"] = step_count + 1
+            try:
+                response = await self.model_gateway.complete(request)
+            except ModelCallError as exc:
+                metadata = exc.metadata
+                if metadata is None:
+                    provider = getattr(self.model_gateway.provider, "name", "unknown")
+                    model = getattr(self.model_gateway.provider, "model_name", "unknown") or "unknown"
+                    metadata = ModelCallMetadata(
+                        provider=str(provider),
+                        model=str(model),
+                        purpose="agent",
+                        step_no=step_index,
+                        prompt_version=SYSTEM_PROMPT_VERSION,
+                        status="FAILED",
+                        error_code=exc.code.value,
+                    )
+                self._record_model_call(
+                    session, run,
+                    step_no=step_index,
+                    metadata=metadata,
+                    agent_name=run.agent_name,
+                )
+                self._fail(
+                    session, run, state,
+                    terminal_reason="MODEL_FAILED",
+                    error_code=exc.code.value,
+                    message=exc.message if hasattr(exc, "message") else str(exc),
+                )
+                return
+
+            self._record_model_call(
+                session, run,
+                step_no=step_index,
+                metadata=response.metadata,
+                agent_name=run.agent_name,
+            )
+            # Budget checks after usage is accounted.
+            if run.token_input + run.token_output > int(self.settings.agent_max_tokens) or run.cost_microcents > int(
+                self.settings.agent_max_cost_microcents
+            ):
+                self._fail(
+                    session, run, state,
+                    terminal_reason="BUDGET_EXCEEDED",
+                    error_code=ErrorCode.INTERNAL_ERROR.value,
+                    message="run exceeded token or cost budget",
+                )
+                return
+
+            messages_history = state.get("messages")
+            if not isinstance(messages_history, list):
+                messages_history = []
+                state["messages"] = messages_history
+
+            if response.tool_calls:
+                summary_content = response.content or "调用工具: " + ", ".join(tc.name for tc in response.tool_calls)
+                messages_history.append({"role": "assistant", "content": summary_content})
+                aborted = False
+                for tool_call in response.tool_calls:
+                    tool_name = tool_call.name
+                    args = dict(tool_call.arguments or {})
+                    args_hash = canonical_args_hash(args)
+                    signature = f"{tool_name}:{args_hash}"
+                    if state.get("last_tool_signature") == signature:
+                        repeat_count = int(state.get("repeat_count") or 0) + 1
+                    else:
+                        repeat_count = 1
+                    state["last_tool_signature"] = signature
+                    state["repeat_count"] = repeat_count
+                    threshold = int(self.settings.agent_loop_detection_threshold)
+                    if repeat_count >= threshold:
+                        self._fail(
+                            session, run, state,
+                            terminal_reason="LOOP_DETECTED",
+                            error_code=ErrorCode.INTERNAL_ERROR.value,
+                            message="repeated identical tool call detected",
+                            target_status="MANUAL" if False else "FAILED",
+                        )
+                        aborted = True
+                        break
+                    tool_call_count = int(state.get("tool_call_count") or 0)
+                    if tool_call_count >= int(self.settings.agent_max_tool_calls):
+                        self._fail(
+                            session, run, state,
+                            terminal_reason="BUDGET_EXCEEDED",
+                            error_code=ErrorCode.INTERNAL_ERROR.value,
+                            message="run exceeded agent_max_tool_calls",
+                        )
+                        aborted = True
+                        break
+                    tool = self.registry.get(tool_name)
+                    append_event(
+                        session,
+                        run_id=run.id,
+                        event_type="tool.call",
+                        payload={
+                            "step_no": step_index,
+                            "call_id": tool_call.call_id,
+                            "tool_name": tool_name,
+                            "args_hash": args_hash,
+                            "access_type": tool.access_type if tool else None,
+                        },
+                    )
+                    self._heartbeat(session, run, state)
+                    result: ToolGatewayResult = await gateway.invoke(
+                        run_id=run.id,
+                        step_no=step_index,
+                        call_id=tool_call.call_id,
+                        tool_name=tool_name,
+                        args=args,
+                        delegated_token=delegated_token,
+                        caller_roles=roles,
+                        trace_id=run.trace_id,
+                        agent_name=run.agent_name,
+                        store_id=run.store_id,
+                        user_id=run.user_id,
+                        credential_expires_at=credential.token_expires_at,
+                        call_store=SessionToolCallStore(session),
+                    )
+                    state["tool_call_count"] = tool_call_count + 1
+                    append_event(
+                        session,
+                        run_id=run.id,
+                        event_type="tool.result",
+                        payload={
+                            "step_no": step_index,
+                            "call_id": tool_call.call_id,
+                            "tool_name": tool_name,
+                            "status": result.status,
+                            "error_code": result.error_code,
+                            "duration_ms": result.duration_ms,
+                        },
+                    )
+                    if result.status == "WAITING_HUMAN":
+                        approval_id = result.approval_id
+                        if not approval_id:
+                            self._fail(
+                                session, run, state,
+                                terminal_reason="TOOL_FAILED",
+                                error_code=ErrorCode.TOOL_FAILED.value,
+                                message="human-in-the-loop result missing approval id",
+                            )
+                            aborted = True
+                            break
+                        assert tool is not None
+                        hitl_count = int(state.get("hitl_count") or 0) + 1
+                        state["hitl_count"] = hitl_count
+                        if hitl_count > int(self.settings.agent_max_hitl_requests):
+                            self._fail(
+                                session, run, state,
+                                terminal_reason="MANUAL_TAKEOVER",
+                                error_code=None,
+                                message="run exceeded agent_max_hitl_requests",
+                                target_status="MANUAL",
+                            )
+                            aborted = True
+                            break
+                        mode = tool.hitl_mode if tool.hitl_mode in {"APPROVAL", "CONFIRMATION"} else "APPROVAL"
+                        target_status = "WAITING_APPROVAL" if mode == "APPROVAL" else "WAITING_CONFIRMATION"
+                        now_wait = utc_now()
+                        wait = session.execute(
+                            select(AgentRunWait)
+                            .where(
+                                AgentRunWait.run_id == run.id,
+                                AgentRunWait.correlation_key == approval_id,
+                                AgentRunWait.status == "WAITING",
+                            )
+                            .limit(1)
+                        ).scalar_one_or_none()
+                        if wait is None:
+                            wait = AgentRunWait(
+                                id=new_uuid7_str(),
+                                run_id=run.id,
+                                wait_type=mode,
+                                event_type="approval.decided",
+                                correlation_key=approval_id,
+                                status="WAITING",
+                                expires_at=now_wait
+                                + timedelta(hours=int(self.settings.approval_expiry_hours)),
+                                resolved_at=None,
+                                created_at=now_wait,
+                                updated_at=now_wait,
+                            )
+                            session.add(wait)
+                            session.flush()
+                        pending_approval = {
+                            "tool_name": tool.name,
+                            "call_id": tool_call.call_id,
+                            "action_type": tool.action_type,
+                            "approval_id": approval_id,
+                            "wait_id": wait.id,
+                            "approval_mode": mode,
+                        }
+                        state["pending_approval"] = pending_approval
+                        state["waiting_tool_call"] = pending_approval
+                        state["pending_wait"] = {"wait_id": wait.id, "wait_type": mode}
+                        transition_run(
+                            session,
+                            run,
+                            target_status,
+                            payload={
+                                "trigger": "hitl_required",
+                                "tool_name": tool.name,
+                                "call_id": tool_call.call_id,
+                                "approval_id": approval_id,
+                                "approval_mode": mode,
+                                "action_type": tool.action_type,
+                            },
+                            node=target_status.lower(),
+                            state=state,
+                            approval_id=approval_id,
+                            wait_id=wait.id,
+                            event_type="hitl.required",
+                            progress=max(run.progress, 50),
+                            clear_lease=True,
+                        )
+                        session.commit()
+                        return
+                    if result.status == "OK":
+                        model_data = redact_value(result.data)
+                        messages_history.append(
+                            {
+                                "role": "tool",
+                                "name": tool_name,
+                                "tool_call_id": tool_call.call_id,
+                                "content": json.dumps(
+                                    {"status": "OK", "data": model_data},
+                                    ensure_ascii=False,
+                                    sort_keys=True,
+                                ),
+                            }
+                        )
+                        if tool is not None and tool.access_type == "write":
+                            executed = state.get("executed_actions")
+                            if not isinstance(executed, list):
+                                executed = []
+                            executed.append(
+                                {
+                                    "action_type": tool.action_type or tool.name,
+                                    "tool_name": tool.name,
+                                    "call_id": tool_call.call_id,
+                                }
+                            )
+                            state["executed_actions"] = executed
+                    else:
+                        model_error = {
+                            "status": result.status,
+                            "error_code": result.error_code,
+                            "message": result.message,
+                        }
+                        messages_history.append(
+                            {
+                                "role": "tool",
+                                "name": tool_name,
+                                "tool_call_id": tool_call.call_id,
+                                "content": json.dumps(model_error, ensure_ascii=False, sort_keys=True),
+                            }
+                        )
+                        if result.error_code == ErrorCode.DELEGATION_EXPIRED.value:
+                            self._fail(
+                                session, run, state,
+                                terminal_reason="DELEGATION_EXPIRED",
+                                error_code=ErrorCode.DELEGATION_EXPIRED.value,
+                                message="run delegation credential expired during tool call",
+                            )
+                            aborted = True
+                            break
+                if aborted:
+                    return
+                self._heartbeat(session, run, state)
+                save_checkpoint(session, run_id=run.id, node="running", state=state)
+                append_event(
+                    session,
+                    run_id=run.id,
+                    event_type="agent.step",
+                    payload={
+                        "step_no": step_index,
+                        "step_count": state.get("step_count"),
+                        "tool_call_count": state.get("tool_call_count"),
+                    },
+                )
+                session.commit()
+                continue
+
+            # Final answer: deterministic verification transition path.
+            final_content = (response.content or "").strip()
+            if final_content:
+                messages_history.append({"role": "assistant", "content": final_content})
+            verification_passed = bool(final_content)
+            verifications = state.get("verifications")
+            if not isinstance(verifications, list):
+                verifications = []
+            verifications.append(
+                {
+                    "check_id": "final_response_present",
+                    "passed": verification_passed,
+                    "evidence": {"step_no": step_index, "has_content": verification_passed},
+                }
+            )
+            state["verifications"] = verifications
+            state["result_summary"] = {
+                "content": final_content,
+                "steps": state.get("step_count"),
+                "tool_calls": state.get("tool_call_count"),
+                "status": "SUCCEEDED" if verification_passed else "FAILED",
+                "model": run.model,
+            }
+            state.update(self._lease_state())
+            transition_run(
+                session,
+                run,
+                "VERIFYING",
+                payload={"trigger": "final_response_verification"},
+                node="verifying",
+                state=state,
+                progress=max(run.progress, 90),
+                clear_lease=False,
+            )
+            if verification_passed:
+                transition_run(
+                    session,
+                    run,
+                    "SUCCEEDED",
+                    payload={"trigger": "verification_passed"},
+                    node="completed",
+                    state=state,
+                    terminal_reason="TASK_COMPLETED",
+                    progress=100,
+                    clear_lease=True,
+                )
+            else:
+                transition_run(
+                    session,
+                    run,
+                    "FAILED",
+                    payload={"trigger": "verification_failed"},
+                    node="failed",
+                    state=state,
+                    terminal_reason="VERIFY_FAILED",
+                    error_code=ErrorCode.INTERNAL_ERROR.value,
+                    error_message="model final response was empty",
+                    progress=run.progress,
+                    clear_lease=True,
+                )
+            session.commit()
+            return

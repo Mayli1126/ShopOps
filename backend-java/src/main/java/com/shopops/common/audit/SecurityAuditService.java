@@ -53,6 +53,15 @@ public class SecurityAuditService {
                 before, after, null, null, null));
     }
 
+    public String recordStoreWithRun(String storeId, String actorType, String actorId,
+                                     String source, String bizType, String bizId, String action,
+                                     Map<String, Object> before, Map<String, Object> after,
+                                     String approvalId, String runId) {
+        return auditLogService.append(new AuditLogCommand(
+                storeId, actorType, actorId, source, bizType, bizId, action,
+                before, after, approvalId, runId, null));
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public String recordStoreIndependent(String storeId, String actorType, String actorId, String source,
                                          String bizType, String bizId, String action,

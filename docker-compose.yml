@@ -25,6 +25,7 @@ x-app-env: &app-env
   REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
   RABBITMQ_URL: "${RABBITMQ_URL:-amqp://shopops:change-me-rabbitmq-password@rabbitmq:5672/%2f}"
   QDRANT_URL: "${QDRANT_URL:-http://qdrant:6333}"
+  JAVA_INTERNAL_BASE_URL: "${JAVA_INTERNAL_BASE_URL:-http://backend-java:8080}"
   MODEL_BASE_URL: "${MODEL_BASE_URL:-https://replace-me-model-endpoint.invalid/v1}"
   MODEL_API_KEY: "${MODEL_API_KEY:-replace-me-model-api-key}"
   MODEL_NAME: "${MODEL_NAME:-replace-me-primary-model}"
@@ -170,6 +171,7 @@ services:
       <<: *app-env
     volumes:
       - ./deploy/secrets:/app/deploy/secrets:ro
+      - ./specs/tools:/specs/tools:ro
       - model_cache:/data/models
     ports:
       - "127.0.0.1:${AGENT_PYTHON_PORT:-8000}:8000"

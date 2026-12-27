@@ -16,6 +16,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Minimal RS256 JWT issuer/verifier. Access tokens carry only sub/jti/platform_role/iss/aud/exp
@@ -23,6 +24,7 @@ import java.util.Map;
  */
 @Service
 public class JwtService {
+    public static final String DELEGATION_SCOPE = "agent:tools";
     private static final Base64.Encoder B64URL_ENC = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder B64URL_DEC = Base64.getUrlDecoder();
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() { };
@@ -56,6 +58,7 @@ public class JwtService {
             claims.put("sub", userId);
             claims.put("jti", UuidV7.nextString());
             claims.put("platform_role", platformRole == null ? "NONE" : platformRole);
+            claims.put("token_type", "access");
             claims.put("exp", exp);
 
             String signingInput = B64URL_ENC.encodeToString(objectMapper.writeValueAsBytes(header))
@@ -67,6 +70,65 @@ public class JwtService {
         } catch (Exception ex) {
             throw new ApiException(ErrorCode.INTERNAL_ERROR, "Failed to issue access token");
         }
+    }
+
+    public String issueDelegationToken(String userId, String storeId, String runId,
+                                       long ttlSeconds) {
+        try {
+            Map<String, Object> header = new LinkedHashMap<>();
+            header.put("alg", "RS256");
+            header.put("typ", "JWT");
+            header.put("kid", keyProvider.kid());
+            long now = Instant.now().getEpochSecond();
+            long exp = now + ttlSeconds;
+            Map<String, Object> claims = new LinkedHashMap<>();
+            claims.put("iss", properties.getIssuer());
+            claims.put("aud", properties.getAudience());
+            claims.put("sub", userId);
+            claims.put("store_id", storeId);
+            claims.put("run_id", runId);
+            claims.put("scope", DELEGATION_SCOPE);
+            claims.put("token_type", "delegation");
+            claims.put("jti", UuidV7.nextString());
+            claims.put("iat", now);
+            claims.put("exp", exp);
+            String signingInput = B64URL_ENC.encodeToString(objectMapper.writeValueAsBytes(header))
+                    + "." + B64URL_ENC.encodeToString(objectMapper.writeValueAsBytes(claims));
+            byte[] signature = sign(signingInput);
+            return signingInput + "." + B64URL_ENC.encodeToString(signature);
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new ApiException(ErrorCode.INTERNAL_ERROR, "Failed to issue delegation token");
+        }
+    }
+
+    public VerifiedDelegation verifyDelegationToken(String token) {
+        Map<String, Object> claims = verifiedClaims(token);
+        Object expValue = claims.get("exp");
+        if (!(expValue instanceof Number expNumber)) {
+            throw unauthorized();
+        }
+        long exp = expNumber.longValue();
+        long now = Instant.now().getEpochSecond();
+        if (exp <= now) {
+            throw new ApiException(ErrorCode.DELEGATION_EXPIRED,
+                    ErrorCode.DELEGATION_EXPIRED.description());
+        }
+        if (!"delegation".equals(claims.get("token_type"))
+                || !DELEGATION_SCOPE.equals(claims.get("scope"))) {
+            throw unauthorized();
+        }
+        String subject = stringClaim(claims, "sub");
+        String jti = stringClaim(claims, "jti");
+        String storeId = uuidClaim(claims, "store_id");
+        String runId = uuidClaim(claims, "run_id");
+        long iat = claims.get("iat") instanceof Number number ? number.longValue() : 0L;
+        if (iat <= 0 || iat > now + 300) {
+            throw unauthorized();
+        }
+        return new VerifiedDelegation(subject, storeId, runId, DELEGATION_SCOPE, jti,
+                Instant.ofEpochSecond(iat), Instant.ofEpochSecond(exp));
     }
 
     public VerifiedJwt verifyAccessToken(String token) {
@@ -102,6 +164,10 @@ public class JwtService {
             String subject = stringClaim(claims, "sub");
             String jti = stringClaim(claims, "jti");
             if (subject.isBlank() || jti.isBlank()) {
+                throw unauthorized();
+            }
+            if ("delegation".equals(claims.get("token_type")) || claims.containsKey("scope")
+                    || claims.containsKey("run_id") || claims.containsKey("store_id")) {
                 throw unauthorized();
             }
             Object expValue = claims.get("exp");
@@ -153,10 +219,61 @@ public class JwtService {
         return string;
     }
 
+    private Map<String, Object> verifiedClaims(String token) {
+        if (token == null || token.isBlank()) {
+            throw unauthorized();
+        }
+        String[] parts = token.split("\\.", -1);
+        if (parts.length != 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
+            throw unauthorized();
+        }
+        try {
+            Map<String, Object> header = objectMapper.readValue(B64URL_DEC.decode(parts[0]), MAP_TYPE);
+            if (!"RS256".equals(header.get("alg"))) {
+                throw unauthorized();
+            }
+            Object kid = header.get("kid");
+            if (!(kid instanceof String kidString) || !keyProvider.kid().equals(kidString)) {
+                throw unauthorized();
+            }
+            byte[] signingInput = (parts[0] + "." + parts[1]).getBytes(StandardCharsets.US_ASCII);
+            byte[] signature = B64URL_DEC.decode(parts[2]);
+            if (!verify(signingInput, signature)) {
+                throw unauthorized();
+            }
+            Map<String, Object> claims = objectMapper.readValue(B64URL_DEC.decode(parts[1]), MAP_TYPE);
+            if (!properties.getIssuer().equals(stringClaim(claims, "iss"))) {
+                throw unauthorized();
+            }
+            if (!audienceMatches(claims.get("aud"))) {
+                throw unauthorized();
+            }
+            return claims;
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw unauthorized();
+        }
+    }
+
+    private static String uuidClaim(Map<String, Object> claims, String name) {
+        String value = stringClaim(claims, name);
+        try {
+            UUID.fromString(value);
+        } catch (IllegalArgumentException ex) {
+            throw unauthorized();
+        }
+        return value;
+    }
+
     private static ApiException unauthorized() {
         return new ApiException(ErrorCode.UNAUTHORIZED, ErrorCode.UNAUTHORIZED.description());
     }
 
     public record VerifiedJwt(String userId, String jti, String platformRole, Instant expiresAt) {
+    }
+
+    public record VerifiedDelegation(String userId, String storeId, String runId, String scope,
+                                     String jti, Instant issuedAt, Instant expiresAt) {
     }
 }

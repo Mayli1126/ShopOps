@@ -1,0 +1,156 @@
+"""Shared fakes and fixtures for T20/T21 tests."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any, Callable
+
+from app.runtime.time_utils import utc_now
+from app.tools.contracts import StoredToolCall, ToolGatewayResult, ToolInvokeResult
+from app.tools.java_client import AuthzDecision, DelegationCredential, JavaClientError
+
+
+class InMemoryToolCallStore:
+    def __init__(self) -> None:
+        self.rows: list[StoredToolCall] = []
+
+    def find_by_call(self, run_id: str, call_id: str) -> StoredToolCall | None:
+        for row in reversed(self.rows):
+            if row.run_id == run_id and row.call_id == call_id:
+                return row
+        return None
+
+    def insert_call(self, record: StoredToolCall) -> None:
+        self.rows.append(record)
+
+    def finish_call(
+        self,
+        record_id: str,
+        *,
+        status: str,
+        result_json_redacted: Any | None,
+        error_code: str | None,
+        approval_id: str | None,
+        duration_ms: int,
+        finished_at: datetime,
+        updated_at: datetime,
+    ) -> None:
+        for row in self.rows:
+            if row.id == record_id:
+                row.status = status
+                row.result_json_redacted = result_json_redacted
+                row.error_code = error_code
+                row.approval_id = approval_id
+                row.duration_ms = duration_ms
+                row.finished_at = finished_at
+                row.updated_at = updated_at
+                return
+        raise AssertionError(f"record not found: {record_id}")
+
+
+class FakeJavaClient:
+    """Deterministic in-process Java internal API stand-in."""
+
+    def __init__(
+        self,
+        *,
+        roles_by_store: dict[str, list[str]] | None = None,
+        denied_users: set[str] | None = None,
+        authz_error: Exception | None = None,
+        delegation_error: Exception | None = None,
+        delegation_token: str = "delegated-secret-token-value",
+        expires_at: datetime | None = None,
+        tool_responder: Callable[..., Any] | None = None,
+        tool_results: dict[str, ToolInvokeResult] | None = None,
+    ) -> None:
+        self.roles_by_store = roles_by_store or {}
+        self.denied_users = denied_users or set()
+        self.authz_error = authz_error
+        self.delegation_error = delegation_error
+        self.delegation_token = delegation_token
+        self.expires_at = expires_at or (utc_now() + timedelta(hours=48))
+        self.tool_responder = tool_responder
+        self.tool_results = tool_results or {}
+        self.authz_calls: list[dict[str, Any]] = []
+        self.delegation_calls: list[dict[str, Any]] = []
+        self.tool_calls: list[dict[str, Any]] = []
+
+    async def check_authz(
+        self,
+        *,
+        user_id: str,
+        store_id: str,
+        permission: str | None = None,
+        trace_id: str | None = None,
+    ) -> AuthzDecision:
+        self.authz_calls.append(
+            {
+                "user_id": user_id,
+                "store_id": store_id,
+                "permission": permission,
+                "trace_id": trace_id,
+            }
+        )
+        if self.authz_error is not None:
+            raise self.authz_error
+        if user_id in self.denied_users:
+            return AuthzDecision(allowed=False, roles=[], store_id=store_id, user_id=user_id)
+        roles = self.roles_by_store.get(store_id, ["STORE_ADMIN", "OPS"])
+        return AuthzDecision(allowed=True, roles=list(roles), store_id=store_id, user_id=user_id)
+
+    async def issue_delegation(
+        self,
+        *,
+        user_jwt: str,
+        store_id: str,
+        run_id: str,
+        trace_id: str,
+    ) -> DelegationCredential:
+        self.delegation_calls.append(
+            {"store_id": store_id, "run_id": run_id, "trace_id": trace_id, "user_jwt": user_jwt}
+        )
+        if self.delegation_error is not None:
+            raise self.delegation_error
+        return DelegationCredential(
+            delegation_token=self.delegation_token,
+            token_type="Bearer",
+            expires_at=self.expires_at,
+            scope="tool:invoke",
+        )
+
+    async def invoke_tool(
+        self,
+        *,
+        tool_name: str,
+        args: dict[str, Any],
+        run_id: str,
+        step_id: str,
+        call_id: str,
+        idempotency_key: str,
+        delegated_token: str,
+        trace_id: str,
+        timeout_seconds: float | None = None,
+    ) -> ToolInvokeResult:
+        call = {
+            "tool_name": tool_name,
+            "args": args,
+            "run_id": run_id,
+            "step_id": step_id,
+            "call_id": call_id,
+            "idempotency_key": idempotency_key,
+            "delegated_token": delegated_token,
+            "trace_id": trace_id,
+            "timeout_seconds": timeout_seconds,
+        }
+        self.tool_calls.append(call)
+        if self.tool_responder is not None:
+            result = self.tool_responder(**call)
+            if isinstance(result, ToolInvokeResult):
+                return result
+            if isinstance(result, dict):
+                return ToolInvokeResult.model_validate(result)
+        if tool_name in self.tool_results:
+            return self.tool_results[tool_name]
+        return ToolInvokeResult(status="OK", data={"tool": tool_name})
+
+    async def close(self) -> None:
+        return None
