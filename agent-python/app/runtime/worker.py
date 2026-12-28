@@ -546,13 +546,36 @@ class RuntimeWorker:
         )
         workflow_entry = self.workflow_registry.match(run.goal, state)
         if workflow_entry is not None and workflow_entry.name != "general":
+            state["workflow"] = workflow_entry.name
+            state.setdefault("routing_reason", f"workflow_route:{workflow_entry.name}")
+            state["execution_mode"] = run.execution_mode
             if workflow_entry.handler is not None:
                 await workflow_entry.handler(self, session, run, state, delegated_token, credential)
                 return
+            workflow_cls = None
             if workflow_entry.name == "customer_service":
                 from app.workflows.customer_service import CustomerServiceWorkflow
-
-                await CustomerServiceWorkflow(self).run(
+                workflow_cls = CustomerServiceWorkflow
+            elif workflow_entry.name == "product_ops":
+                from app.workflows.product import ProductWorkflow
+                workflow_cls = ProductWorkflow
+            elif workflow_entry.name == "inventory_ops":
+                from app.workflows.inventory import InventoryWorkflow
+                workflow_cls = InventoryWorkflow
+            elif workflow_entry.name == "ads_ops":
+                from app.workflows.ads import AdsWorkflow
+                workflow_cls = AdsWorkflow
+            elif workflow_entry.name == "anomaly_ops":
+                from app.workflows.anomaly import AnomalyWorkflow
+                workflow_cls = AnomalyWorkflow
+            elif workflow_entry.name == "marketing_ops":
+                from app.workflows.marketing import MarketingWorkflow
+                workflow_cls = MarketingWorkflow
+            elif workflow_entry.name == "mcp":
+                from app.workflows.mcp_resume import McpResumeWorkflow
+                workflow_cls = McpResumeWorkflow
+            if workflow_cls is not None:
+                await workflow_cls(self).run(
                     session, run, state, delegated_token, credential
                 )
                 return

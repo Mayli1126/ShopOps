@@ -22,6 +22,27 @@ _LABELED_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "refund_id": (
         re.compile(rf"(?:退款\s*(?:单)?\s*(?:ID|id|编号|号)?|refund(?:[_\s-]?id)?)\s*[:：#=]?\s*({_UUID})", re.I),
     ),
+    "campaign_id": (
+        re.compile(rf"(?:(?:广告|推广)\s*(?:活动|计划)\s*(?:ID|id|编号|号)?|campaign(?:[_\s-]?id)?)\s*[:：#=]?\s*({_UUID})", re.I),
+    ),
+    "anomaly_id": (
+        re.compile(rf"(?:(?:异常|异常工单|异常单)\s*(?:ID|id|编号|号)?|anomaly(?:[_\s-]?id)?)\s*[:：#=]?\s*({_UUID})", re.I),
+    ),
+    "activity_id": (
+        re.compile(rf"(?:(?:秒杀\s*活动|活动|秒杀)\s*(?:ID|id|编号|号)?|flash[\s_-]*sale(?:[_\s-]?id)?|activity(?:[_\s-]?id)?)\s*[:：#=]?\s*({_UUID})", re.I),
+    ),
+    "coupon_id": (
+        re.compile(rf"(?:(?:优惠券|券)\s*(?:ID|id|编号|号)?|coupon(?:[_\s-]?id)?)\s*[:：#=]?\s*({_UUID})", re.I),
+    ),
+    "batch_id": (
+        re.compile(rf"(?:(?:导入\s*批次|批次)\s*(?:ID|id|编号|号)?|batch(?:[_\s-]?id)?)\s*[:：#=]?\s*({_UUID})", re.I),
+    ),
+    "finding_id": (
+        re.compile(rf"(?:(?:异常发现|发现项|发现)\s*(?:ID|id|编号|号)?|finding(?:[_\s-]?id)?)\s*[:：#=]?\s*({_UUID})", re.I),
+    ),
+    "activity_item_id": (
+        re.compile(rf"(?:(?:活动商品|活动\s*SKU)\s*(?:ID|id|编号|号)?|activity[\s_-]*item(?:[_\s-]?id)?)\s*[:：#=]?\s*({_UUID})", re.I),
+    ),
 }
 _ADDRESS_RE = re.compile(r"(?:收货地址|地址)\s*(?:改为|改成|修改为|换成|是|[:：])\s*([^\n，。；;]{1,200})")
 _TRACKING_RE = re.compile(r"(?:运单号|物流单号|tracking[_\s-]?no)\s*[:：#=]?\s*([A-Za-z0-9_-]{6,64})", re.I)

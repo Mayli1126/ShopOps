@@ -3,9 +3,11 @@
 T20–T23 已实现：62 工具 Registry/Gateway、Java 内部委托/工具客户端、Run/Checkpoint/Wait/Cancel/Resume/SSE/Trace API、
 DB-lease Worker、Scheduler、RabbitMQ 消费、Context/Policy/Memory 基线、OpenAI-compatible Model Gateway，
 以及知识文档管理 API、BM25+Qdrant 混合检索/RRF/Rerank、T19 50 篇 GLOBAL 种子幂等导入与真实 RAG native 工具。
-T24 Python P0 已实现：动态 Skill 注入（7 个 manifest + 角色/域/MCP scope 收敛）、客服三路意图识别（9 类/多意图/实体/阈值分流/LLM few-shot）、
-客服 Agent 工作流（工单→意图→Skill→事实工具/RAG→草稿→CONFIRMATION/APPROVAL 等待与恢复）与 P1 MCP Server façade（JSON-RPC tools/list/tools/call）。
-其余五类业务工作流、多 Agent/评测（T25/T30+）仍待后续任务。
+T24 Python 已实现：动态 Skill 注入（7 个 manifest + 角色/域/MCP scope 收敛）、客服三路意图识别（9 类/多意图/实体/阈值分流/LLM few-shot）、
+六类业务工作流（客服 + 商品/库存/广告/异常/营销，均含 Skill 白名单、ModelGateway 结构化分析、工具轨迹/Checkpoint、
+CONFIRMATION/APPROVAL 等待与读工具恢复验证）与补强后的 P1 MCP Server façade（确定性幂等、Run/Credential/ToolCall 持久化、
+HITL Approval 关联真实 Run、续传/取消最小闭环）。
+多 Agent/评测（T25/T30+）仍待后续任务。
 
 ## 目录结构
 
@@ -20,7 +22,7 @@ app/
   rag/                 知识 Service、分块/BM25/RRF/改写、Embedding/Reranker（fake/local）、Qdrant/内存向量存储、seed 导入
   skills/              SkillManifest/SkillRegistry/SkillResolver（customer_service + 6 个基础 manifest）
   intent/              9 类客服意图：规则/向量样例/LLM few-shot 融合、实体抽取、阈值分流
-  workflows/           可注册 workflow（customer_service + general 回退）
+  workflows/           可注册 workflow（customer_service + 五类业务域 + general 回退 + MCP 续传最小处理）
   mcp/                 MCP Server façade（JSON-RPC tools/list、tools/call，Streamable HTTP/SSE 响应）
   tools/               62 工具 Registry、Tool Gateway（支持 allowed_tools/skill 收敛）、Java 内部客户端、AGENT_NATIVE 处理器
   policy/              role/schema/系统字段预检与 §7.10 失败分类
@@ -207,9 +209,20 @@ openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-p
   高置信 `draft_customer_reply`（DRAFT+citations_json）→ `send_customer_reply` 返回 WAITING_HUMAN 进入 `WAITING_CONFIRMATION`；
   中置信仅澄清（无业务写）；低置信/无证据/冲突转人工 MANUAL；确认/审批事件通过 RabbitMQ/EventConsumer 恢复，恢复时用 `get_support_ticket`
   验证消息 SENT 或 `get_order_detail` 验证退款状态，不重复 draft/send/propose，不伪造“已发送/已退款”；上下文按 ticket_id 隔离保存于 Checkpoint。
-- MCP façade（P1 最小可运行）：`POST /api/agent/mcp` JSON-RPC 2.0，支持 `initialize`、`ping`、`tools/list`、`tools/call`（`Accept: text/event-stream` 返回单条 SSE 事件）；
-  需用户 JWT + `X-Store-Id`，实时 Java authz 后按角色/Skill/mcp_scope 过滤工具；`tools/call` 经 Java `/api/internal/auth/delegation` 获取委托令牌后走现有
-  ToolGateway（原生或 Java 内部工具），HITL 原样返回 `WAITING_HUMAN`/`approval_id` 不绕过 Java。MCP 外部工具（Client）第二期扩展未实现。
+- 五类业务工作流：`app/workflows/{product,inventory,ads,anomaly,marketing}.py` 由 `WorkflowRegistry` 按 goal 与活动 workflow 路由；
+  每个 workflow 注入对应域 Skill（`product_ops/inventory_ops/ads_ops/anomaly_ops/marketing_ops`），所有工具经 ToolGateway 白名单；
+  ModelGateway 做可选结构化分析（Fake/异常时回退确定性计划，`needs_human` 转 MANUAL 且不继续写操作），保留 `execution_mode/routing_reason/工具轨迹/Checkpoint`。
+  - 商品：列表/详情/合规/listing（native 仅建议不落库）；草稿创建/更新走 CONFIRMATION；发布/改价/下架/回滚仅 APPROVAL 提案，恢复后读 `get_product` 校验状态/价格/版本，不伪造发布成功。
+  - 库存：低库存/库存/销量趋势/预测/采购单只读；采购单与库存调整仅 APPROVAL 提案，恢复后用 `list_purchase_orders`/`get_inventory` 对比验证；缺失数据说明不编造，超时/越权转 MANUAL。
+  - 广告：表现/低 ROAS/异常解释/导入状态引用实际指标、时间范围与证据；CSV 导入 CONFIRMATION，暂停/预算 APPROVAL，恢复广告 CONFIRMATION；恢复读取批次/活动状态，不重复执行。
+  - 异常：扫描/列表/上下文/RAG（SOP/政策仅政策规则问题触发并附引用）/方案/确认动作/审批提案/验证/关闭；低置信或证据冲突（含 `conflicts`）直接 MANUAL；关闭前必须 `verify_anomaly_result` 通过；支持退款/补偿/补发/采购/库存调整提案（anomaly_ops manifest 已补齐）。
+  - 营销：秒杀/优惠券候选、表现、风险检查（引用证据，冲突转人工）；创建计划仅 DRAFT 不发布；发布/增加库存/数量 APPROVAL；暂停/恢复/结束 CONFIRMATION；恢复通过表现接口校验状态/数量。
+- MCP façade（P1 补强）：`POST /api/agent/mcp` JSON-RPC 2.0，支持 `initialize`、`ping`、`tools/list`、`tools/call`（`Accept: text/event-stream` 返回单条 SSE 事件）；
+  需用户 JWT + `X-Store-Id`，实时 Java authz 后按角色/Skill/mcp_scope 过滤工具；`tools/call` 仍经 Java delegation + ToolGateway（原生/Java），HITL 返回 `WAITING_HUMAN`/`approval_id` 不绕过 Java。
+  `run_id/call_id` 由 MCP session（`Mcp-Session-Id`/`session_id`）与 JSON-RPC request id + store/user + tool + canonical args hash 确定性派生；
+  重试复用已持久化 `agent_tool_calls` 结果（不重复 delegation/提案/副作用）。每次调用持久化 `agent_runs`、加密的 `agent_run_credentials`、脱敏 `agent_tool_calls`；
+  HITL 建立真实 `agent_run_waits`（approval 关联持久化 Run），可用现有 Run 取消 API 取消并由 EventConsumer 唤醒最小 `McpResumeWorkflow`（不重复调用工具、仅记录事件结果）。
+  缺口：MCP 无服务端会话注册表与同步推送恢复结果；客户端需复用 request/session id 重试获取已解决 Run 摘要，业务级只读验证由调用方/领域工作流负责。MCP 外部工具（Client）二期扩展未实现。
 
 ## Qdrant 封装
 
@@ -232,6 +245,6 @@ Dockerfile 支持构建参数 `PIP_INDEX_URL`（默认 `https://pypi.tuna.tsingh
 
 ## 当前不在范围
 
-- T24 六类业务工作流/客服意图/Skill/MCP Server；T25 多 Agent 路由；T30+ 评测；前端知识页面。
+- T25 多 Agent 路由；T30+ 评测；前端知识页面；MCP 外部工具（Client）二期与服务端会话推送。
 - `/metrics` 指标接口留给后续观测任务。
 - 不修改冻结契约 `specs/**`；Python 不访问 `shopops` 业务库；写工具只经 Java Action Registry/白名单。

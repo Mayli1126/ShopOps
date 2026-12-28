@@ -85,6 +85,7 @@ public class SecurityConfig {
                                 "/api/auth/jwks")
                         .permitAll()
                         .requestMatchers("/api/internal/authz/check").permitAll()
+                        .requestMatchers("/api/internal/eval/**").permitAll()
                         .requestMatchers("/api/internal/auth/delegation").authenticated()
                         .requestMatchers("/api/internal/tools/invoke")
                         .hasAuthority("ROLE_DELEGATION")

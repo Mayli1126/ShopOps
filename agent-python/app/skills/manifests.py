@@ -57,6 +57,11 @@ def _build_manifests() -> dict[str, SkillManifest]:
                 "contact_customer",
                 "mark_order_risk",
                 "get_product",
+                "search_policy",
+                "propose_refund",
+                "propose_compensation",
+                "propose_purchase_order",
+                "propose_inventory_adjustment",
             }
         )
     )
