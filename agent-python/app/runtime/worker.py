@@ -114,23 +114,26 @@ class RuntimeWorker:
                 text(
                     """
                     SELECT id FROM agent_runs
-                    WHERE (status = 'PENDING')
-                       OR (
-                           status IN ('RUNNING', 'RESUMING')
-                           AND COALESCE(
-                               CAST(
-                                   JSON_UNQUOTE(
-                                       (
-                                           SELECT JSON_EXTRACT(c.state_json, '$.lease_until_epoch')
-                                           FROM agent_checkpoints c
-                                           WHERE c.run_id = agent_runs.id
-                                           ORDER BY c.version DESC
-                                           LIMIT 1
-                                       )
-                                   ) AS DECIMAL(20, 6)
-                               ),
-                               0
-                           ) <= :now_epoch
+                    WHERE parent_run_id IS NULL
+                      AND (
+                           (status = 'PENDING')
+                           OR (
+                               status IN ('RUNNING', 'RESUMING')
+                               AND COALESCE(
+                                   CAST(
+                                       JSON_UNQUOTE(
+                                           (
+                                               SELECT JSON_EXTRACT(c.state_json, '$.lease_until_epoch')
+                                               FROM agent_checkpoints c
+                                               WHERE c.run_id = agent_runs.id
+                                               ORDER BY c.version DESC
+                                               LIMIT 1
+                                           )
+                                       ) AS DECIMAL(20, 6)
+                                   ),
+                                   0
+                               ) <= :now_epoch
+                           )
                        )
                     ORDER BY created_at ASC, id ASC
                     LIMIT 1
@@ -459,7 +462,7 @@ class RuntimeWorker:
     async def process_run(self, run_id: str) -> None:
         with self.session_factory() as session:
             run = session.get(AgentRun, run_id)
-            if run is None or is_terminal(run.status):
+            if run is None or is_terminal(run.status) or run.parent_run_id is not None:
                 return
             with bind_context(
                 trace_id=run.trace_id,
@@ -471,6 +474,8 @@ class RuntimeWorker:
                 await self._execute_run(session, run)
 
     async def _execute_run(self, session: Session, run: AgentRun) -> None:
+        if run.parent_run_id is not None:
+            return
         state = latest_state(session, run.id)
         credential = session.execute(
             select(AgentRunCredential).where(AgentRunCredential.run_id == run.id)
@@ -544,10 +549,21 @@ class RuntimeWorker:
             native_executor=self.native_executor,
             call_store=SessionToolCallStore(session),
         )
+        if run.execution_mode == "MULTI" and run.parent_run_id is None:
+            from app.multi_agent.workflow import MultiAgentWorkflow
+
+            if not run.agent_name:
+                run.agent_name = "supervisor"
+                run.updated_at = utc_now()
+                state["agent_name"] = "supervisor"
+            await MultiAgentWorkflow(self).run(session, run, state, delegated_token, credential)
+            return
         workflow_entry = self.workflow_registry.match(run.goal, state)
         if workflow_entry is not None and workflow_entry.name != "general":
             state["workflow"] = workflow_entry.name
-            state.setdefault("routing_reason", f"workflow_route:{workflow_entry.name}")
+            state.setdefault("execution_routing_reason", state.get("routing_reason"))
+            if workflow_entry.name != "mcp":
+                state["routing_reason"] = f"workflow_route:{workflow_entry.name}"
             state["execution_mode"] = run.execution_mode
             if workflow_entry.handler is not None:
                 await workflow_entry.handler(self, session, run, state, delegated_token, credential)
@@ -956,6 +972,10 @@ class RuntimeWorker:
                 "tool_calls": state.get("tool_call_count"),
                 "status": "SUCCEEDED" if verification_passed else "FAILED",
                 "model": run.model,
+                "execution_mode": run.execution_mode,
+                "routing_reason": state.get("execution_routing_reason") or state.get("routing_reason"),
+                "confidence": state.get("routing_confidence", state.get("confidence")),
+                "domains": state.get("routing_domains", state.get("domains")),
             }
             state.update(self._lease_state())
             transition_run(

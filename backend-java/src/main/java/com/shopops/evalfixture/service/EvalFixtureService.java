@@ -129,16 +129,22 @@ public class EvalFixtureService {
         insertUsers(ctx);
         insertMembers(ctx);
         insertProductsAndSkus(ctx);
+        insertProductVersionsAndCompliance(ctx);
         insertInventoryPolicies(ctx);
         insertInventory(ctx);
+        insertInventoryAlerts(ctx);
         insertAddresses(ctx);
         insertCarts(ctx);
         insertOrdersAndItems(ctx);
         insertPaymentsAndLogistics(ctx);
         insertApprovals(ctx);
         insertPurchaseOrders(ctx);
+        insertPurchaseOrderReceipts(ctx);
+        insertReshipments(ctx);
         insertAuditLogs(ctx);
+        insertIdempotencyAndOutbox(ctx);
         insertRefunds(ctx);
+        insertReturnOrders(ctx);
         insertSupport(ctx);
         insertAnomalies(ctx);
         insertAds(ctx);
@@ -326,6 +332,13 @@ public class EvalFixtureService {
         register(ctx, "policy", list(ctx, "inventory_policies"));
         register(ctx, "inventory", list(ctx, "inventory"));
         register(ctx, "product", list(ctx, "products"));
+        register(ctx, "product_version", list(ctx, "product_versions"));
+        register(ctx, "compliance", list(ctx, "product_compliance_checks"));
+        for (JsonNode product : list(ctx, "products")) {
+            registerInline(ctx, "compliance", product.get("compliance_checks"),
+                    keyOf(product, "product"));
+        }
+        register(ctx, "alert", list(ctx, "inventory_alerts"));
         register(ctx, "order", list(ctx, "orders"));
         for (JsonNode order : list(ctx, "orders")) {
             registerInline(ctx, "order_item", order.get("items"), keyOf(order, "order"));
@@ -336,12 +349,47 @@ public class EvalFixtureService {
         register(ctx, "approval", list(ctx, "approvals", "approval_requests"));
         register(ctx, "approval_event", list(ctx, "approval_events"));
         register(ctx, "purchase_order", list(ctx, "purchase_orders"));
+        for (JsonNode po : list(ctx, "purchase_orders")) {
+            registerInline(ctx, "purchase_receipt", po.get("receipts"),
+                    keyOf(po, "purchase_order"));
+        }
+        register(ctx, "purchase_receipt", list(ctx, "purchase_order_receipts"));
+        register(ctx, "reshipment", list(ctx, "reshipments"));
+        for (JsonNode reship : list(ctx, "reshipments")) {
+            registerInline(ctx, "reshipment_item", reship.get("items"),
+                    keyOf(reship, "reshipment"));
+        }
+        register(ctx, "reshipment_item", list(ctx, "reshipment_items"));
         register(ctx, "audit", list(ctx, "audit_logs"));
+        register(ctx, "idempotency", list(ctx, "idempotency_records"));
+        register(ctx, "outbox", list(ctx, "outbox_events"));
         register(ctx, "refund", list(ctx, "refunds"));
         for (JsonNode refund : list(ctx, "refunds")) {
             registerInline(ctx, "refund_item", refund.get("items"), keyOf(refund, "refund"));
         }
         register(ctx, "refund_item", list(ctx, "refund_items"));
+        register(ctx, "return_order", list(ctx, "return_orders"));
+        for (JsonNode refund : list(ctx, "refunds")) {
+            JsonNode inlineReturn = refund.get("return_order");
+            if (inlineReturn != null && inlineReturn.isObject() && !ctx.nodeIds.containsKey(inlineReturn)) {
+                String parentKey = keyOf(refund, "refund");
+                String explicit = text(inlineReturn, "key");
+                String key = explicit != null && !explicit.isBlank() ? explicit.trim()
+                        : parentKey + ":return_order";
+                String id = text(inlineReturn, "id") != null
+                        && OpsSupport.isUuid(text(inlineReturn, "id")) ? text(inlineReturn, "id")
+                        : stableId(ctx.store.id(), ctx.caseId, "return_order", key);
+                if (explicit != null && !explicit.isBlank()) {
+                    if (ctx.usedKeys.contains(explicit)) {
+                        throw new ApiException(ErrorCode.VALIDATION_ERROR, "fixture key 重复: " + explicit,
+                                Map.of("field", "fixture." + explicit));
+                    }
+                    ctx.usedKeys.add(explicit);
+                    ctx.refMap.put(explicit, id);
+                }
+                ctx.nodeIds.put(inlineReturn, id);
+            }
+        }
         for (JsonNode ticket : list(ctx, "support_tickets", "tickets")) {
             registerInline(ctx, "message", ticket.get("messages"), keyOf(ticket, "ticket"));
         }
@@ -357,7 +405,20 @@ public class EvalFixtureService {
         register(ctx, "ad_finding", list(ctx, "ad_findings"));
         register(ctx, "coupon", list(ctx, "coupons"));
         register(ctx, "user_coupon", list(ctx, "user_coupons"));
+        register(ctx, "coupon_usage", list(ctx, "coupon_usages"));
+        register(ctx, "notification", list(ctx, "notifications"));
+        register(ctx, "ad_import_batch", list(ctx, "ad_import_batches"));
+        for (JsonNode batch : list(ctx, "ad_import_batches")) {
+            registerInline(ctx, "ad_import_error", batch.get("errors"),
+                    keyOf(batch, "batch"));
+        }
+        register(ctx, "ad_import_error", list(ctx, "ad_import_errors"));
         register(ctx, "flash", list(ctx, "flash_sale_activities", "flash_sales"));
+        for (JsonNode activity : list(ctx, "flash_sale_activities", "flash_sales")) {
+            registerInline(ctx, "flash_record", activity.get("records"),
+                    keyOf(activity, "activity"));
+        }
+        register(ctx, "flash_record", list(ctx, "flash_sale_records"));
         for (JsonNode activity : list(ctx, "flash_sale_activities", "flash_sales")) {
             registerInline(ctx, "flash_item", activity.get("items"), keyOf(activity, "activity"));
         }
@@ -504,6 +565,7 @@ public class EvalFixtureService {
         for (JsonNode product : products) {
             String productKey = keyOf(product, "product_" + productIndex);
             String productId = idOf(ctx, product, "product", productKey);
+            ctx.productIds.add(productId);
             String categoryId = resolveOptionalRef(ctx, product, "category_key", "category_id");
             if (categoryId == null) {
                 if (defaultCategoryId == null) {
@@ -932,6 +994,15 @@ public class EvalFixtureService {
                     tsNullable(completedAt), tsNullable(cancelledAt), text(order, "cancel_reason"),
                     longVal(order, "version", 0L), ts(createdAt), ts(createdAt));
             for (OrderItemData d : itemData) {
+                ctx.orderItems.put(d.id, d);
+                Map<String, Object> itemRow = new LinkedHashMap<>();
+                itemRow.put("order_id", d.orderId);
+                itemRow.put("product_id", d.productId);
+                itemRow.put("sku_id", d.skuId);
+                itemRow.put("quantity", d.quantity);
+                itemRow.put("unit_price_cents", d.unitPrice);
+                itemRow.put("paid_amount_cents", d.paidAmount);
+                ctx.orderItemRows.put(d.id, itemRow);
                 jdbc.update("INSERT INTO order_items (id, order_id, store_id, product_id, sku_id, "
                                 + "title_snapshot, spec_snapshot_json, unit_price_cents, quantity, "
                                 + "line_amount_cents, discount_share_cents, paid_amount_cents, activity_id, "
@@ -1080,6 +1151,30 @@ public class EvalFixtureService {
             insertApprovalRow(ctx, node, id, "approval_" + index);
             index++;
         }
+        int inlineIndex = 0;
+        for (JsonNode approval : list(ctx, "approvals", "approval_requests")) {
+            String approvalId = idOf(ctx, approval, "approval", "approval_" + inlineIndex);
+            JsonNode events = approval.get("events");
+            if (events != null && events.isArray()) {
+                int innerIndex = 0;
+                for (JsonNode event : events) {
+                    if (!event.isObject()) {
+                        throw invalid("approvals.events", "event 必须为对象");
+                    }
+                    String eventId = stableId(ctx.store.id(), ctx.caseId, "approval_event",
+                            approvalId + ":inline:" + innerIndex);
+                    String actorId = resolveOptionalRef(ctx, event, "actor_key", "actor_id");
+                    jdbc.update("INSERT INTO approval_events (id, store_id, approval_id, event_type, "
+                                    + "actor_id, comment, created_at, updated_at) "
+                                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            eventId, ctx.store.id(), approvalId,
+                            textOr(event, "event_type", "CREATED"), actorId,
+                            text(event, "comment"), ts(ctx.clock), ts(ctx.clock));
+                    innerIndex++;
+                }
+            }
+            inlineIndex++;
+        }
         int eIndex = 0;
         for (JsonNode node : list(ctx, "approval_events")) {
             String approvalId = resolveOptionalRef(ctx, node, "approval_key", "approval_id");
@@ -1186,13 +1281,15 @@ public class EvalFixtureService {
             String id = idOf(ctx, node, "purchase_order", key);
             String skuId = resolveSkuRef(ctx, node);
             int quantity = intVal(node, "quantity", 1);
-            int received = intVal(node, "received_quantity", 0);
-            if (quantity <= 0 || received < 0 || received > quantity) {
-                throw invalid("purchase_orders", "quantity/received_quantity 不合法");
-            }
             String status = textOr(node, "status", "ORDERED").trim().toUpperCase();
             if (!Set.of("ORDERED", "PARTIALLY_RECEIVED", "RECEIVED", "CANCELLED").contains(status)) {
                 throw invalid("purchase_orders.status", "status 不合法");
+            }
+            int defaultReceived = "RECEIVED".equals(status) ? quantity
+                    : "PARTIALLY_RECEIVED".equals(status) ? Math.max(1, quantity / 2) : 0;
+            int received = intVal(node, "received_quantity", defaultReceived);
+            if (quantity <= 0 || received < 0 || received > quantity) {
+                throw invalid("purchase_orders", "quantity/received_quantity 不合法");
             }
             String approvalId = resolveOptionalRef(ctx, node, "approval_key", "approval_id");
             if (approvalId == null) {
@@ -1258,6 +1355,414 @@ public class EvalFixtureService {
                     id, ctx.store.id(), actorType, actorId, textOr(node, "source", "EVAL_FIXTURE"),
                     bizType, bizId, action, before, after, approvalId,
                     text(node, "run_id"), traceId, ts(ctx.clock), ts(ctx.clock));
+            index++;
+        }
+    }
+
+    private void insertProductVersionsAndCompliance(Ctx ctx) {
+        int vIndex = 0;
+        for (JsonNode node : list(ctx, "product_versions")) {
+            String productId = resolveOptionalRef(ctx, node, "product_key", "product_id");
+            if (productId == null) {
+                throw invalid("product_versions.product_key", "product_key/product_id 必填");
+            }
+            int versionNo = intVal(node, "version_no", 1);
+            if (versionNo < 1) {
+                throw invalid("product_versions.version_no", "version_no 必须 >= 1");
+            }
+            String id = idOf(ctx, node, "product_version", "product_version_" + vIndex);
+            String snapshotJson;
+            if (node.has("snapshot") || node.has("snapshot_json")) {
+                snapshotJson = jsonText(node.has("snapshot") ? node.get("snapshot")
+                        : node.get("snapshot_json"), "{}");
+            } else {
+                snapshotJson = defaultProductSnapshot(ctx, productId, versionNo);
+            }
+            String complianceJson = jsonText(node.has("compliance") ? node.get("compliance")
+                    : node.get("compliance_json"), null);
+            String operatorId = resolveOptionalRef(ctx, node, "operator_user_key", "operator_id");
+            if (operatorId == null) {
+                operatorId = ctx.store.ownerId();
+            }
+            jdbc.update("DELETE FROM product_versions WHERE id = ? OR "
+                    + "(store_id = ? AND product_id = ? AND version_no = ?)",
+                    id, ctx.store.id(), productId, versionNo);
+            jdbc.update("INSERT INTO product_versions (id, store_id, product_id, version_no, "
+                            + "snapshot_json, compliance_json, operator_id, source, created_at, updated_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, ctx.store.id(), productId, versionNo, snapshotJson, complianceJson,
+                    operatorId, textOr(node, "source", "EVAL_FIXTURE"), ts(ctx.clock), ts(ctx.clock));
+            vIndex++;
+        }
+        List<ComplianceNode> complianceNodes = new ArrayList<>();
+        for (JsonNode check : list(ctx, "product_compliance_checks")) {
+            complianceNodes.add(new ComplianceNode(null, check));
+        }
+        for (JsonNode product : list(ctx, "products")) {
+            String parentProductId = idOf(ctx, product, "product", keyOf(product, "product"));
+            if (product.has("compliance_checks") && product.get("compliance_checks").isArray()) {
+                for (JsonNode check : product.get("compliance_checks")) {
+                    if (!check.isObject()) {
+                        throw invalid("products.compliance_checks", "compliance check 必须为对象");
+                    }
+                    complianceNodes.add(new ComplianceNode(parentProductId, check));
+                }
+            }
+        }
+        int cIndex = 0;
+        for (ComplianceNode wrapper : complianceNodes) {
+            JsonNode node = wrapper.node();
+            String productId = resolveOptionalRef(ctx, node, "product_key", "product_id");
+            if (productId == null) {
+                productId = wrapper.productId();
+            }
+            if (productId == null) {
+                throw invalid("product_compliance_checks.product_key", "product_key/product_id 必填");
+            }
+            int versionNo = intVal(node, "version_no", 1);
+            String status = textOr(node, "status", "PASS").trim().toUpperCase();
+            if (!Set.of("PASS", "FAIL").contains(status)) {
+                throw invalid("product_compliance_checks.status", "status 不合法");
+            }
+            String issuesJson = jsonText(node.has("issues") ? node.get("issues")
+                    : node.get("issues_json"), "[]");
+            String id = idOf(ctx, node, "compliance", "compliance_" + cIndex);
+            LocalDateTime checkedAt = timeOr(node, "checked_at", ctx.clock);
+            jdbc.update("DELETE FROM product_compliance_checks WHERE id = ?", id);
+            jdbc.update("INSERT INTO product_compliance_checks (id, store_id, product_id, version_no, "
+                            + "status, issues_json, checker_version, checked_at, created_at, updated_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, ctx.store.id(), productId, versionNo, status, issuesJson,
+                    textOr(node, "checker_version", "eval-v1"), ts(checkedAt),
+                    ts(ctx.clock), ts(ctx.clock));
+            cIndex++;
+        }
+    }
+
+    private String defaultProductSnapshot(Ctx ctx, String productId, int versionNo) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT spu_code, category_id, title, brand, description, selling_points_json, "
+                        + "images_json FROM products WHERE id = ? AND store_id = ?",
+                productId, ctx.store.id());
+        ObjectNode snapshot = mapper.createObjectNode();
+        snapshot.put("spu_code", rows.isEmpty() ? "" : String.valueOf(rows.get(0).get("spu_code")));
+        snapshot.put("category_id", rows.isEmpty() ? "" : String.valueOf(rows.get(0).get("category_id")));
+        snapshot.put("title", rows.isEmpty() ? "" : String.valueOf(rows.get(0).get("title")));
+        snapshot.put("version_no", versionNo);
+        return snapshot.toString();
+    }
+
+    private void insertInventoryAlerts(Ctx ctx) {
+        int index = 0;
+        for (JsonNode node : list(ctx, "inventory_alerts")) {
+            String id = idOf(ctx, node, "alert", "alert_" + index);
+            String skuId = resolveSkuRef(ctx, node);
+            String status = textOr(node, "status", "OPEN").trim().toUpperCase();
+            if (!Set.of("OPEN", "ACKNOWLEDGED", "CLOSED").contains(status)) {
+                throw invalid("inventory_alerts.status", "status 不合法");
+            }
+            String activeKey = text(node, "active_key");
+            if (activeKey == null && !"CLOSED".equals(status)) {
+                activeKey = "EVAL:" + ctx.store.id() + ":" + id;
+            }
+            Map<String, Object> evidence = Map.of("source", "EVAL_FIXTURE");
+            String evidenceJson = node.has("evidence") ? jsonText(node.get("evidence"), "{}")
+                    : node.has("evidence_json") ? jsonText(node.get("evidence_json"), "{}")
+                    : json(evidence);
+            LocalDateTime openedAt = timeOr(node, "opened_at", ctx.clock);
+            jdbc.update("DELETE FROM inventory_alerts WHERE id = ? OR active_key = ?", id, activeKey);
+            jdbc.update("INSERT INTO inventory_alerts (id, store_id, sku_id, alert_type, status, "
+                            + "severity, evidence_json, active_key, opened_at, acknowledged_at, closed_at, "
+                            + "close_reason, created_at, updated_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, ctx.store.id(), skuId, textOr(node, "alert_type", "LOW_STOCK"), status,
+                    textOr(node, "severity", "MEDIUM"), evidenceJson, activeKey, ts(openedAt),
+                    tsNullable(timeOr(node, "acknowledged_at", null)),
+                    tsNullable(timeOr(node, "closed_at", "CLOSED".equals(status) ? ctx.clock : null)),
+                    text(node, "close_reason"), ts(ctx.clock), ts(ctx.clock));
+            index++;
+        }
+    }
+
+    private void insertPurchaseOrderReceipts(Ctx ctx) {
+        List<ReceiptNode> receipts = new ArrayList<>();
+        for (JsonNode node : list(ctx, "purchase_order_receipts")) {
+            receipts.add(new ReceiptNode(resolveOptionalRef(ctx, node, "purchase_order_key",
+                    "purchase_order_id"), node));
+        }
+        for (JsonNode po : list(ctx, "purchase_orders")) {
+            if (po.has("receipts") && po.get("receipts").isArray()) {
+                String poId = idOf(ctx, po, "purchase_order", keyOf(po, "purchase_order"));
+                for (JsonNode receipt : po.get("receipts")) {
+                    if (!receipt.isObject()) {
+                        throw invalid("purchase_orders.receipts", "receipt 必须为对象");
+                    }
+                    receipts.add(new ReceiptNode(poId, receipt));
+                }
+            }
+        }
+        int index = 0;
+        for (ReceiptNode wrapper : receipts) {
+            JsonNode node = wrapper.node();
+            if (wrapper.purchaseOrderId() == null) {
+                throw invalid("purchase_order_receipts.purchase_order_key",
+                        "purchase_order_key/purchase_order_id 必填");
+            }
+            String id = idOf(ctx, node, "purchase_receipt", "receipt_" + index);
+            int quantity = intVal(node, "quantity", 1);
+            if (quantity <= 0) {
+                throw invalid("purchase_order_receipts.quantity", "quantity 必须 > 0");
+            }
+            String receivedBy = resolveOptionalRef(ctx, node, "received_by_key", "received_by");
+            if (receivedBy == null) {
+                receivedBy = ctx.store.ownerId();
+            }
+            String idemKey = text(node, "idempotency_key");
+            if (idemKey == null || idemKey.isBlank()) {
+                idemKey = "eval-receipt-" + id;
+            }
+            if (idemKey.length() > 128) {
+                throw invalid("purchase_order_receipts.idempotency_key", "idempotency_key 过长");
+            }
+            LocalDateTime receivedAt = timeOr(node, "received_at", ctx.clock);
+            jdbc.update("DELETE FROM purchase_order_receipts WHERE id = ? OR idempotency_key = ?",
+                    id, idemKey);
+            jdbc.update("INSERT INTO purchase_order_receipts (id, store_id, purchase_order_id, "
+                            + "quantity, received_by, received_at, idempotency_key, note, created_at, "
+                            + "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, ctx.store.id(), wrapper.purchaseOrderId(), quantity, receivedBy,
+                    ts(receivedAt), idemKey, text(node, "note"), ts(ctx.clock), ts(ctx.clock));
+            index++;
+        }
+    }
+
+    private void insertReshipments(Ctx ctx) {
+        List<JsonNode> reshipNodes = list(ctx, "reshipments");
+        Map<String, List<JsonNode>> itemsByReship = new LinkedHashMap<>();
+        for (JsonNode reship : reshipNodes) {
+            String reshipId = idOf(ctx, reship, "reshipment", keyOf(reship, "reshipment"));
+            if (reship.has("items") && reship.get("items").isArray()) {
+                for (JsonNode item : reship.get("items")) {
+                    if (!item.isObject()) {
+                        throw invalid("reshipments.items", "item 必须为对象");
+                    }
+                    itemsByReship.computeIfAbsent(reshipId, ignored -> new ArrayList<>()).add(item);
+                }
+            }
+        }
+        for (JsonNode item : list(ctx, "reshipment_items")) {
+            String reshipId = resolveOptionalRef(ctx, item, "reshipment_key", "reshipment_id");
+            if (reshipId == null) {
+                throw invalid("reshipment_items.reshipment_key", "reshipment_key/reshipment_id 必填");
+            }
+            itemsByReship.computeIfAbsent(reshipId, ignored -> new ArrayList<>()).add(item);
+        }
+        int index = 0;
+        for (JsonNode node : reshipNodes) {
+            String key = keyOf(node, "reshipment_" + index);
+            String id = idOf(ctx, node, "reshipment", key);
+            String orderId = resolveOptionalRef(ctx, node, "order_key", "order_id");
+            OrderData order = requireOrder(ctx, orderId, "reshipments");
+            String anomalyId = resolveOptionalRef(ctx, node, "anomaly_key", "anomaly_id");
+            String status = textOr(node, "status", "CREATED").trim().toUpperCase();
+            if (!Set.of("CREATED", "SHIPPED", "CANCELLED").contains(status)) {
+                throw invalid("reshipments.status", "status 不合法");
+            }
+            String approvalId = resolveOptionalRef(ctx, node, "approval_key", "approval_id");
+            if (approvalId == null) {
+                approvalId = stableId(ctx.store.id(), ctx.caseId, "approval", "reshipment:" + key);
+            }
+            if (!approvalExists(approvalId)) {
+                ObjectNode stub = mapper.createObjectNode();
+                stub.put("approval_mode", "APPROVAL");
+                stub.put("action_type", "RESHIP_ORDER");
+                stub.put("biz_type", "order");
+                stub.put("biz_id", order.id);
+                stub.put("status", "CANCELLED".equals(status) ? "CANCELLED" : "EXECUTED");
+                stub.put("request_key", "eval-reship-approval:" + id);
+                stub.put("requester_user_id", ctx.store.ownerId());
+                ObjectNode params = mapper.createObjectNode();
+                params.put("order_id", order.id);
+                params.put("reason", "EVAL fixture reship");
+                stub.set("params", params);
+                insertApprovalRow(ctx, stub, approvalId, "reship:" + id);
+            }
+            String createdBy = resolveOptionalRef(ctx, node, "created_by_key", "created_by");
+            if (createdBy == null) {
+                createdBy = ctx.store.ownerId();
+            }
+            jdbc.update("DELETE FROM reshipment_items WHERE reshipment_id = ?", id);
+            jdbc.update("DELETE FROM reshipments WHERE id = ? OR approval_id = ?", id, approvalId);
+            jdbc.update("INSERT INTO reshipments (id, store_id, order_id, anomaly_id, status, "
+                            + "approval_id, created_by, version, created_at, updated_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, ctx.store.id(), order.id, anomalyId, status, approvalId, createdBy,
+                    longVal(node, "version", 0L), ts(ctx.clock), ts(ctx.clock));
+            int iIndex = 0;
+            Set<String> seenOrderItems = new HashSet<>();
+            for (JsonNode item : itemsByReship.getOrDefault(id, List.of())) {
+                String itemId = idOf(ctx, item, "reshipment_item", key + ":item:" + iIndex);
+                String orderItemId = resolveOptionalRef(ctx, item, "order_item_key", "order_item_id");
+                if (orderItemId == null) {
+                    throw invalid("reshipment_items.order_item_key", "order_item_key/order_item_id 必填");
+                }
+                if (!seenOrderItems.add(orderItemId)) {
+                    throw invalid("reshipment_items", "同一补发单明细重复");
+                }
+                String skuId = resolveOptionalRef(ctx, item, "sku_key", "sku_id");
+                if (skuId == null && ctx.orderItemRows.containsKey(orderItemId)) {
+                    skuId = String.valueOf(ctx.orderItemRows.get(orderItemId).get("sku_id"));
+                }
+                if (skuId == null) {
+                    throw invalid("reshipment_items.sku_key", "无法解析补发 SKU");
+                }
+                int quantity = intVal(item, "quantity", 1);
+                if (quantity <= 0) {
+                    throw invalid("reshipment_items.quantity", "quantity 必须 > 0");
+                }
+                jdbc.update("DELETE FROM reshipment_items WHERE id = ?", itemId);
+                jdbc.update("INSERT INTO reshipment_items (id, store_id, reshipment_id, order_item_id, "
+                                + "sku_id, quantity, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        itemId, ctx.store.id(), id, orderItemId, skuId, quantity,
+                        ts(ctx.clock), ts(ctx.clock));
+                iIndex++;
+            }
+            index++;
+        }
+    }
+
+    private void insertIdempotencyAndOutbox(Ctx ctx) {
+        int iIndex = 0;
+        for (JsonNode node : list(ctx, "idempotency_records")) {
+            String id = idOf(ctx, node, "idempotency", "idempotency_" + iIndex);
+            String scope = textOr(node, "scope", "eval");
+            if (scope.length() > 128) {
+                throw invalid("idempotency_records.scope", "scope 过长");
+            }
+            String keyValue = text(node, "idempotency_key");
+            if (keyValue == null || keyValue.isBlank()) {
+                keyValue = text(node, "record_key");
+            }
+            if (keyValue == null || keyValue.isBlank()) {
+                keyValue = "eval:" + id;
+            }
+            if (keyValue.length() > 128) {
+                throw invalid("idempotency_records.idempotency_key", "key 过长");
+            }
+            String requestHash = text(node, "request_hash");
+            if (requestHash == null || requestHash.isBlank()) {
+                requestHash = JsonCanonicalizer.sha256Hex("eval-idempotency:" + id);
+            }
+            String status = textOr(node, "status", "IN_PROGRESS").trim().toUpperCase();
+            if (!Set.of("IN_PROGRESS", "COMPLETED", "FAILED").contains(status)) {
+                throw invalid("idempotency_records.status", "status 不合法");
+            }
+            LocalDateTime expiresAt = timeOr(node, "expires_at", ctx.clock.plusHours(24));
+            String responseBody = jsonText(node.has("response_body") ? node.get("response_body")
+                    : node.get("response_body_json"), null);
+            String resourceId = resolveOptionalRef(ctx, node, "resource_key", "resource_id");
+            jdbc.update("DELETE FROM idempotency_records WHERE id = ? OR (scope = ? AND `key` = ?)",
+                    id, scope, keyValue);
+            jdbc.update("INSERT INTO idempotency_records (id, store_id, scope, `key`, request_hash, "
+                            + "status, response_status, response_body_json, resource_type, resource_id, "
+                            + "expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, ctx.store.id(), scope, keyValue, requestHash, status,
+                    nullableLong(node, "response_status"), responseBody,
+                    text(node, "resource_type"), resourceId, ts(expiresAt),
+                    ts(ctx.clock), ts(ctx.clock));
+            iIndex++;
+        }
+        int oIndex = 0;
+        for (JsonNode node : list(ctx, "outbox_events")) {
+            String id = idOf(ctx, node, "outbox", "outbox_" + oIndex);
+            String eventType = text(node, "event_type");
+            if (eventType == null || eventType.isBlank() || eventType.length() > 64) {
+                throw invalid("outbox_events.event_type", "event_type 必填且长度<=64");
+            }
+            String eventId = text(node, "event_id");
+            if (eventId == null || eventId.isBlank()) {
+                eventId = stableId(ctx.store.id(), ctx.caseId, "outbox_event_id", id);
+            }
+            if (!OpsSupport.isUuid(eventId)) {
+                throw invalid("outbox_events.event_id", "event_id 必须为 UUID");
+            }
+            String aggregateType = textOr(node, "aggregate_type", "EVAL");
+            String aggregateId = resolveOptionalRef(ctx, node, "aggregate_key", "aggregate_id");
+            if (aggregateId == null) {
+                aggregateId = ctx.store.id();
+            }
+            String payloadJson = jsonText(node.has("payload") ? node.get("payload")
+                    : node.get("payload_json"), "{}");
+            String status = textOr(node, "status", "PENDING").trim().toUpperCase();
+            if (!Set.of("PENDING", "PUBLISHED", "FAILED").contains(status)) {
+                throw invalid("outbox_events.status", "status 不合法");
+            }
+            LocalDateTime created = timeOr(node, "created_at", ctx.clock);
+            LocalDateTime publishedAt = timeOr(node, "published_at",
+                    "PUBLISHED".equals(status) ? created : null);
+            jdbc.update("DELETE FROM outbox_events WHERE id = ? OR event_id = ?", id, eventId);
+            jdbc.update("INSERT INTO outbox_events (id, event_id, event_type, store_id, "
+                            + "aggregate_type, aggregate_id, aggregate_version, trace_id, payload_json, "
+                            + "status, retry_count, next_attempt_at, last_error, published_at, created_at, "
+                            + "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, eventId, eventType, ctx.store.id(), aggregateType, aggregateId,
+                    longVal(node, "aggregate_version", 0L), text(node, "trace_id"), payloadJson,
+                    status, intVal(node, "retry_count", 0),
+                    tsNullable(timeOr(node, "next_attempt_at", null)),
+                    text(node, "last_error"), tsNullable(publishedAt), ts(created), ts(ctx.clock));
+            oIndex++;
+        }
+    }
+
+    private void insertReturnOrders(Ctx ctx) {
+        List<ReturnNode> rows = new ArrayList<>();
+        for (JsonNode node : list(ctx, "return_orders")) {
+            rows.add(new ReturnNode(resolveOptionalRef(ctx, node, "refund_key", "refund_id"), node));
+        }
+        for (JsonNode refund : list(ctx, "refunds")) {
+            if (refund.has("return_order") && refund.get("return_order").isObject()) {
+                String refundId = idOf(ctx, refund, "refund", keyOf(refund, "refund"));
+                rows.add(new ReturnNode(refundId, refund.get("return_order")));
+            }
+        }
+        int index = 0;
+        for (ReturnNode wrapper : rows) {
+            JsonNode node = wrapper.node();
+            if (wrapper.refundId() == null) {
+                throw invalid("return_orders.refund_key", "refund_key/refund_id 必填");
+            }
+            String id = idOf(ctx, node, "return_order", "return_order_" + index);
+            String orderId = resolveOptionalRef(ctx, node, "order_key", "order_id");
+            if (orderId == null) {
+                List<String> found = jdbc.query(
+                        "SELECT order_id FROM refunds WHERE id = ? AND store_id = ?",
+                        (rs, rowNum) -> rs.getString("order_id"),
+                        wrapper.refundId(), ctx.store.id());
+                if (!found.isEmpty()) {
+                    orderId = found.get(0);
+                }
+            }
+            if (orderId == null) {
+                throw invalid("return_orders.order_key", "无法解析退货单订单");
+            }
+            String status = textOr(node, "status", "CREATED").trim().toUpperCase();
+            if (!Set.of("CREATED", "IN_TRANSIT", "RECEIVED", "INSPECTING", "PASSED", "FAILED",
+                    "CANCELLED").contains(status)) {
+                throw invalid("return_orders.status", "status 不合法");
+            }
+            String inspectedBy = resolveOptionalRef(ctx, node, "inspected_by_key", "inspected_by");
+            jdbc.update("DELETE FROM return_orders WHERE id = ? OR refund_id = ?", id,
+                    wrapper.refundId());
+            jdbc.update("INSERT INTO return_orders (id, refund_id, store_id, order_id, tracking_no, "
+                            + "status, shipped_at, received_at, inspection_result, inspected_by, "
+                            + "inspected_at, notes, version, created_at, updated_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, wrapper.refundId(), ctx.store.id(), orderId, text(node, "tracking_no"),
+                    status, tsNullable(timeOr(node, "shipped_at", null)),
+                    tsNullable(timeOr(node, "received_at", null)),
+                    text(node, "inspection_result"), inspectedBy,
+                    tsNullable(timeOr(node, "inspected_at", null)), text(node, "notes"),
+                    longVal(node, "version", 0L), ts(ctx.clock), ts(ctx.clock));
             index++;
         }
     }
@@ -1507,6 +2012,32 @@ public class EvalFixtureService {
                 mIndex++;
             }
         }
+        int nIndex = 0;
+        for (JsonNode node : list(ctx, "notifications")) {
+            String id = idOf(ctx, node, "notification", "notification_" + nIndex);
+            String userId = resolveOptionalRef(ctx, node, "user_key", "user_id");
+            String audience = textOr(node, "audience", userId == null ? "STORE_OPS" : "USER")
+                    .trim().toUpperCase();
+            if (!Set.of("USER", "STORE_OPS").contains(audience)) {
+                throw invalid("notifications.audience", "audience 不合法");
+            }
+            String status = textOr(node, "status", "CREATED").trim().toUpperCase();
+            if (!Set.of("CREATED", "SENT", "READ", "FAILED").contains(status)) {
+                throw invalid("notifications.status", "status 不合法");
+            }
+            String payloadJson = jsonText(node.has("payload") ? node.get("payload")
+                    : node.get("payload_json"), null);
+            LocalDateTime readAt = timeOr(node, "read_at", "READ".equals(status) ? ctx.clock : null);
+            jdbc.update("DELETE FROM notifications WHERE id = ?", id);
+            jdbc.update("INSERT INTO notifications (id, store_id, user_id, audience, "
+                            + "notification_type, title, content, payload_json, status, read_at, "
+                            + "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, ctx.store.id(), userId, audience,
+                    textOr(node, "notification_type", "EVAL_NOTIFICATION"),
+                    textOr(node, "title", "评测通知"), textOr(node, "content", "评测通知内容"),
+                    payloadJson, status, tsNullable(readAt), ts(ctx.clock), ts(ctx.clock));
+            nIndex++;
+        }
     }
 
     private void insertAnomalies(Ctx ctx) {
@@ -1566,7 +2097,8 @@ public class EvalFixtureService {
                             + "?, ?, ?, ?)",
                     id, ctx.store.id(), anomalyType, scopeType, scopeId, orderId, risk, priority,
                     status, activeKey, evidenceJson, planJson, ts(first), ts(last), tsNullable(closedAt),
-                    text(node, "close_reason"), longVal(node, "version", 0L), ts(ctx.clock), ts(ctx.clock));
+                    textOr(node, "close_reason", "CLOSED".equals(status) ? "EVAL fixture closed" : null),
+                    longVal(node, "version", 0L), ts(ctx.clock), ts(ctx.clock));
             index++;
         }
         int aIndex = 0;
@@ -1716,6 +2248,98 @@ public class EvalFixtureService {
                     longVal(node, "version", 0L), ts(ctx.clock), ts(ctx.clock));
             fIndex++;
         }
+        int bIndex = 0;
+        Map<String, String> batchKeyToId = new LinkedHashMap<>();
+        List<JsonNode> batches = list(ctx, "ad_import_batches");
+        for (JsonNode batch : batches) {
+            String key = keyOf(batch, "batch");
+            batchKeyToId.put(key, idOf(ctx, batch, "ad_import_batch", key));
+        }
+        Map<String, List<JsonNode>> errorsByBatch = new LinkedHashMap<>();
+        for (JsonNode batch : batches) {
+            String batchId = idOf(ctx, batch, "ad_import_batch", keyOf(batch, "batch"));
+            if (batch.has("errors") && batch.get("errors").isArray()) {
+                for (JsonNode error : batch.get("errors")) {
+                    if (!error.isObject()) {
+                        throw invalid("ad_import_batches.errors", "error 必须为对象");
+                    }
+                    errorsByBatch.computeIfAbsent(batchId, ignored -> new ArrayList<>()).add(error);
+                }
+            }
+        }
+        for (JsonNode error : list(ctx, "ad_import_errors")) {
+            String batchId = resolveOptionalRef(ctx, error, "batch_key", "batch_id");
+            if (batchId == null) {
+                throw invalid("ad_import_errors.batch_key", "batch_key/batch_id 必填");
+            }
+            errorsByBatch.computeIfAbsent(batchId, ignored -> new ArrayList<>()).add(error);
+        }
+        for (JsonNode batch : batches) {
+            String key = keyOf(batch, "batch_" + bIndex);
+            String id = idOf(ctx, batch, "ad_import_batch", key);
+            String importMode = textOr(batch, "import_mode", "APPEND_NEW_ONLY").trim().toUpperCase();
+            if (!Set.of("REJECT_DUPLICATE", "OVERWRITE", "APPEND_NEW_ONLY").contains(importMode)) {
+                throw invalid("ad_import_batches.import_mode", "import_mode 不合法");
+            }
+            String status = textOr(batch, "status", "READY").trim().toUpperCase();
+            if (!Set.of("UPLOADED", "VALIDATING", "READY", "CONFIRM_PENDING", "APPLIED",
+                    "REJECTED", "FAILED").contains(status)) {
+                throw invalid("ad_import_batches.status", "status 不合法");
+            }
+            String sha = text(batch, "file_sha256");
+            if (sha == null || sha.isBlank()) {
+                sha = JsonCanonicalizer.sha256Hex("eval-ad-import|" + ctx.store.id() + "|" + id);
+            }
+            if (!sha.matches("[a-f0-9]{64}")) {
+                throw invalid("ad_import_batches.file_sha256", "file_sha256 必须为 64 位小写十六进制");
+            }
+            String createdBy = resolveOptionalRef(ctx, batch, "created_by_key", "created_by");
+            if (createdBy == null) {
+                createdBy = ctx.store.ownerId();
+            }
+            int total = intVal(batch, "total_rows", 0);
+            int applied = intVal(batch, "applied_rows", 0);
+            int skipped = intVal(batch, "skipped_rows", 0);
+            int errors = intVal(batch, "error_rows", 0);
+            if (total < 0 || applied < 0 || skipped < 0 || errors < 0) {
+                throw invalid("ad_import_batches", "行数不能为负");
+            }
+            LocalDateTime finishedAt = timeOr(batch, "finished_at",
+                    Set.of("APPLIED", "REJECTED", "FAILED").contains(status) ? ctx.clock : null);
+            jdbc.update("DELETE FROM ad_import_errors WHERE batch_id = ?", id);
+            jdbc.update("DELETE FROM ad_import_batches WHERE id = ? OR "
+                            + "(store_id = ? AND file_sha256 = ? AND import_mode = ?)",
+                    id, ctx.store.id(), sha, importMode);
+            jdbc.update("INSERT INTO ad_import_batches (id, store_id, file_name, file_sha256, "
+                            + "import_mode, status, total_rows, applied_rows, skipped_rows, error_rows, "
+                            + "storage_path, created_by, finished_at, created_at, updated_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, ctx.store.id(), textOr(batch, "file_name", "eval-" + key + ".csv"), sha,
+                    importMode, status, total, applied, skipped, errors,
+                    text(batch, "storage_path"), createdBy, tsNullable(finishedAt),
+                    ts(ctx.clock), ts(ctx.clock));
+            int eIndex = 0;
+            for (JsonNode error : errorsByBatch.getOrDefault(id, List.of())) {
+                String errorId = idOf(ctx, error, "ad_import_error",
+                        key + ":error:" + eIndex);
+                int rowNo = intVal(error, "row_no", eIndex + 1);
+                if (rowNo < 1) {
+                    throw invalid("ad_import_errors.row_no", "row_no 必须 >= 1");
+                }
+                String rawRow = jsonText(error.has("raw_row") ? error.get("raw_row")
+                        : error.get("raw_row_json"), null);
+                jdbc.update("DELETE FROM ad_import_errors WHERE id = ?", errorId);
+                jdbc.update("INSERT INTO ad_import_errors (id, store_id, batch_id, row_no, "
+                                + "error_code, message, raw_row_json, created_at, updated_at) "
+                                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        errorId, ctx.store.id(), id, rowNo,
+                        textOr(error, "error_code", "IMPORT_ERROR"),
+                        textOr(error, "message", "EVAL import error"), rawRow,
+                        ts(ctx.clock), ts(ctx.clock));
+                eIndex++;
+            }
+            bIndex++;
+        }
     }
 
     private void insertCoupons(Ctx ctx) {
@@ -1804,6 +2428,41 @@ public class EvalFixtureService {
                     longVal(node, "version", 0L), ts(ctx.clock), ts(ctx.clock));
             uIndex++;
         }
+        int usageIndex = 0;
+        for (JsonNode node : list(ctx, "coupon_usages")) {
+            String id = idOf(ctx, node, "coupon_usage", "coupon_usage_" + usageIndex);
+            String userCouponId = resolveOptionalRef(ctx, node, "user_coupon_key", "user_coupon_id");
+            if (userCouponId == null) {
+                throw invalid("coupon_usages.user_coupon_key", "user_coupon_key/user_coupon_id 必填");
+            }
+            String orderId = resolveOptionalRef(ctx, node, "order_key", "order_id");
+            if (orderId == null) {
+                throw invalid("coupon_usages.order_key", "order_key/order_id 必填");
+            }
+            String status = textOr(node, "status", "USED").trim().toUpperCase();
+            if (!Set.of("LOCKED", "USED", "RELEASED", "RETURNED").contains(status)) {
+                throw invalid("coupon_usages.status", "status 不合法");
+            }
+            long discount = longVal(node, "discount_cents", 0L);
+            if (discount < 0) {
+                throw invalid("coupon_usages.discount_cents", "discount_cents 不能为负");
+            }
+            String idemKey = text(node, "idempotency_key");
+            if (idemKey == null || idemKey.isBlank()) {
+                idemKey = "eval-usage-" + id;
+            }
+            if (idemKey.length() > 128) {
+                throw invalid("coupon_usages.idempotency_key", "idempotency_key 过长");
+            }
+            jdbc.update("DELETE FROM coupon_usages WHERE id = ? OR idempotency_key = ? "
+                    + "OR (user_coupon_id = ? AND order_id = ?)", id, idemKey, userCouponId, orderId);
+            jdbc.update("INSERT INTO coupon_usages (id, store_id, user_coupon_id, order_id, status, "
+                            + "discount_cents, idempotency_key, created_at, updated_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, ctx.store.id(), userCouponId, orderId, status, discount, idemKey,
+                    ts(ctx.clock), ts(ctx.clock));
+            usageIndex++;
+        }
     }
 
     private void insertFlashSales(Ctx ctx) {
@@ -1861,8 +2520,67 @@ public class EvalFixtureService {
                     iIndex++;
                 }
             }
+            List<JsonNode> records = new ArrayList<>();
+            if (node.has("records") && node.get("records").isArray()) {
+                for (JsonNode record : node.get("records")) {
+                    if (!record.isObject()) {
+                        throw invalid("flash_sales.records", "record 必须为对象");
+                    }
+                    records.add(record);
+                }
+            }
+            for (JsonNode record : records) {
+                String activityItemId = resolveOptionalRef(ctx, record, "activity_item_key",
+                        "activity_item_id");
+                if (activityItemId == null) {
+                    throw invalid("flash_sales.records.activity_item_key",
+                            "activity_item_key/activity_item_id 必填");
+                }
+                insertFlashRecord(ctx, record, id, activityItemId);
+            }
             index++;
         }
+        for (JsonNode record : list(ctx, "flash_sale_records")) {
+            String activityId = resolveOptionalRef(ctx, record, "activity_key", "activity_id");
+            String activityItemId = resolveOptionalRef(ctx, record, "activity_item_key",
+                    "activity_item_id");
+            if (activityId == null || activityItemId == null) {
+                throw invalid("flash_sale_records", "activity 与 activity_item 引用必填");
+            }
+            insertFlashRecord(ctx, record, activityId, activityItemId);
+        }
+    }
+
+    private void insertFlashRecord(Ctx ctx, JsonNode node, String activityId,
+                                   String activityItemId) {
+        String id = idOf(ctx, node, "flash_record", "flash_record_" + activityId);
+        String userId = resolveOptionalRef(ctx, node, "user_key", "user_id");
+        if (userId == null) {
+            userId = ctx.store.ownerId();
+        }
+        int quantity = intVal(node, "quantity", 1);
+        if (quantity <= 0) {
+            throw invalid("flash_sale_records.quantity", "quantity 必须 > 0");
+        }
+        String status = textOr(node, "status", "PENDING_ORDER").trim().toUpperCase();
+        if (!Set.of("PENDING_ORDER", "ORDER_CREATED", "PAID", "FAILED", "EXPIRED", "CANCELLED")
+                .contains(status)) {
+            throw invalid("flash_sale_records.status", "status 不合法");
+        }
+        String orderId = resolveOptionalRef(ctx, node, "order_key", "order_id");
+        String idemKey = text(node, "idempotency_key");
+        if (idemKey == null || idemKey.isBlank()) {
+            idemKey = "eval-flash-" + id;
+        }
+        if (idemKey.length() > 128) {
+            throw invalid("flash_sale_records.idempotency_key", "idempotency_key 过长");
+        }
+        jdbc.update("DELETE FROM flash_sale_records WHERE id = ? OR idempotency_key = ?", id, idemKey);
+        jdbc.update("INSERT INTO flash_sale_records (id, store_id, activity_id, activity_item_id, "
+                        + "user_id, quantity, status, order_id, idempotency_key, version, created_at, "
+                        + "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                id, ctx.store.id(), activityId, activityItemId, userId, quantity, status, orderId,
+                idemKey, longVal(node, "version", 0L), ts(ctx.clock), ts(ctx.clock));
     }
 
     // ------------------------------------------------------------------ helpers
@@ -2170,6 +2888,9 @@ public class EvalFixtureService {
         final Set<String> userIds = new LinkedHashSet<>();
         final Map<String, SkuInfo> skuInfo = new LinkedHashMap<>();
         final Map<String, OrderData> orders = new LinkedHashMap<>();
+        final Map<String, OrderItemData> orderItems = new LinkedHashMap<>();
+        final Map<String, Map<String, Object>> orderItemRows = new LinkedHashMap<>();
+        final List<String> productIds = new ArrayList<>();
 
         Ctx(StoreInfo store, String caseId, LocalDateTime clock, JsonNode root) {
             this.store = store;
@@ -2196,5 +2917,14 @@ public class EvalFixtureService {
 
     private record RefundItemData(String id, String refundId, String orderItemId, int quantity,
                                   long amount) {
+    }
+
+    private record ReceiptNode(String purchaseOrderId, JsonNode node) {
+    }
+
+    private record ReturnNode(String refundId, JsonNode node) {
+    }
+
+    private record ComplianceNode(String productId, JsonNode node) {
     }
 }

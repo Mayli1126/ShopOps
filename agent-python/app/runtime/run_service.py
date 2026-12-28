@@ -23,8 +23,9 @@ from app.models.entities import (
     AgentToolCall,
 )
 from app.observability.redaction import redact_text, redact_value
+from app.routing import RoutingDecision, route_execution_mode
 from app.runtime.credentials import TokenCipher
-from app.runtime.state_machine import TERMINAL_STATES, WAITING_STATES
+from app.runtime.state_machine import ALLOWED_TRANSITIONS, TERMINAL_STATES, WAITING_STATES
 from app.runtime.time_utils import isoformat_utc, to_db_utc, utc_now
 from app.runtime.transitions import (
     append_event,
@@ -58,10 +59,29 @@ def _initial_state(
     request_hash: str,
     user_id: str,
     store_id: str,
+    routing: RoutingDecision | None = None,
 ) -> dict[str, Any]:
+    routing_state = routing.to_state_dict() if routing is not None else {
+        "mode": execution_mode,
+        "reason": "legacy_default_single",
+        "confidence": 1.0,
+        "domains": [],
+        "reasons": [],
+        "method": "DEFAULT",
+        "classifier_called": False,
+        "classifier_error": None,
+        "requested_mode": None,
+    }
     return {
         "goal": goal,
         "execution_mode": execution_mode,
+        "routing_reason": routing_state["reason"],
+        "execution_routing_reason": routing_state["reason"],
+        "confidence": routing_state["confidence"],
+        "routing_confidence": routing_state["confidence"],
+        "domains": routing_state["domains"],
+        "routing_domains": routing_state["domains"],
+        "routing": routing_state,
         "roles": roles,
         "conversation_id": conversation_id,
         "messages": [],
@@ -142,11 +162,13 @@ class RunService:
         registry: ToolRegistry,
         java_client: JavaInternalClient | Any,
         token_cipher: TokenCipher,
+        model_gateway: Any | None = None,
     ) -> None:
         self.settings = settings
         self.registry = registry
         self.java_client = java_client
         self.token_cipher = token_cipher
+        self.model_gateway = model_gateway
         self.access = RunAccessService(java_client)
 
     def _model_name(self) -> str:
@@ -154,6 +176,53 @@ class RunService:
             return str(self.settings.model_name)
         provider = getattr(self.settings, "model_provider", "fake")
         return "fake-model" if provider == "fake" else "unknown-model"
+
+    def _router_gateway(self) -> Any | None:
+        if self.model_gateway is not None:
+            return self.model_gateway
+        try:
+            from app.model_gateway.factory import create_model_provider
+            from app.model_gateway.gateway import ModelGateway
+
+            self.model_gateway = ModelGateway(create_model_provider(self.settings))
+        except Exception:
+            return None
+        return self.model_gateway
+
+    def _record_routing_model_call(
+        self, session: Session, run: AgentRun, decision: RoutingDecision
+    ) -> None:
+        metadata = decision.model_metadata
+        if metadata is None:
+            return
+        now = utc_now()
+        session.add(
+            AgentModelCall(
+                id=new_uuid7_str(),
+                run_id=run.id,
+                step_no=0,
+                agent_name="router",
+                provider=metadata.provider,
+                model=metadata.model,
+                purpose=metadata.purpose or "routing",
+                prompt_version=metadata.prompt_version,
+                request_id=metadata.request_id,
+                input_tokens=metadata.input_tokens,
+                output_tokens=metadata.output_tokens,
+                cost_microcents=metadata.cost_microcents,
+                latency_ms=metadata.latency_ms,
+                status=metadata.status,
+                error_code=metadata.error_code,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        if metadata.status == "OK":
+            run.token_input += int(metadata.input_tokens or 0)
+            run.token_output += int(metadata.output_tokens or 0)
+            run.cost_microcents += int(metadata.cost_microcents or 0)
+        run.updated_at = now
+        session.flush()
 
     def _find_idempotent_run(
         self, session: Session, *, user_id: str, idempotency_key: str
@@ -190,7 +259,7 @@ class RunService:
             raise AppError(ErrorCode.VALIDATION_ERROR, "Idempotency-Key must be 8-128 characters", stage="idempotency")
         if isinstance(request, ChatRequest):
             goal = request.message
-            execution_mode = "SINGLE"
+            requested_mode = None
             conversation_id = str(request.conversation_id) if request.conversation_id else None
             request_payload = {
                 "endpoint": "chat",
@@ -200,14 +269,14 @@ class RunService:
             }
         else:
             goal = request.goal
-            execution_mode = request.execution_mode
+            requested_mode = request.execution_mode
             conversation_id = str(request.conversation_id) if request.conversation_id else None
             request_payload = {
                 "endpoint": "runs",
                 "store_id": str(request.store_id),
                 "goal": request.goal,
                 "conversation_id": conversation_id,
-                "execution_mode": request.execution_mode,
+                "execution_mode": requested_mode,
             }
         request_hash = _request_hash(request_payload)
         existing = self._find_idempotent_run(session, user_id=user.user_id, idempotency_key=idempotency_key)
@@ -223,12 +292,21 @@ class RunService:
             return run, list(state.get("roles") or [])
 
         store_id = str(request.store_id)
-        decision = await self.access.check_store(
+        authz_decision = await self.access.check_store(
             user=user,
             store_id=store_id,
             trace_id=trace_id,
         )
         run_id = new_uuid7_str()
+        decision = await route_execution_mode(
+            goal=goal,
+            requested_mode=requested_mode,
+            settings=self.settings,
+            model_gateway=self._router_gateway(),
+            run_id=run_id,
+            trace_id=trace_id,
+        )
+        execution_mode = decision.mode
         try:
             credential = await self.java_client.issue_delegation(
                 user_jwt=user_jwt,
@@ -258,7 +336,7 @@ class RunService:
             current_node="created",
             progress=0,
             parent_run_id=None,
-            agent_name=None,
+            agent_name="supervisor" if execution_mode == "MULTI" else None,
             execution_mode=execution_mode,
             model=model_name,
             prompt_version=SYSTEM_PROMPT_VERSION,
@@ -285,6 +363,7 @@ class RunService:
         session.add(run)
         session.add(credential_row)
         session.flush()
+        routing_state = decision.to_state_dict()
         append_event(
             session,
             run_id=run_id,
@@ -292,6 +371,10 @@ class RunService:
             payload={
                 "status": "PENDING",
                 "execution_mode": execution_mode,
+                "routing_reason": decision.reason,
+                "confidence": round(float(decision.confidence), 4),
+                "domains": list(decision.domains),
+                "routing": routing_state,
                 "idempotency_key": idempotency_key,
                 "request_hash": request_hash,
             },
@@ -300,7 +383,7 @@ class RunService:
         state = _initial_state(
             goal=goal,
             execution_mode=execution_mode,
-            roles=decision.roles,
+            roles=authz_decision.roles,
             conversation_id=conversation_id,
             registry=self.registry,
             model_name=model_name,
@@ -308,11 +391,15 @@ class RunService:
             request_hash=request_hash,
             user_id=user.user_id,
             store_id=store_id,
+            routing=decision,
         )
+        if decision.model_metadata is not None:
+            self._record_routing_model_call(session, run, decision)
+            state["step_count"] = 1
         save_checkpoint(session, run_id=run_id, node="created", state=state)
         session.commit()
         session.refresh(run)
-        return run, decision.roles
+        return run, authz_decision.roles
 
     def list_runs(
         self,
@@ -355,10 +442,11 @@ class RunService:
         ).scalars().all()
         return list(rows), int(total)
 
-    def _approvals_for_run(self, session: Session, run_id: str) -> list[dict[str, Any]]:
+    def _approvals_for_run(self, session: Session, run_id: str | Iterable[str]) -> list[dict[str, Any]]:
+        run_ids = [run_id] if isinstance(run_id, str) else list(run_id)
         rows = session.execute(
             select(AgentToolCall)
-            .where(AgentToolCall.run_id == run_id, AgentToolCall.approval_id.is_not(None))
+            .where(AgentToolCall.run_id.in_(run_ids), AgentToolCall.approval_id.is_not(None))
             .order_by(AgentToolCall.created_at.asc())
         ).scalars().all()
         approvals: list[dict[str, Any]] = []
@@ -392,8 +480,61 @@ class RunService:
             )
         return approvals
 
+    def _routing_detail(self, state: dict[str, Any], run: AgentRun) -> dict[str, Any]:
+        routing = state.get("routing") if isinstance(state.get("routing"), dict) else {}
+        reason = (
+            state.get("execution_routing_reason")
+            or state.get("routing_reason")
+            or routing.get("reason")
+            or "legacy_default_single"
+        )
+        confidence = state.get("routing_confidence")
+        if confidence is None:
+            confidence = state.get("confidence")
+        if confidence is None:
+            confidence = routing.get("confidence")
+        domains = state.get("routing_domains")
+        if domains is None:
+            domains = state.get("domains")
+        if domains is None:
+            domains = routing.get("domains")
+        return {
+            "execution_mode": run.execution_mode,
+            "routing_reason": reason,
+            "confidence": round(float(confidence), 4) if isinstance(confidence, (int, float)) else confidence,
+            "domains": list(domains) if isinstance(domains, (list, tuple)) else [],
+            "method": routing.get("method"),
+            "classifier_called": bool(routing.get("classifier_called")),
+            "classifier_error": routing.get("classifier_error"),
+        }
+
     def run_detail(self, session: Session, run: AgentRun) -> dict[str, Any]:
         state = latest_state(session, run.id)
+        routing_detail = self._routing_detail(state, run)
+        stored_summary = state.get("result_summary") if isinstance(state.get("result_summary"), dict) else {}
+        summary = dict(stored_summary)
+        summary["execution_mode"] = routing_detail["execution_mode"]
+        summary["routing_reason"] = routing_detail["routing_reason"]
+        summary["confidence"] = routing_detail["confidence"]
+        summary["domains"] = routing_detail["domains"]
+        summary["routing"] = routing_detail
+        if run.parent_run_id:
+            summary.setdefault("parent_run_id", run.parent_run_id)
+            summary.setdefault("agent_name", run.agent_name)
+        children = session.execute(
+            select(AgentRun).where(AgentRun.parent_run_id == run.id).order_by(AgentRun.created_at.asc(), AgentRun.id.asc())
+        ).scalars().all()
+        if children:
+            summary["children"] = [
+                {
+                    "run_id": child.id,
+                    "parent_run_id": child.parent_run_id,
+                    "agent_name": child.agent_name,
+                    "execution_mode": child.execution_mode,
+                    "status": child.status,
+                }
+                for child in children
+            ]
         return {
             "run_id": run.id,
             "trace_id": run.trace_id,
@@ -405,7 +546,7 @@ class RunService:
             "execution_mode": run.execution_mode,
             "current_node": run.current_node,
             "progress": run.progress,
-            "result_summary": state.get("result_summary"),
+            "result_summary": summary,
             "error_code": run.error_code,
             "error_message": run.error_message,
             "terminal_reason": run.terminal_reason,
@@ -610,6 +751,36 @@ class RunService:
                 "executed_actions": actions,
             },
         )
+        children = session.execute(
+            select(AgentRun).where(AgentRun.parent_run_id == run.id)
+        ).scalars().all()
+        for child in children:
+            if child.status in TERMINAL_STATES:
+                continue
+            session.execute(
+                update(AgentRunWait)
+                .where(AgentRunWait.run_id == child.id, AgentRunWait.status == "WAITING")
+                .values(status="CANCELLED", updated_at=now)
+            )
+            try:
+                transition_run(
+                    session,
+                    child,
+                    "CANCELLED",
+                    payload={"trigger": "parent_cancelled", "parent_run_id": run.id},
+                    node="cancelled",
+                    terminal_reason="USER_CANCELLED",
+                    progress=child.progress,
+                    clear_lease=True,
+                    state={
+                        "pending_approval": None,
+                        "pending_wait": None,
+                        "waiting_tool_call": None,
+                        "resume_event": None,
+                    },
+                )
+            except Exception:
+                continue
         session.commit()
         session.refresh(run)
         return run, actions, "run cancelled; already executed actions are not rolled back"
@@ -682,14 +853,18 @@ class RunService:
         ]
 
     def trace(self, session: Session, run: AgentRun) -> dict[str, Any]:
+        child_ids = session.execute(
+            select(AgentRun.id).where(AgentRun.parent_run_id == run.id).order_by(AgentRun.created_at.asc())
+        ).scalars().all()
+        family_ids = [run.id, *list(child_ids)]
         model_rows = session.execute(
             select(AgentModelCall)
-            .where(AgentModelCall.run_id == run.id)
+            .where(AgentModelCall.run_id.in_(family_ids))
             .order_by(AgentModelCall.created_at.asc(), AgentModelCall.id.asc())
         ).scalars().all()
         tool_rows = session.execute(
             select(AgentToolCall)
-            .where(AgentToolCall.run_id == run.id)
+            .where(AgentToolCall.run_id.in_(family_ids))
             .order_by(AgentToolCall.created_at.asc(), AgentToolCall.id.asc())
         ).scalars().all()
         state = latest_state(session, run.id)
@@ -760,7 +935,7 @@ class RunService:
             "trace_id": run.trace_id,
             "model_calls": model_calls,
             "tool_calls": tool_calls,
-            "approvals": self._approvals_for_run(session, run.id),
+            "approvals": self._approvals_for_run(session, family_ids),
             "verifications": [
                 item for item in verifications if isinstance(item, dict) and "check_id" in item and "passed" in item
             ],

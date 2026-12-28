@@ -28,7 +28,7 @@ class RunCreateRequest(BaseModel):
     store_id: UUID
     goal: str = Field(min_length=1)
     conversation_id: UUID | None = None
-    execution_mode: ExecutionMode = "SINGLE"
+    execution_mode: ExecutionMode | None = None
 
     @field_validator("goal")
     @classmethod

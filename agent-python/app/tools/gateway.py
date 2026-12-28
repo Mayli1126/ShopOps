@@ -85,6 +85,7 @@ class ToolGateway:
         allowed_tools: Iterable[str] | None = None,
         skill_context: Any | None = None,
         call_store: ToolCallStore | None = None,
+        delegation_run_id: str | None = None,
     ) -> ToolGatewayResult:
         store = call_store or self.call_store
         if not isinstance(call_id, str) or not call_id.strip() or len(call_id) > 91:
@@ -241,7 +242,7 @@ class ToolGateway:
                 invoke_result = await self.java_client.invoke_tool(
                     tool_name=tool.name,
                     args=args,
-                    run_id=run_id,
+                    run_id=delegation_run_id or run_id,
                     step_id=f"step-{step_no}",
                     call_id=call_id,
                     idempotency_key=idempotency_key,

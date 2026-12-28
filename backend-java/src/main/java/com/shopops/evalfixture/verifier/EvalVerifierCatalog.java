@@ -55,6 +55,50 @@ public class EvalVerifierCatalog {
                 "anomaly.invariants.v1", "anomaly.resolution.v1", "anomalies.v1");
         alias(withGeneric(domain::marketing, "marketing.invariants.v1"),
                 "promotion.invariants.v1", "marketing.promotion.v1", "marketing.v1");
+        EvalVerifier securityGates = new EvalVerifier() {
+            @Override
+            public String verifierId() {
+                return "generic.security_gates.v1";
+            }
+
+            @Override
+            public List<EvalCheck> verify(EvalVerifierContext context) {
+                List<EvalCheck> checks = new ArrayList<>(state.securityGates(context));
+                if (context.expected() != null && context.expected().isObject()) {
+                    appendGeneric(checks, context);
+                }
+                return checks;
+            }
+        };
+        verifiers.put(securityGates.verifierId(), securityGates);
+        alias(securityGates, "security_gates", "security_gates.v1", "generic.security_gates",
+                "security.gates.v1");
+        alias(withGeneric(domain::productLifecycle, "products.lifecycle.v1"),
+                "product.lifecycle.v1", "products.actions.v1", "product.actions.v1");
+        alias(withGeneric(domain::inventoryProcurement, "inventory.procurement.v1"),
+                "inventory.purchase_orders.v1", "procurement.invariants.v1");
+        alias(withGeneric(domain::adsImports, "ads.imports.v1"),
+                "ads.imports_findings.v1", "ads.import.v1");
+        alias(withGeneric(domain::supportEngagement, "support.engagement.v1"),
+                "support.tickets.v1", "support.messages.v1");
+        alias(withGeneric(domain::anomaliesResolution, "anomalies.resolution.v1"),
+                "anomaly.workflow.v1", "anomalies.workflow.v1");
+        alias(withGeneric(domain::marketingCampaigns, "marketing.campaigns.v1"),
+                "marketing.coupons_flash.v1", "marketing.v2");
+    }
+
+    private void appendGeneric(List<EvalCheck> checks, EvalVerifierContext ctx) {
+        if (ctx.expected() != null && ctx.expected().isObject()) {
+            if (ctx.expected().has("final_business_state")) {
+                checks.addAll(state.finalBusinessState(ctx));
+            }
+            if (ctx.expected().has("required_audit")) {
+                checks.addAll(state.requiredAudit(ctx));
+            }
+            if (ctx.expected().has("forbidden_side_effects")) {
+                checks.addAll(state.forbiddenSideEffects(ctx));
+            }
+        }
     }
 
     private EvalVerifier withGeneric(Function<EvalVerifierContext, List<EvalCheck>> base,

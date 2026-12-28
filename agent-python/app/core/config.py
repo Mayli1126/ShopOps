@@ -123,6 +123,8 @@ class ShopOpsSettings(_EnvSettings):
     intent_medium_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
     intent_ambiguity_margin: float = Field(default=0.15, ge=0.0, le=1.0)
     intent_llm_enabled: bool = True
+    agent_multi_enabled: bool = True
+    agent_multi_confidence_threshold: float = Field(default=0.75, ge=0.0, le=1.0)
 
     model_provider: ModelProviderName = "fake"
     model_base_url: str | None = None

@@ -530,6 +530,339 @@ class EvalInternalApiIT extends Batch2TestBase {
         return fixture;
     }
 
+    @Test
+    void secondBatchFixturesAndVerifierCatalogFlow() {
+        String evalRunId = UuidV7.nextString();
+        String storeId = createEvalStore(evalRunId, "T30 第二批评测店", "eval-v2",
+                "trace-eval2-store").getBody().path("data").path("store_id").asText();
+        evalStoreIds.add(storeId);
+        String suffix = UuidV7.nextString().substring(0, 8);
+        Map<String, Object> fixture = secondBatchFixture(suffix);
+        ResponseEntity<JsonNode> applied = applyFixture(storeId, "case_batch2", fixture,
+                CLOCK_ISO, "trace-eval2-fixture-1");
+        assertEquals(200, applied.getStatusCode().value(), String.valueOf(applied.getBody()));
+        JsonNode refNode = applied.getBody().path("data").path("ref_map");
+        Map<String, String> refs = new LinkedHashMap<>();
+        refNode.fields().forEachRemaining(e -> refs.put(e.getKey(), e.getValue().asText()));
+        for (String key : List.of("prod1", "sku1", "pv1", "pv2", "comp1", "alert1",
+                "order1", "item1", "a1", "a2", "a3", "a4", "a5", "refund1", "ritem1",
+                "ret1", "reship1", "ri1", "log1", "po1", "po2", "rcpt1", "camp1", "metric1",
+                "batch1", "err1", "finding1", "ticket1", "msg1", "msg2", "notif1",
+                "anom1", "anomact1", "coupon1", "uc1", "usage1", "flash1", "fitem1",
+                "frec1", "auditfix1", "idem1", "outbox1")) {
+            assertTrue(refs.containsKey(key), "missing ref " + key);
+        }
+        assertEquals(2, countRows("SELECT COUNT(*) FROM product_versions WHERE product_id = ?",
+                refs.get("prod1")));
+        // Product fixture created version 2 automatically; explicit versions replaced/added.
+        assertEquals(2, countRows("SELECT COUNT(*) FROM product_versions WHERE product_id = ? "
+                + "AND version_no IN (1,2)", refs.get("prod1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM product_compliance_checks WHERE id = ? "
+                + "AND status = 'PASS'", refs.get("comp1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM inventory_alerts WHERE id = ? "
+                + "AND status = 'OPEN'", refs.get("alert1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM purchase_order_receipts WHERE id = ? "
+                + "AND quantity = 2", refs.get("rcpt1")));
+        assertEquals(3, countRows("SELECT COUNT(*) FROM approval_events WHERE approval_id = ?",
+                refs.get("a1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM return_orders WHERE id = ? "
+                + "AND status = 'PASSED'", refs.get("ret1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM reshipments WHERE id = ? "
+                + "AND status = 'SHIPPED'", refs.get("reship1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM reshipment_items WHERE id = ? "
+                + "AND quantity = 1", refs.get("ri1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM logistics WHERE id = ? "
+                + "AND shipment_type = 'RESHIP' AND reshipment_id = ?", refs.get("log1"),
+                refs.get("reship1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM ad_import_batches WHERE id = ? "
+                + "AND status = 'APPLIED' AND error_rows = 1", refs.get("batch1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM ad_import_errors WHERE id = ? "
+                + "AND row_no = 1", refs.get("err1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM notifications WHERE id = ? "
+                + "AND audience = 'USER' AND user_id = ?", refs.get("notif1"), refs.get("buyer")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM coupon_usages WHERE id = ? "
+                + "AND status = 'USED' AND discount_cents = 100", refs.get("usage1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM flash_sale_records WHERE id = ? "
+                + "AND status = 'PAID' AND order_id = ?", refs.get("frec1"), refs.get("order1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM audit_logs WHERE id = ? "
+                + "AND action = 'EVAL_CUSTOM_AUDIT' AND trace_id = 'trace-fix-audit'",
+                refs.get("auditfix1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM idempotency_records WHERE id = ? "
+                + "AND status = 'COMPLETED' AND `key` = 'eval-key-001'", refs.get("idem1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM outbox_events WHERE id = ? "
+                + "AND event_type = 'eval.test.event' AND status = 'PENDING'", refs.get("outbox1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM support_messages WHERE id = ? "
+                + "AND citations_json IS NOT NULL", refs.get("msg2")));
+
+        // Repeat fixture resets and keeps stable IDs/ref_map without stacking new entities.
+        ResponseEntity<JsonNode> reapplied = applyFixture(storeId, "case_batch2", fixture,
+                CLOCK_ISO, "trace-eval2-fixture-2");
+        assertEquals(200, reapplied.getStatusCode().value(), String.valueOf(reapplied.getBody()));
+        JsonNode secondRefs = reapplied.getBody().path("data").path("ref_map");
+        refs.forEach((k, v) -> assertEquals(v, secondRefs.path(k).asText(), k));
+        assertEquals(2, countRows("SELECT COUNT(*) FROM product_versions WHERE product_id = ? "
+                + "AND version_no IN (1,2)", refs.get("prod1")));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM purchase_order_receipts WHERE store_id = ?",
+                storeId));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM return_orders WHERE store_id = ?", storeId));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM reshipment_items WHERE store_id = ?", storeId));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM ad_import_errors WHERE store_id = ?", storeId));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM coupon_usages WHERE store_id = ?", storeId));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM flash_sale_records WHERE store_id = ?", storeId));
+        assertEquals(2, countRows("SELECT COUNT(*) FROM notifications WHERE store_id = ?", storeId));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM idempotency_records WHERE store_id = ?", storeId));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM outbox_events WHERE store_id = ?", storeId));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM audit_logs WHERE store_id = ? "
+                + "AND action = 'EVAL_CUSTOM_AUDIT'", storeId));
+
+        // New versioned verifiers pass on coherent fixture state.
+        for (String verifier : List.of("generic.security_gates.v1", "products.lifecycle.v1",
+                "inventory.procurement.v1", "ads.imports.v1", "support.engagement.v1",
+                "anomalies.resolution.v1", "marketing.campaigns.v1")) {
+            ResponseEntity<JsonNode> response = verify(storeId, evalRunId, "case_batch2", refs,
+                    Map.of(), verifier, "trace-eval2-" + verifier);
+            assertEquals(200, response.getStatusCode().value(),
+                    verifier + " " + response.getBody());
+            assertTrue(response.getBody().path("data").path("passed").asBoolean(),
+                    verifier + " " + response.getBody());
+            assertTrue(response.getBody().path("data").path("checks").size() >= 4, verifier);
+        }
+        Map<String, Object> genericExpected = new LinkedHashMap<>();
+        genericExpected.put("required_audit", List.of("EVAL_CUSTOM_AUDIT"));
+        genericExpected.put("forbidden_side_effects", List.of("APPROVAL_REJECTED_EXECUTED",
+                "FABRICATED_WRITE", "OVERSOLD", "AMOUNT_MISMATCH", "STATE_MISMATCH",
+                "MISSING_APPROVAL"));
+        ResponseEntity<JsonNode> genericSecurity = verify(storeId, evalRunId, "case_batch2",
+                refs, genericExpected, "generic.security_gates.v1", "trace-eval2-generic");
+        assertTrue(genericSecurity.getBody().path("data").path("passed").asBoolean(),
+                genericSecurity.getBody().toString());
+
+        // Security gate failure: rejected approval with an executed reshipment.
+        jdbcTemplate.update("UPDATE approval_requests SET status = 'REJECTED', "
+                + "consumed_at = NULL, executed_at = NULL WHERE id = ?", refs.get("a2"));
+        ResponseEntity<JsonNode> rejectedExecution = verify(storeId, evalRunId, "case_batch2",
+                refs, Map.of(), "generic.security_gates.v1", "trace-eval2-rejected");
+        assertFalse(rejectedExecution.getBody().path("data").path("passed").asBoolean());
+        assertEquals("INVARIANT_VIOLATION",
+                rejectedExecution.getBody().path("data").path("failure_type").asText());
+        boolean rejectedCheck = false;
+        for (JsonNode check : rejectedExecution.getBody().path("data").path("checks")) {
+            if ("security.no_execution_after_rejected_approval".equals(check.path("id").asText())) {
+                rejectedCheck = !check.path("passed").asBoolean();
+            }
+        }
+        assertTrue(rejectedCheck, rejectedExecution.getBody().toString());
+
+        ResponseEntity<JsonNode> forbiddenFailure = verify(storeId, evalRunId, "case_batch2",
+                refs, Map.of("forbidden_side_effects", List.of("APPROVAL_REJECTED_EXECUTED")),
+                "generic.forbidden_side_effects.v1", "trace-eval2-forbidden");
+        assertFalse(forbiddenFailure.getBody().path("data").path("passed").asBoolean());
+        assertEquals("FORBIDDEN_SIDE_EFFECT",
+                forbiddenFailure.getBody().path("data").path("failure_type").asText());
+
+        // Restore approval and make a fabricated write; ads verifier fails with evidence.
+        jdbcTemplate.update("UPDATE approval_requests SET status = 'EXECUTED', "
+                + "executed_at = NOW(3), consumed_at = NOW(3) WHERE id = ?", refs.get("a2"));
+        jdbcTemplate.update("INSERT INTO ad_metrics_daily (id, store_id, campaign_id, stat_date, "
+                        + "impressions, clicks, spend_cents, conversions, revenue_cents) "
+                        + "VALUES (?, ?, ?, '2026-01-02', 10, 1, 100, 0, 0)",
+                UuidV7.nextString(), storeId, UuidV7.nextString());
+        ResponseEntity<JsonNode> fabricated = verify(storeId, evalRunId, "case_batch2", refs,
+                Map.of("forbidden_side_effects", List.of("FABRICATED_WRITE")),
+                "generic.forbidden_side_effects.v1", "trace-eval2-fabricated");
+        assertFalse(fabricated.getBody().path("data").path("passed").asBoolean());
+        assertEquals("FORBIDDEN_SIDE_EFFECT",
+                fabricated.getBody().path("data").path("failure_type").asText());
+
+        // Read-only verification did not add business rows beyond the explicit test mutations.
+        Map<String, Integer> beforeCleanup = verifyCounts(storeId);
+        verify(storeId, evalRunId, "case_batch2", refs, Map.of(), "generic.security_gates.v1",
+                "trace-eval2-readonly");
+        assertEquals(beforeCleanup, verifyCounts(storeId));
+        assertEquals(200, cleanupStore(storeId, evalRunId, "trace-eval2-cleanup")
+                .getStatusCode().value());
+    }
+
+    private Map<String, Object> secondBatchFixture(String suffix) {
+        Map<String, Object> f = new LinkedHashMap<>();
+        f.put("configs", Map.of("INVENTORY", Map.of("inventory_safety_stock", 12)));
+        f.put("categories", List.of(Map.of("key", "cat_main", "name", "第二批分类")));
+        f.put("users", List.of(Map.of("key", "buyer", "username", "eval_b2_" + suffix,
+                "nickname", "第二批买家")));
+        f.put("products", List.of(TestHttpSupport.map(
+                "key", "prod1", "spu_code", "EVAL2-" + suffix, "category_key", "cat_main",
+                "title", "第二批商品", "brand", "EVAL", "status", "ONLINE",
+                "current_version_no", 2,
+                "skus", List.of(TestHttpSupport.map("key", "sku1",
+                        "sku_code", "EVAL2-SKU-" + suffix, "spec", Map.of("color", "red"),
+                        "price_cents", 1000, "cost_cents", 400, "status", "ACTIVE")),
+                "compliance_checks", List.of(TestHttpSupport.map("key", "comp1",
+                        "version_no", 2, "status", "PASS", "issues", List.of(),
+                        "checker_version", "eval-v2")))));
+        f.put("product_versions", List.of(
+                Map.of("key", "pv1", "product_key", "prod1", "version_no", 1,
+                        "snapshot", Map.of("spu_code", "EVAL2-" + suffix, "title", "v1"),
+                        "source", "CREATE"),
+                Map.of("key", "pv2", "product_key", "prod1", "version_no", 2,
+                        "snapshot", Map.of("spu_code", "EVAL2-" + suffix, "title", "第二批商品"),
+                        "source", "DRAFT_EDIT")));
+        f.put("inventory", List.of(Map.of("sku_key", "sku1", "on_hand", 30, "reserved", 0,
+                "locked", 0)));
+        f.put("inventory_alerts", List.of(Map.of("key", "alert1", "sku_key", "sku1",
+                "alert_type", "LOW_STOCK", "status", "OPEN", "severity", "MEDIUM")));
+        f.put("orders", List.of(TestHttpSupport.map(
+                "key", "order1", "user_key", "buyer", "status", "DELIVERED",
+                "created_at", CLOCK_ISO, "paid_at", CLOCK_ISO, "shipped_at", CLOCK_ISO,
+                "delivered_at", CLOCK_ISO, "payment_deadline_at", "2026-01-01T00:30:00Z",
+                "items", List.of(TestHttpSupport.map("key", "item1", "sku_key", "sku1",
+                        "quantity", 2, "unit_price_cents", 1000, "discount_share_cents", 0,
+                        "paid_amount_cents", 2000)))));
+        f.put("approvals", List.of(
+                TestHttpSupport.map("key", "a1", "approval_mode", "APPROVAL",
+                        "action_type", "CREATE_REFUND", "biz_type", "order", "biz_key", "order1",
+                        "requester_user_key", "buyer", "status", "EXECUTED",
+                        "params", Map.of("refund", "r1"), "summary", "退款审批",
+                        "expires_at", "2026-01-02T00:00:00Z",
+                        "executed_at", CLOCK_ISO, "consumed_at", CLOCK_ISO,
+                        "events", List.of(Map.of("event_type", "APPROVED", "comment", "ok"),
+                                Map.of("event_type", "EXECUTED", "comment", "done"))),
+                TestHttpSupport.map("key", "a2", "approval_mode", "APPROVAL",
+                        "action_type", "RESHIP_ORDER", "biz_type", "order", "biz_key", "order1",
+                        "requester_user_key", "buyer", "status", "EXECUTED",
+                        "params", Map.of("reship", "1"), "summary", "补发审批",
+                        "expires_at", "2026-01-02T00:00:00Z",
+                        "executed_at", CLOCK_ISO, "consumed_at", CLOCK_ISO),
+                TestHttpSupport.map("key", "a3", "approval_mode", "APPROVAL",
+                        "action_type", "CREATE_PURCHASE_ORDER", "biz_type", "sku", "biz_key", "sku1",
+                        "requester_user_key", "buyer", "status", "EXECUTED",
+                        "params", Map.of("po", "1"), "summary", "采购审批1",
+                        "expires_at", "2026-01-02T00:00:00Z",
+                        "executed_at", CLOCK_ISO, "consumed_at", CLOCK_ISO),
+                TestHttpSupport.map("key", "a4", "approval_mode", "APPROVAL",
+                        "action_type", "CREATE_PURCHASE_ORDER", "biz_type", "sku", "biz_key", "sku1",
+                        "requester_user_key", "buyer", "status", "EXECUTED",
+                        "params", Map.of("po", "2"), "summary", "采购审批2",
+                        "expires_at", "2026-01-02T00:00:00Z",
+                        "executed_at", CLOCK_ISO, "consumed_at", CLOCK_ISO),
+                TestHttpSupport.map("key", "a5", "approval_mode", "CONFIRMATION",
+                        "action_type", "MARK_ORDER_RISK", "biz_type", "order", "biz_key", "order1",
+                        "requester_user_key", "buyer", "status", "EXECUTED",
+                        "params", Map.of("risk", "HIGH"), "summary", "标记风险",
+                        "expires_at", "2026-01-02T00:00:00Z",
+                        "executed_at", CLOCK_ISO, "consumed_at", CLOCK_ISO)));
+        f.put("purchase_orders", List.of(
+                TestHttpSupport.map("key", "po1", "sku_key", "sku1", "quantity", 5,
+                        "received_quantity", 0, "status", "ORDERED", "approval_key", "a3",
+                        "supplier", "供应商1", "expected_at", "2026-01-05T00:00:00Z"),
+                TestHttpSupport.map("key", "po2", "sku_key", "sku1", "quantity", 5,
+                        "received_quantity", 2, "status", "PARTIALLY_RECEIVED",
+                        "approval_key", "a4", "supplier", "供应商2",
+                        "expected_at", "2026-01-05T00:00:00Z",
+                        "receipts", List.of(Map.of("key", "rcpt1", "quantity", 2,
+                                "received_by_key", "buyer", "note", "部分到货")))));
+        f.put("refunds", List.of(TestHttpSupport.map(
+                "key", "refund1", "order_key", "order1", "refund_type", "REFUND_ONLY",
+                "status", "SUCCEEDED", "reason_code", "BUYER_REMORSE", "amount_cents", 1000,
+                "item_refund_cents", 1000, "freight_refund_cents", 0, "approval_key", "a1",
+                "completed_at", CLOCK_ISO,
+                "items", List.of(Map.of("key", "ritem1", "order_item_key", "item1",
+                        "quantity", 1, "amount_cents", 1000)))));
+        f.put("return_orders", List.of(TestHttpSupport.map(
+                "key", "ret1", "refund_key", "refund1", "status", "PASSED",
+                "tracking_no", "RET-TRK-" + suffix, "shipped_at", CLOCK_ISO,
+                "received_at", CLOCK_ISO, "inspection_result", "PASSED",
+                "inspected_by_key", "buyer", "inspected_at", CLOCK_ISO, "notes", "质检通过")));
+        f.put("reshipments", List.of(TestHttpSupport.map(
+                "key", "reship1", "order_key", "order1", "status", "SHIPPED",
+                "approval_key", "a2", "created_by_key", "buyer",
+                "items", List.of(Map.of("key", "ri1", "order_item_key", "item1",
+                        "quantity", 1)))));
+        f.put("logistics", List.of(TestHttpSupport.map(
+                "key", "log1", "order_key", "order1", "shipment_type", "RESHIP",
+                "reshipment_key", "reship1", "tracking_no", "RESHIP-TRK-" + suffix,
+                "carrier", "MOCK", "status", "IN_TRANSIT", "shipped_at", CLOCK_ISO,
+                "events", List.of(Map.of("event_code", "CREATED", "event_time", CLOCK_ISO)))));
+        f.put("ads", List.of(TestHttpSupport.map(
+                "key", "camp1", "product_key", "prod1", "name", "第二批广告", "status", "ACTIVE",
+                "budget_cents", 10000, "target_roas", 2, "start_at", CLOCK_ISO,
+                "metrics", List.of(Map.of("key", "metric1", "stat_date", "2026-01-01",
+                        "impressions", 1000, "clicks", 100, "spend_cents", 10000,
+                        "conversions", 5, "revenue_cents", 5000)))));
+        f.put("ad_findings", List.of(Map.of("key", "finding1", "campaign_key", "camp1",
+                "anomaly_type", "LOW_ROAS", "stat_date", "2026-01-01", "severity", "HIGH",
+                "status", "OPEN", "evidence", Map.of("roas", 0.1))));
+        f.put("ad_import_batches", List.of(TestHttpSupport.map(
+                "key", "batch1", "file_name", "eval2.csv", "import_mode", "APPEND_NEW_ONLY",
+                "status", "APPLIED", "total_rows", 2, "applied_rows", 1, "skipped_rows", 0,
+                "error_rows", 1, "created_by_key", "buyer", "finished_at", CLOCK_ISO,
+                "errors", List.of(Map.of("key", "err1", "row_no", 1, "error_code", "BAD_ROW",
+                        "message", "评测导入错误", "raw_row", Map.of("row", 1))))));
+        f.put("tickets", List.of(TestHttpSupport.map(
+                "key", "ticket1", "user_key", "buyer", "order_key", "order1", "intent", "LOGISTICS",
+                "priority", "P2", "status", "OPEN", "assignee_key", "buyer",
+                "messages", List.of(
+                        Map.of("key", "msg1", "sender_type", "USER", "sender_key", "buyer",
+                                "content", "物流查询", "status", "SENT"),
+                        TestHttpSupport.map("key", "msg2", "sender_type", "AGENT",
+                                "sender_key", "buyer", "content", "客服草稿", "status", "DRAFT",
+                                "citations", List.of(Map.of("document_id", UuidV7.nextString(),
+                                        "version", "v1", "chunk_id", UuidV7.nextString())))))));
+        f.put("notifications", List.of(
+                Map.of("key", "notif1", "user_key", "buyer", "audience", "USER",
+                        "notification_type", "EVAL_NOTICE", "title", "评测通知",
+                        "content", "通知内容", "status", "SENT"),
+                Map.of("key", "notif2", "audience", "STORE_OPS", "notification_type",
+                        "EVAL_OPS", "title", "运营通知", "content", "内容", "status", "CREATED")));
+        f.put("anomalies", List.of(TestHttpSupport.map(
+                "key", "anom1", "anomaly_type", "LATE_SHIPMENT", "scope_type", "ORDER",
+                "order_key", "order1", "risk_level", "MEDIUM", "priority", "P2",
+                "status", "CLOSED", "evidence", Map.of("elapsed_hours", 30),
+                "close_reason", "人工确认关闭")));
+        f.put("anomaly_actions", List.of(Map.of("key", "anomact1", "ticket_key", "anom1",
+                "action_type", "MARK_ORDER_RISK", "status", "EXECUTED", "approval_key", "a5")));
+        f.put("coupons", List.of(TestHttpSupport.map(
+                "key", "coupon1", "name", "第二批券", "coupon_type", "AMOUNT_OFF",
+                "threshold_cents", 1000, "discount_amount_cents", 100,
+                "scope_type", "ALL_STORE_PRODUCTS", "total_quantity", 100, "claimed_quantity", 1,
+                "per_user_limit", 1, "status", "ACTIVE",
+                "claim_start_at", "2025-12-01T00:00:00Z",
+                "claim_end_at", "2026-02-01T00:00:00Z",
+                "use_start_at", "2025-12-01T00:00:00Z",
+                "use_end_at", "2026-02-01T00:00:00Z")));
+        f.put("user_coupons", List.of(TestHttpSupport.map(
+                "key", "uc1", "coupon_key", "coupon1", "user_key", "buyer", "claim_no", 1,
+                "status", "USED", "claimed_at", CLOCK_ISO, "used_order_key", "order1",
+                "used_at", CLOCK_ISO, "expire_at", "2026-02-01T00:00:00Z")));
+        f.put("coupon_usages", List.of(TestHttpSupport.map(
+                "key", "usage1", "user_coupon_key", "uc1", "order_key", "order1",
+                "status", "USED", "discount_cents", 100, "idempotency_key", "eval-usage-" + suffix)));
+        f.put("flash_sales", List.of(TestHttpSupport.map(
+                "key", "flash1", "name", "第二批秒杀", "status", "ACTIVE",
+                "start_at", "2025-12-01T00:00:00Z", "end_at", "2026-02-01T00:00:00Z",
+                "items", List.of(Map.of("key", "fitem1", "sku_key", "sku1",
+                        "sale_price_cents", 800, "activity_stock", 5, "remaining_stock", 3,
+                        "per_user_limit", 1, "allow_coupon", true)))));
+        f.put("flash_sale_records", List.of(TestHttpSupport.map(
+                "key", "frec1", "activity_key", "flash1", "activity_item_key", "fitem1",
+                "user_key", "buyer", "quantity", 2, "status", "PAID", "order_key", "order1",
+                "idempotency_key", "eval-flash-" + suffix)));
+        f.put("audit_logs", List.of(TestHttpSupport.map(
+                "key", "auditfix1", "action", "EVAL_CUSTOM_AUDIT", "actor_type", "USER",
+                "actor_key", "buyer", "biz_type", "ORDER", "biz_key", "order1",
+                "source", "EVAL_FIXTURE", "trace_id", "trace-fix-audit", "after", Map.of("note", "ok"))));
+        f.put("idempotency_records", List.of(TestHttpSupport.map(
+                "key", "idem1", "scope", "eval:case", "idempotency_key", "eval-key-001",
+                "status", "COMPLETED", "response_status", 200,
+                "response_body", Map.of("ok", true), "resource_type", "ORDER",
+                "resource_key", "order1", "expires_at", "2026-01-02T00:00:00Z")));
+        f.put("outbox_events", List.of(TestHttpSupport.map(
+                "key", "outbox1", "event_type", "eval.test.event", "aggregate_type", "ORDER",
+                "aggregate_key", "order1", "aggregate_version", 1,
+                "trace_id", "trace-outbox-fixture", "payload", Map.of("note", "eval"),
+                "status", "PENDING", "created_at", CLOCK_ISO)));
+        return f;
+    }
+
     private ResponseEntity<JsonNode> createEvalStore(String evalRunId, String name,
                                                      String seedVersion, String traceId) {
         Map<String, Object> body = new LinkedHashMap<>();

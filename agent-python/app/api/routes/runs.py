@@ -36,6 +36,7 @@ def _run_service(request: Request) -> RunService:
         registry=state.tool_registry,
         java_client=state.java_client,
         token_cipher=token_cipher_from_settings(state.settings),
+        model_gateway=getattr(state, "model_gateway", None),
     )
 
 

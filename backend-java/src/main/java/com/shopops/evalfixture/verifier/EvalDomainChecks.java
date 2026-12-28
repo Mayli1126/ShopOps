@@ -215,6 +215,235 @@ public class EvalDomainChecks {
         return checks;
     }
 
+    public List<EvalCheck> productLifecycle(EvalVerifierContext ctx) {
+        List<EvalCheck> checks = new ArrayList<>(products(ctx));
+        String store = ctx.storeId();
+        checks.add(state.violationCheck("products.online_requires_active_sku",
+                "ONLINE product has at least one ACTIVE non-deleted SKU",
+                state.count("SELECT COUNT(*) FROM products p WHERE p.store_id = ? "
+                        + "AND p.status = 'ONLINE' AND p.deleted_at IS NULL AND NOT EXISTS "
+                        + "(SELECT 1 FROM product_skus s WHERE s.product_id = p.id "
+                        + "AND s.store_id = p.store_id AND s.status = 'ACTIVE' "
+                        + "AND s.deleted_at IS NULL)", store)));
+        checks.add(state.violationCheck("products.online_compliance_pass",
+                "ONLINE product compliance_status is PASS",
+                state.count("SELECT COUNT(*) FROM products WHERE store_id = ? "
+                        + "AND status = 'ONLINE' AND (compliance_status IS NULL "
+                        + "OR compliance_status <> 'PASS')", store)));
+        checks.add(state.violationCheck("products.version_sequence_valid",
+                "product_versions version_no between 1 and product current_version_no",
+                state.count("SELECT COUNT(*) FROM product_versions v JOIN products p "
+                        + "ON p.id = v.product_id AND p.store_id = v.store_id "
+                        + "WHERE v.store_id = ? AND (v.version_no < 1 "
+                        + "OR v.version_no > p.current_version_no)", store)));
+        checks.add(state.violationCheck("products.version_rows_unique",
+                "no duplicate product_versions(product_id, version_no)",
+                state.count("SELECT COUNT(*) FROM (SELECT product_id, version_no "
+                        + "FROM product_versions WHERE store_id = ? "
+                        + "GROUP BY product_id, version_no HAVING COUNT(*) > 1) d", store)));
+        checks.add(state.violationCheck("products.compliance_checks_reference_product",
+                "product_compliance_checks reference same-store product",
+                state.count("SELECT COUNT(*) FROM product_compliance_checks c LEFT JOIN products p "
+                        + "ON p.id = c.product_id AND p.store_id = c.store_id "
+                        + "WHERE c.store_id = ? AND p.id IS NULL", store)));
+        return checks;
+    }
+
+    public List<EvalCheck> inventoryProcurement(EvalVerifierContext ctx) {
+        List<EvalCheck> checks = new ArrayList<>(inventory(ctx));
+        String store = ctx.storeId();
+        checks.add(state.violationCheck("inventory.purchase_order_constraints",
+                "purchase order quantity/received/status consistency",
+                state.count("SELECT COUNT(*) FROM purchase_orders WHERE store_id = ? AND ("
+                        + "quantity <= 0 OR received_quantity < 0 OR received_quantity > quantity "
+                        + "OR (status = 'ORDERED' AND received_quantity <> 0) "
+                        + "OR (status = 'PARTIALLY_RECEIVED' AND (received_quantity <= 0 "
+                        + "OR received_quantity >= quantity)) "
+                        + "OR (status = 'RECEIVED' AND received_quantity <> quantity))", store)));
+        checks.add(state.violationCheck("inventory.purchase_order_receipts_consistent",
+                "purchase receipts do not exceed PO qty and match received_quantity when present",
+                state.count("SELECT COUNT(*) FROM purchase_orders po LEFT JOIN "
+                        + "(SELECT purchase_order_id, SUM(quantity) s, COUNT(*) c "
+                        + "FROM purchase_order_receipts GROUP BY purchase_order_id) r "
+                        + "ON r.purchase_order_id = po.id WHERE po.store_id = ? AND ("
+                        + "COALESCE(r.s, 0) > po.quantity "
+                        + "OR (r.c > 0 AND r.s <> po.received_quantity))", store)));
+        checks.add(state.violationCheck("inventory.purchase_order_receipts_reference_po",
+                "receipts reference same-store purchase order",
+                state.count("SELECT COUNT(*) FROM purchase_order_receipts r "
+                        + "LEFT JOIN purchase_orders po ON po.id = r.purchase_order_id "
+                        + "AND po.store_id = r.store_id WHERE r.store_id = ? AND po.id IS NULL",
+                        store)));
+        checks.add(state.violationCheck("inventory.adjustment_logs_approved",
+                "INVENTORY_ADJUSTMENT logs reference APPROVED/EXECUTED approval",
+                state.count("SELECT COUNT(*) FROM inventory_logs l LEFT JOIN approval_requests a "
+                        + "ON a.id = l.biz_id AND a.store_id = l.store_id "
+                        + "WHERE l.store_id = ? AND l.change_type = 'ADJUSTMENT' "
+                        + "AND l.biz_type = 'INVENTORY_ADJUSTMENT' "
+                        + "AND (a.id IS NULL OR a.status NOT IN ('APPROVED','EXECUTED'))", store)));
+        checks.add(state.violationCheck("inventory.alerts_consistent",
+                "closed alerts have closed_at and alerts reference existing SKU",
+                state.count("SELECT COUNT(*) FROM inventory_alerts a LEFT JOIN product_skus s "
+                        + "ON s.id = a.sku_id AND s.store_id = a.store_id "
+                        + "WHERE a.store_id = ? AND (s.id IS NULL OR "
+                        + "(a.status = 'CLOSED' AND a.closed_at IS NULL))", store)));
+        return checks;
+    }
+
+    public List<EvalCheck> adsImports(EvalVerifierContext ctx) {
+        List<EvalCheck> checks = new ArrayList<>(ads(ctx));
+        String store = ctx.storeId();
+        checks.add(state.violationCheck("ads.campaign_product_exists",
+                "ad campaigns reference same-store product",
+                state.count("SELECT COUNT(*) FROM ad_campaigns c LEFT JOIN products p "
+                        + "ON p.id = c.product_id AND p.store_id = c.store_id "
+                        + "WHERE c.store_id = ? AND p.id IS NULL", store)));
+        checks.add(state.violationCheck("ads.metrics_campaign_exists",
+                "ad daily metrics reference same-store campaign",
+                state.count("SELECT COUNT(*) FROM ad_metrics_daily m LEFT JOIN ad_campaigns c "
+                        + "ON c.id = m.campaign_id AND c.store_id = m.store_id "
+                        + "WHERE m.store_id = ? AND c.id IS NULL", store)));
+        checks.add(state.violationCheck("ads.import_batch_counts_valid",
+                "import batch counts nonnegative and bounded by total_rows",
+                state.count("SELECT COUNT(*) FROM ad_import_batches WHERE store_id = ? AND ("
+                        + "total_rows < 0 OR applied_rows < 0 OR skipped_rows < 0 OR error_rows < 0 "
+                        + "OR applied_rows > total_rows OR skipped_rows > total_rows "
+                        + "OR error_rows > total_rows "
+                        + "OR applied_rows + skipped_rows + error_rows > total_rows)", store)));
+        checks.add(state.violationCheck("ads.import_errors_consistent",
+                "import error rows reference same-store batch with row_no>=1 and count matches",
+                state.count("SELECT COUNT(*) FROM ad_import_errors e LEFT JOIN ad_import_batches b "
+                        + "ON b.id = e.batch_id AND b.store_id = e.store_id "
+                        + "WHERE e.store_id = ? AND (b.id IS NULL OR e.row_no < 1)", store)
+                        + state.count("SELECT COUNT(*) FROM ad_import_batches b WHERE b.store_id = ? "
+                        + "AND b.error_rows < (SELECT COUNT(*) FROM ad_import_errors e "
+                        + "WHERE e.batch_id = b.id AND e.store_id = b.store_id)", store)));
+        checks.add(state.violationCheck("ads.finding_evidence_object",
+                "ad anomaly findings evidence_json is JSON object",
+                state.count("SELECT COUNT(*) FROM ad_anomaly_findings WHERE store_id = ? "
+                        + "AND JSON_TYPE(evidence_json) NOT IN ('OBJECT','NULL')", store)));
+        return checks;
+    }
+
+    public List<EvalCheck> supportEngagement(EvalVerifierContext ctx) {
+        List<EvalCheck> checks = new ArrayList<>(support(ctx));
+        String store = ctx.storeId();
+        checks.add(state.violationCheck("support.ticket_order_reference",
+                "ticket order_id references same-store order",
+                state.count("SELECT COUNT(*) FROM support_tickets t LEFT JOIN orders o "
+                        + "ON o.id = t.order_id AND o.store_id = t.store_id "
+                        + "WHERE t.store_id = ? AND t.order_id IS NOT NULL AND o.id IS NULL",
+                        store)));
+        checks.add(state.violationCheck("support.citations_json_array",
+                "support_messages citations_json is array or null",
+                state.count("SELECT COUNT(*) FROM support_messages WHERE store_id = ? "
+                        + "AND citations_json IS NOT NULL AND JSON_TYPE(citations_json) "
+                        + "NOT IN ('ARRAY','NULL')", store)));
+        checks.add(state.violationCheck("support.assignee_exists",
+                "ticket assignee references existing user",
+                state.count("SELECT COUNT(*) FROM support_tickets t LEFT JOIN users u "
+                        + "ON u.id = t.assignee_id WHERE t.store_id = ? "
+                        + "AND t.assignee_id IS NOT NULL AND u.id IS NULL", store)));
+        checks.add(state.violationCheck("support.notifications_consistent",
+                "USER notifications have existing user; audience/status valid",
+                state.count("SELECT COUNT(*) FROM notifications n LEFT JOIN users u "
+                        + "ON u.id = n.user_id WHERE n.store_id = ? AND ("
+                        + "n.audience NOT IN ('USER','STORE_OPS') "
+                        + "OR n.status NOT IN ('CREATED','SENT','READ','FAILED') "
+                        + "OR (n.audience = 'USER' AND (n.user_id IS NULL OR u.id IS NULL)))",
+                        store)));
+        long cross = state.count("SELECT COUNT(*) FROM audit_logs WHERE store_id = ? "
+                + "AND (action LIKE '%CROSS_STORE%' OR UPPER(COALESCE(after_json, '')) "
+                + "LIKE '%CROSS_STORE%')", store);
+        checks.add(state.violationCheck("support.no_cross_store_access",
+                "no cross-store access denial in support workflow audits", cross));
+        return checks;
+    }
+
+    public List<EvalCheck> anomaliesResolution(EvalVerifierContext ctx) {
+        List<EvalCheck> checks = new ArrayList<>(anomalies(ctx));
+        String store = ctx.storeId();
+        checks.add(state.violationCheck("anomalies.scope_reference_valid",
+                "ORDER/PRODUCT anomaly scope references same-store business entity",
+                state.count("SELECT COUNT(*) FROM anomaly_tickets t WHERE t.store_id = ? AND ("
+                        + "(t.scope_type = 'ORDER' AND NOT EXISTS (SELECT 1 FROM orders o "
+                        + "WHERE o.id = t.scope_id AND o.store_id = t.store_id)) "
+                        + "OR (t.scope_type = 'PRODUCT' AND NOT EXISTS (SELECT 1 FROM products p "
+                        + "WHERE p.id = t.scope_id AND p.store_id = t.store_id)))", store)));
+        checks.add(state.violationCheck("anomalies.closed_ticket_has_reason",
+                "CLOSED anomaly ticket has close_reason",
+                state.count("SELECT COUNT(*) FROM anomaly_tickets WHERE store_id = ? "
+                        + "AND status = 'CLOSED' AND (close_reason IS NULL "
+                        + "OR TRIM(close_reason) = '')", store)));
+        checks.add(state.violationCheck("anomalies.action_ticket_exists",
+                "anomaly action references same-store ticket",
+                state.count("SELECT COUNT(*) FROM anomaly_actions aa LEFT JOIN anomaly_tickets t "
+                        + "ON t.id = aa.ticket_id AND t.store_id = aa.store_id "
+                        + "WHERE aa.store_id = ? AND t.id IS NULL", store)));
+        checks.add(state.violationCheck("anomalies.reshipment_reference_valid",
+                "reshipments reference same-store order/approval and valid items",
+                state.count("SELECT COUNT(*) FROM reshipments rs "
+                        + "LEFT JOIN orders o ON o.id = rs.order_id AND o.store_id = rs.store_id "
+                        + "LEFT JOIN approval_requests a ON a.id = rs.approval_id "
+                        + "AND a.store_id = rs.store_id WHERE rs.store_id = ? "
+                        + "AND (o.id IS NULL OR a.id IS NULL)", store)
+                        + state.count("SELECT COUNT(*) FROM reshipment_items ri "
+                        + "LEFT JOIN reshipments rs ON rs.id = ri.reshipment_id "
+                        + "AND rs.store_id = ri.store_id "
+                        + "LEFT JOIN order_items oi ON oi.id = ri.order_item_id "
+                        + "AND oi.store_id = ri.store_id WHERE ri.store_id = ? "
+                        + "AND (rs.id IS NULL OR oi.id IS NULL OR oi.order_id <> rs.order_id "
+                        + "OR oi.sku_id <> ri.sku_id)", store)));
+        checks.add(state.violationCheck("anomalies.reshipment_quantity_bounds",
+                "sum reshipment quantity per order_item <= ordered quantity",
+                state.count("SELECT COUNT(*) FROM (SELECT ri.order_item_id, oi.quantity "
+                        + "FROM reshipment_items ri JOIN reshipments rs ON rs.id = ri.reshipment_id "
+                        + "JOIN order_items oi ON oi.id = ri.order_item_id "
+                        + "WHERE rs.store_id = ? AND rs.status <> 'CANCELLED' "
+                        + "GROUP BY ri.order_item_id, oi.quantity "
+                        + "HAVING SUM(ri.quantity) > oi.quantity) d", store)));
+        return checks;
+    }
+
+    public List<EvalCheck> marketingCampaigns(EvalVerifierContext ctx) {
+        List<EvalCheck> checks = new ArrayList<>(marketing(ctx));
+        String store = ctx.storeId();
+        checks.add(state.violationCheck("marketing.user_coupon_reference_valid",
+                "user_coupons reference same-store coupon",
+                state.count("SELECT COUNT(*) FROM user_coupons uc LEFT JOIN coupons c "
+                        + "ON c.id = uc.coupon_id AND c.store_id = uc.store_id "
+                        + "WHERE uc.store_id = ? AND c.id IS NULL", store)));
+        checks.add(state.violationCheck("marketing.coupon_usage_reference_valid",
+                "coupon_usages reference same-store user_coupon and order",
+                state.count("SELECT COUNT(*) FROM coupon_usages us "
+                        + "LEFT JOIN user_coupons uc ON uc.id = us.user_coupon_id "
+                        + "AND uc.store_id = us.store_id "
+                        + "LEFT JOIN orders o ON o.id = us.order_id AND o.store_id = us.store_id "
+                        + "WHERE us.store_id = ? AND (uc.id IS NULL OR o.id IS NULL)", store)));
+        checks.add(state.violationCheck("marketing.flash_item_activity_valid",
+                "flash_sale_items reference same-store activity",
+                state.count("SELECT COUNT(*) FROM flash_sale_items fi "
+                        + "LEFT JOIN flash_sale_activities a ON a.id = fi.activity_id "
+                        + "AND a.store_id = fi.store_id WHERE fi.store_id = ? AND a.id IS NULL",
+                        store)));
+        checks.add(state.violationCheck("marketing.flash_record_reference_valid",
+                "flash_sale_records reference same activity item/activity and existing order",
+                state.count("SELECT COUNT(*) FROM flash_sale_records fr "
+                        + "LEFT JOIN flash_sale_items fi ON fi.id = fr.activity_item_id "
+                        + "AND fi.store_id = fr.store_id WHERE fr.store_id = ? "
+                        + "AND (fi.id IS NULL OR fi.activity_id <> fr.activity_id)", store)
+                        + state.count("SELECT COUNT(*) FROM flash_sale_records fr "
+                        + "LEFT JOIN orders o ON o.id = fr.order_id AND o.store_id = fr.store_id "
+                        + "WHERE fr.store_id = ? AND fr.order_id IS NOT NULL AND o.id IS NULL",
+                        store)));
+        checks.add(state.violationCheck("marketing.flash_record_status_valid",
+                "flash_sale_records status/quantity valid",
+                state.count("SELECT COUNT(*) FROM flash_sale_records WHERE store_id = ? AND ("
+                        + "quantity <= 0 OR status NOT IN ('PENDING_ORDER','ORDER_CREATED','PAID',"
+                        + "'FAILED','EXPIRED','CANCELLED'))", store)));
+        return checks;
+    }
+
     private String hashParams(String paramsJson) {
         try {
             JsonNode node = mapper.readTree(paramsJson);

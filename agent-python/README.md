@@ -7,7 +7,9 @@ T24 Python 已实现：动态 Skill 注入（7 个 manifest + 角色/域/MCP sco
 六类业务工作流（客服 + 商品/库存/广告/异常/营销，均含 Skill 白名单、ModelGateway 结构化分析、工具轨迹/Checkpoint、
 CONFIRMATION/APPROVAL 等待与读工具恢复验证）与补强后的 P1 MCP Server façade（确定性幂等、Run/Credential/ToolCall 持久化、
 HITL Approval 关联真实 Run、续传/取消最小闭环）。
-多 Agent/评测（T25/T30+）仍待后续任务。
+T25 多 Agent 受控协作已实现：SINGLE/MULTI 混合路由（规则预路由 + 门控结构化分类器，`AGENT_MULTI_ENABLED` 默认开启）、
+主管 Agent + 六类只读专家（商品/库存/广告/客服/订单/营销）+ 只读审核 Agent、父子 Run/Trace/预算汇总、冲突优先级处理与主管统一 HITL 审批。
+评测（T30+）仍待后续任务。
 
 ## 目录结构
 
@@ -224,6 +226,26 @@ openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-p
   HITL 建立真实 `agent_run_waits`（approval 关联持久化 Run），可用现有 Run 取消 API 取消并由 EventConsumer 唤醒最小 `McpResumeWorkflow`（不重复调用工具、仅记录事件结果）。
   缺口：MCP 无服务端会话注册表与同步推送恢复结果；客户端需复用 request/session id 重试获取已解决 Run 摘要，业务级只读验证由调用方/领域工作流负责。MCP 外部工具（Client）二期扩展未实现。
 
+## T25 多 Agent 受控协作
+
+- 混合路由：`app/routing/router.py`；`POST /api/agent/runs` 显式 `execution_mode` 优先（显式 MULTI 在开关关闭时降级 SINGLE 并记录原因），
+  `/runs` 未传与 `/api/agent/chat` 按 `AGENT_MULTI_ENABLED` 自动路由；规则识别单域/明确跨域，模糊/复杂候选最多调用一次
+  ModelGateway 严格 JSON 分类 `{mode,confidence,domains,reasons}`；仅 `confidence >= AGENT_MULTI_CONFIDENCE_THRESHOLD` 且 domains≥2 才 MULTI，
+  低置信/非法 JSON/超时/注入文本保守回退 SINGLE。路由决定写入 `agent_runs.execution_mode`、Checkpoint state 顶层
+  `routing_reason/confidence/domains/routing`、`run.created` 事件与 RunDetail `result_summary`（不存 Prompt；保持冻结 OpenAPI 字段）。
+- 编排：`app/multi_agent/workflow.py`；MULTI 父 Run `agent_name=supervisor`，按主管计划为实际参与专家创建 `parent_run_id` 子 Run
+  （`execution_mode=MULTI`、`agent_name=*_expert`，含事件/Checkpoint/状态/独立模型与工具记录）；普通 Worker 只领取 `parent_run_id IS NULL`
+  的 Run，子 Run 不被重复领取；父 Run 汇总并限制步骤/工具/Token/成本预算；取消父 Run 会级联取消未终态子 Run。
+- 专家：`app/multi_agent/experts.py` 通过 `SkillResolver` + 角色交集解析本域 Skill，并硬过滤为只读/计算工具（含 `search_policy/search_sop`）；
+  输出固定结构化结果 `{conclusion,evidence_ids,suggested_actions,risk_level,confidence,open_issues}`，经 Checkpoint/事件传递，不做自由聊天。
+- 审核：`app/multi_agent/reviewer.py` 只读检查证据是否来自真实工具、政策引用、角色权限、HITL 要求、禁止副作用/编造/直接执行声明；
+  审核不调用任何工具；不通过时父 Run 转 MANUAL，无任何写副作用。
+- 冲突与统一审批：`app/multi_agent/conflict.py` 按 工具业务事实 > 安全/政策 > 库存/履约/资金风险 > 增长建议 记录冲突并抑制被覆盖提案；
+  不可解工具事实冲突转 MANUAL。主管仅允许调用只读工具与 APPROVAL/CONFIRMATION 提案工具，统一创建审批并复用既有 Wait/Event 恢复/
+  读工具验证/不重复提案契约；其他写工具（direct write）不会进入主管白名单。
+- 测试：`tests/test_routing.py`、`tests/test_multi_agent.py` 覆盖显式模式/自动路由/阈值/超时/非法输出/开关/注入、父子 Run/Trace/预算、
+  专家越权拒绝、审核拒绝无证据与伪造证据/越权动作、冲突优先级与不可解 MANUAL、统一审批等待恢复验证不重复、取消/超时/预算/子 Run 不可领取。
+
 ## Qdrant 封装
 
 `app/rag/qdrant.py` 提供健康检查、collection 创建与 T23 向量追加/检索/按 document 删除适配；
@@ -245,6 +267,6 @@ Dockerfile 支持构建参数 `PIP_INDEX_URL`（默认 `https://pypi.tuna.tsingh
 
 ## 当前不在范围
 
-- T25 多 Agent 路由；T30+ 评测；前端知识页面；MCP 外部工具（Client）二期与服务端会话推送。
+- T30+ 评测；前端知识页面；MCP 外部工具（Client）二期与服务端会话推送。
 - `/metrics` 指标接口留给后续观测任务。
 - 不修改冻结契约 `specs/**`；Python 不访问 `shopops` 业务库；写工具只经 Java Action Registry/白名单。
