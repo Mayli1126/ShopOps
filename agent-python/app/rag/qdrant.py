@@ -84,6 +84,84 @@ class QdrantStore:
         )
         return True
 
+    async def upsert_points(self, collection_name: str, points: list[Any]) -> None:
+        _validate_collection_name(collection_name)
+        client = self._get_client()
+        qdrant_points = []
+        for point in points:
+            point_id = point["id"] if isinstance(point, dict) else point.id
+            vector = point["vector"] if isinstance(point, dict) else point.vector
+            payload = point["payload"] if isinstance(point, dict) else point.payload
+            qdrant_points.append(
+                models.PointStruct(id=point_id, vector=list(vector), payload=dict(payload))
+            )
+        if qdrant_points:
+            await client.upsert(collection_name=collection_name, points=qdrant_points, wait=True)
+
+    async def search_points(
+        self,
+        collection_name: str,
+        vector: list[float],
+        *,
+        limit: int = 10,
+        store_id: str | None = None,
+        doc_type: str | None = None,
+    ) -> list[Any]:
+        from app.rag.vector_store import VectorHit
+
+        _validate_collection_name(collection_name)
+        if limit <= 0:
+            return []
+        client = self._get_client()
+        if not await client.collection_exists(collection_name):
+            return []
+        scope_conditions = [
+            models.FieldCondition(key="scope_key", match=models.MatchValue(value="GLOBAL"))
+        ]
+        if store_id:
+            scope_conditions.append(
+                models.FieldCondition(key="scope_key", match=models.MatchValue(value=str(store_id)))
+            )
+        must: list[Any] = [
+            models.FieldCondition(key="status", match=models.MatchValue(value="PUBLISHED")),
+            models.Filter(should=scope_conditions),
+        ]
+        if doc_type:
+            must.append(models.FieldCondition(key="doc_type", match=models.MatchValue(value=doc_type)))
+        query_filter = models.Filter(must=must)
+        response = await client.query_points(
+            collection_name=collection_name,
+            query=list(vector),
+            query_filter=query_filter,
+            limit=limit,
+            with_payload=True,
+        )
+        points = getattr(response, "points", response)
+        hits: list[VectorHit] = []
+        for point in points or []:
+            point_id = str(getattr(point, "id", ""))
+            payload = getattr(point, "payload", None) or {}
+            score = float(getattr(point, "score", 0.0))
+            hits.append(VectorHit(id=point_id, score=score, payload=dict(payload)))
+        return hits
+
+    async def delete_document_points(self, collection_name: str, document_id: str) -> None:
+        _validate_collection_name(collection_name)
+        client = self._get_client()
+        if not await client.collection_exists(collection_name):
+            return
+        selector = models.FilterSelector(
+            filter=models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="document_id",
+                        match=models.MatchValue(value=str(document_id)),
+                    )
+                ]
+            )
+        )
+        await client.delete(collection_name=collection_name, points_selector=selector, wait=True)
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.close()

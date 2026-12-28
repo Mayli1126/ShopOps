@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -11,14 +12,41 @@ from app.tools.contracts import ToolGatewayResult
 
 
 class KnowledgeRetriever(Protocol):
-    async def search(self, query: str, *, store_id: str, top_k: int) -> list[dict[str, Any]]: ...
+    async def search(self, query: str, *, store_id: str, top_k: int, doc_type: str | None = None) -> list[dict[str, Any]]: ...
 
 
 class PendingRagRetriever:
-    """T23 not yet implemented: explicitly returns no knowledge chunks."""
+    """Fallback retriever used when no KnowledgeService is wired (returns no evidence)."""
 
-    async def search(self, query: str, *, store_id: str, top_k: int) -> list[dict[str, Any]]:
+    async def search(
+        self, query: str, *, store_id: str, top_k: int, doc_type: str | None = None
+    ) -> list[dict[str, Any]]:
         return []
+
+
+EmptyRagRetriever = PendingRagRetriever
+
+
+class KnowledgeServiceRetriever:
+    """Adapter from KnowledgeService.search to the native tool retriever protocol."""
+
+    def __init__(self, knowledge_service: Any) -> None:
+        self.knowledge_service = knowledge_service
+
+    async def search(
+        self,
+        query: str,
+        *,
+        store_id: str,
+        top_k: int,
+        doc_type: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return await self.knowledge_service.search(
+            query=query,
+            store_id=store_id,
+            doc_type=doc_type,
+            top_k=top_k,
+        )
 
 
 @dataclass(frozen=True)
@@ -31,15 +59,26 @@ class NativeToolContext:
     agent_name: str | None = None
 
 
+def _accepts_doc_type(retriever: Any) -> bool:
+    try:
+        parameters = inspect.signature(retriever.search).parameters
+    except (TypeError, ValueError):
+        return False
+    if "doc_type" in parameters:
+        return True
+    return any(param.kind == inspect.Parameter.VAR_KEYWORD for param in parameters.values())
+
+
 class NativeToolExecutor:
     """Deterministic local read-only/compute tools.
 
-    Intentionally receives no SQLAlchemy session or database engine: native tools
-    cannot write business data. Only the Tool Gateway persists redacted tool traces.
+    The native executor receives no SQLAlchemy session: it cannot write business data.
+    `search_policy`/`search_sop` delegate to the RAG retriever/KnowledgeService; no
+    policy content is fabricated when retrieval returns no reliable evidence.
     """
 
     def __init__(self, retriever: KnowledgeRetriever | None = None, *, rag_default_top_k: int = 8) -> None:
-        self.retriever: KnowledgeRetriever = retriever or PendingRagRetriever()
+        self.retriever: KnowledgeRetriever = retriever or EmptyRagRetriever()
         self.rag_default_top_k = rag_default_top_k
 
     def handles(self, name: str) -> bool:
@@ -100,8 +139,14 @@ class NativeToolExecutor:
     ) -> ToolGatewayResult:
         query = str(args["query"])
         top_k = int(args.get("top_k") or self.rag_default_top_k)
+        doc_type = "POLICY" if name == "search_policy" else "SOP"
         try:
-            items = await self.retriever.search(query, store_id=ctx.store_id, top_k=top_k)
+            if _accepts_doc_type(self.retriever):
+                items = await self.retriever.search(
+                    query, store_id=ctx.store_id, top_k=top_k, doc_type=doc_type
+                )
+            else:
+                items = await self.retriever.search(query, store_id=ctx.store_id, top_k=top_k)
         except Exception:
             return ToolGatewayResult(
                 status="FAILED",
@@ -109,31 +154,43 @@ class NativeToolExecutor:
                 message="knowledge retrieval failed",
             )
         if not items:
-            # Never fabricate policy/SOP content before T23.
             return ToolGatewayResult(
                 status="OK",
                 data={
                     "items": [],
                     "source": "RAG",
-                    "pending_task": "T23",
                     "query": query,
-                    "doc_type": "POLICY" if name == "search_policy" else "SOP",
+                    "doc_type": doc_type,
+                    "no_answer": True,
                 },
-                message="knowledge retrieval is pending T23; no policy content fabricated",
+                message="no reliable knowledge evidence found",
             )
-        safe_items = [
-            {
-                "document_id": item.get("document_id"),
-                "version": item.get("version"),
-                "chunk_id": item.get("chunk_id"),
-                "content": item.get("content", ""),
-                "score": item.get("score", 0),
-                "scope_key": item.get("scope_key"),
-            }
-            for item in items
-        ]
+        safe_items = []
+        for item in items:
+            safe_items.append(
+                {
+                    "chunk_id": item.get("chunk_id"),
+                    "document_id": item.get("document_id"),
+                    "document_version": item.get("document_version") or item.get("version"),
+                    "version": item.get("version") or item.get("document_version"),
+                    "chunk_no": item.get("chunk_no"),
+                    "title": item.get("title"),
+                    "doc_type": item.get("doc_type") or doc_type,
+                    "content": item.get("content", ""),
+                    "score": item.get("score", 0),
+                    "rerank_score": item.get("rerank_score"),
+                    "source": item.get("source"),
+                    "scope_key": item.get("scope_key"),
+                }
+            )
         return ToolGatewayResult(
             status="OK",
-            data={"items": safe_items, "source": "RAG", "query": query},
+            data={
+                "items": safe_items,
+                "source": "RAG",
+                "query": query,
+                "doc_type": doc_type,
+                "no_answer": False,
+            },
             message="knowledge snippets retrieved",
         )

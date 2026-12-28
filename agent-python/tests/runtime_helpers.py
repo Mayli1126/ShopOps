@@ -59,6 +59,8 @@ class FakeJavaClient:
         self,
         *,
         roles_by_store: dict[str, list[str]] | None = None,
+        roles_by_user_store: dict[tuple[str, str], list[str]] | None = None,
+        strict_roles: bool = False,
         denied_users: set[str] | None = None,
         authz_error: Exception | None = None,
         delegation_error: Exception | None = None,
@@ -71,6 +73,8 @@ class FakeJavaClient:
         approval_cancel_responder: Callable[..., Any] | None = None,
     ) -> None:
         self.roles_by_store = roles_by_store or {}
+        self.roles_by_user_store = roles_by_user_store or {}
+        self.strict_roles = strict_roles
         self.denied_users = denied_users or set()
         self.authz_error = authz_error
         self.delegation_error = delegation_error
@@ -106,7 +110,12 @@ class FakeJavaClient:
             raise self.authz_error
         if user_id in self.denied_users:
             return AuthzDecision(allowed=False, roles=[], store_id=store_id, user_id=user_id)
-        roles = self.roles_by_store.get(store_id, ["STORE_ADMIN", "OPS"])
+        if (user_id, store_id) in self.roles_by_user_store:
+            roles = self.roles_by_user_store[(user_id, store_id)]
+        elif self.strict_roles:
+            return AuthzDecision(allowed=False, roles=[], store_id=store_id, user_id=user_id)
+        else:
+            roles = self.roles_by_store.get(store_id, ["STORE_ADMIN", "OPS"])
         return AuthzDecision(allowed=True, roles=list(roles), store_id=store_id, user_id=user_id)
 
     async def issue_delegation(

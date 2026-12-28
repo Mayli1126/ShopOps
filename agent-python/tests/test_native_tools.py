@@ -45,14 +45,15 @@ async def test_generate_listing_is_deterministic_and_not_persisted() -> None:
 
 
 @pytest.mark.asyncio
-async def test_search_policy_and_sop_return_explicit_empty_pending_without_fabrication() -> None:
+async def test_search_policy_and_sop_return_explicit_no_answer_without_fabrication() -> None:
     executor = NativeToolExecutor()
-    for name in ("search_policy", "search_sop"):
+    for name, expected_doc_type in (("search_policy", "POLICY"), ("search_sop", "SOP")):
         result = await executor.execute(name, {"query": "退款规则", "top_k": 3}, _ctx())
         assert result.status == "OK"
         assert result.data["items"] == []
-        assert result.data["pending_task"] == "T23"
-        assert "未编造" in result.message or "pending" in result.message
+        assert result.data["no_answer"] is True
+        assert result.data["doc_type"] == expected_doc_type
+        assert "no reliable" in result.message
 
 
 @pytest.mark.asyncio
@@ -77,8 +78,12 @@ async def test_search_uses_rag_abstraction_and_sanitizes_items() -> None:
     executor = NativeToolExecutor(FakeRetriever())
     result = await executor.execute("search_policy", {"query": "发货时效", "top_k": 2}, _ctx())
     assert result.status == "OK"
-    assert result.data["items"][0]["chunk_id"] == "chunk-1"
-    assert "secret" not in result.data["items"][0]
+    assert result.data["no_answer"] is False
+    item = result.data["items"][0]
+    assert item["chunk_id"] == "chunk-1"
+    assert item["document_version"] == "v1"
+    assert item["version"] == "v1"
+    assert "secret" not in item
 
 
 @pytest.mark.asyncio

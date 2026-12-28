@@ -78,6 +78,13 @@ public class ActionProposalService {
 
     public ProposalResult propose(String userId, String storeId, String idempotencyKey,
                                   ActionProposalRequest request) {
+        return propose(userId, storeId, idempotencyKey, request, null);
+    }
+
+    /** Agent/internal overload: records agent_run_id on the approval and its audits. */
+    public ProposalResult propose(String userId, String storeId, String idempotencyKey,
+                                  ActionProposalRequest request, String agentRunIdRaw) {
+        String agentRunId = normalizeAgentRunId(agentRunIdRaw);
         validateIdempotencyKey(idempotencyKey);
         if (request == null) {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, "请求体不能为空");
@@ -118,7 +125,7 @@ public class ActionProposalService {
         validateSummary(request.summary());
         validateEvidence(request.evidence());
         String requestHash = requestHash(actionType, requestedMode, canonicalRaw,
-                request.summary(), request.evidence());
+                request.summary(), request.evidence(), agentRunId);
 
         String scope = "POST:/api/ops/actions:" + userId;
         HttpIdempotencyCoordinator.Claim claim = idempotencyCoordinator.claim(
@@ -129,7 +136,7 @@ public class ActionProposalService {
         }
         try {
             ActionProposalResponse response = transactionTemplate.execute(status -> proposeInTx(
-                    userId, storeId, idempotencyKey, request, action, handler, scope));
+                    userId, storeId, idempotencyKey, request, action, handler, agentRunId, scope));
             return new ProposalResult(response, 202);
         } catch (RuntimeException ex) {
             idempotencyCoordinator.fail(scope, idempotencyKey);
@@ -140,10 +147,12 @@ public class ActionProposalService {
     private ActionProposalResponse proposeInTx(String userId, String storeId, String idempotencyKey,
                                                ActionProposalRequest request,
                                                ActionRegistry.ActionDef action,
-                                               ActionHandler handler, String scope) {
+                                               ActionHandler handler, String agentRunId,
+                                               String scope) {
         String requestKey = paramsHasher.requestKey(action.actionType(), storeId, userId,
                 idempotencyKey);
-        ApprovalRepositoryExisting existing = findExistingRequest(requestKey, action, userId, request);
+        ApprovalRepositoryExisting existing = findExistingRequest(requestKey, action, userId,
+                request, agentRunId);
         if (existing != null) {
             ActionProposalResponse response = new ActionProposalResponse(
                     existing.row().id(), "PENDING", existing.row().approvalMode(),
@@ -184,13 +193,13 @@ public class ActionProposalService {
                 approvalId, storeId, action.mode(), action.actionType(), action.bizType(), bizId,
                 expectedVersion, toJson(effectiveParams), paramsHash, requestKey,
                 ActionRegistry.riskLevel(action.mode()), summary,
-                evidence == null ? null : toJson(evidence), userId, null, null, null, "PENDING",
-                expiresAt, null, null, null, null, 0, null, null, null, null, null, 0L,
-                now, now);
+                evidence == null ? null : toJson(evidence), userId, null, agentRunId, null,
+                "PENDING", expiresAt, null, null, null, null, 0, null, null, null, null, null,
+                0L, now, now);
         approvalRepository.insertApproval(row);
         eventService.appendEvent(storeId, approvalId, "CREATED", userId, summary, now);
         Map<String, Object> auditAfter = eventService.auditSnapshot(row, "PENDING", summary);
-        eventService.appendAudit(storeId, approvalId, null, "USER", userId,
+        eventService.appendAudit(storeId, approvalId, agentRunId, "USER", userId,
                 ApprovalEventService.SOURCE_OPS_API, "APPROVAL_CREATED", null, auditAfter);
 
         String responseSummary = sanitizer.sanitizeText(summary, MAX_SUMMARY_LENGTH);
@@ -204,7 +213,8 @@ public class ActionProposalService {
     private ApprovalRepositoryExisting findExistingRequest(String requestKey,
                                                            ActionRegistry.ActionDef action,
                                                            String userId,
-                                                           ActionProposalRequest request) {
+                                                           ActionProposalRequest request,
+                                                           String agentRunId) {
         ApprovalRow row = approvalRepository.findByRequestKey(requestKey).orElse(null);
         if (row == null) {
             return null;
@@ -215,6 +225,9 @@ public class ActionProposalService {
         if (!sameActor || !sameAction) {
             throw new ApiException(ErrorCode.IDEMPOTENCY_CONFLICT, "request_key 对应不同请求");
         }
+        if (!java.util.Objects.equals(agentRunId, row.agentRunId())) {
+            throw new ApiException(ErrorCode.IDEMPOTENCY_CONFLICT, "request_key 对应不同运行");
+        }
         // Same key/action/actor but possibly a different body after an expired idempotency record:
         // compare raw params canonicalization only when possible; differing injected values are
         // resolved by the stored approval itself, so only reject obvious body changes.
@@ -222,10 +235,13 @@ public class ActionProposalService {
     }
 
     private String requestHash(String actionType, String mode, String canonicalParams,
-                               String summary, JsonNode evidence) {
+                               String summary, JsonNode evidence, String agentRunId) {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("action_type", actionType);
         root.put("approval_mode", mode);
+        if (agentRunId != null) {
+            root.put("agent_run_id", agentRunId);
+        }
         try {
             root.set("params", objectMapper.readTree(canonicalParams));
         } catch (JsonProcessingException ex) {
@@ -261,6 +277,19 @@ public class ActionProposalService {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, "Idempotency-Key 长度须为 8-128",
                     Map.of("field", "Idempotency-Key"));
         }
+    }
+
+    private static String normalizeAgentRunId(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            UUID.fromString(value.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "agent_run_id 必须为 UUID",
+                    Map.of("field", "agent_run_id"));
+        }
+        return value.trim();
     }
 
     private static String normalizeSummary(String summary) {

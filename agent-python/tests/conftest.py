@@ -43,9 +43,10 @@ def build_settings(tmp_path: Path, **overrides: Any) -> ShopOpsSettings:
         "fallback_model_name": None,
         "model_timeout_seconds": 60,
         "model_max_retries": 2,
-        "embedding_backend": "local",
+        "embedding_backend": "fake",
         "embedding_model": "BAAI/bge-small-zh-v1.5",
-        "reranker_model": "BAAI/bge-reranker-base",
+        "reranker_backend": "fake",
+        "reranker_model": "BAAI/bge-reranker-v2-m3",
         "cors_allow_origins": "",
         "log_level": "INFO",
     }

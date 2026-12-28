@@ -27,6 +27,10 @@ from app.observability.context import bind_context
 from app.observability.logging import log_event
 from app.observability.redaction import redact_value
 from app.policy.policy import canonical_args_hash
+from app.rag.embeddings import create_embedder
+from app.rag.knowledge_service import KnowledgeService
+from app.rag.reranker import create_reranker
+from app.rag.vector_store import create_vector_store
 from app.runtime.credentials import TokenCipher, token_cipher_from_settings
 from app.runtime.state_machine import WAITING_STATES, is_terminal
 from app.runtime.time_utils import isoformat_utc, utc_now
@@ -42,7 +46,7 @@ from app.runtime.transitions import (
 from app.tools.contracts import ToolGatewayResult
 from app.tools.gateway import ToolGateway
 from app.tools.java_client import JavaClientError, JavaInternalClient
-from app.tools.native import NativeToolExecutor
+from app.tools.native import KnowledgeServiceRetriever, NativeToolExecutor
 from app.tools.registry import ToolRegistry
 from app.tools.store import SessionToolCallStore
 
@@ -61,6 +65,7 @@ class RuntimeWorker:
         token_cipher: TokenCipher | None = None,
         native_executor: NativeToolExecutor | None = None,
         context_manager: ContextManager | None = None,
+        knowledge_service: Any = None,
         worker_id: str | None = None,
     ) -> None:
         self.settings = settings
@@ -69,8 +74,16 @@ class RuntimeWorker:
         self.java_client = java_client
         self.model_gateway = model_gateway
         self.token_cipher = token_cipher or token_cipher_from_settings(settings)
+        self.knowledge_service = knowledge_service or KnowledgeService(
+            settings=settings,
+            session_factory=session_factory,
+            embedder=create_embedder(settings),
+            reranker=create_reranker(settings),
+            vector_store=create_vector_store(settings),
+        )
         self.native_executor = native_executor or NativeToolExecutor(
-            rag_default_top_k=getattr(settings, "rag_top_k", 8)
+            KnowledgeServiceRetriever(self.knowledge_service),
+            rag_default_top_k=getattr(settings, "rag_top_k", 8),
         )
         self.context_manager = context_manager or ContextManager()
         self.worker_id = worker_id or f"worker-{new_uuid7_str()}"

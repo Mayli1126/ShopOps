@@ -1,8 +1,9 @@
 # ShopOps Agent Harness（agent-python）
 
-T20/T21/T22 已实现：62 工具 Registry/Gateway、Java 内部委托/工具客户端、Run/Checkpoint/Wait/Cancel/Resume/SSE/Trace API、
-DB-lease Worker、Scheduler、RabbitMQ 消费、Context/Policy/Memory 基线与 OpenAI-compatible Model Gateway。
-RAG 检索（T23）、六类业务工作流（T24）与多 Agent/评测（T25/T30+）仍待后续任务。
+T20/T21/T22/T23 已实现：62 工具 Registry/Gateway、Java 内部委托/工具客户端、Run/Checkpoint/Wait/Cancel/Resume/SSE/Trace API、
+DB-lease Worker、Scheduler、RabbitMQ 消费、Context/Policy/Memory 基线、OpenAI-compatible Model Gateway，
+以及知识文档管理 API、BM25+Qdrant 混合检索/RRF/Rerank、T19 50 篇 GLOBAL 种子幂等导入与真实 RAG native 工具。
+六类业务工作流（T24）、多 Agent/评测（T25/T30+）仍待后续任务。
 
 ## 目录结构
 
@@ -14,7 +15,7 @@ app/
   schemas/             统一 success/error envelope
   db/                  引擎/会话、DeclarativeBase
   model_gateway/       Provider 契约、Fake / OpenAI-compatible Provider、格式修复 Gateway
-  rag/                 Qdrant 客户端封装骨架（T23 接入检索）
+  rag/                 知识 Service、分块/BM25/RRF/改写、Embedding/Reranker（fake/local）、Qdrant/内存向量存储、seed 导入
   tools/               62 工具 Registry、Tool Gateway、Java 内部客户端、AGENT_NATIVE 处理器
   policy/              role/schema/系统字段预检与 §7.10 失败分类
   runtime/             Run Service、状态机、事件/Checkpoint、Worker、Scheduler、Event Consumer、凭据加密
@@ -64,6 +65,11 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log
   `AGENT_LOOP_DETECTION_THRESHOLD=3`、`AGENT_ACTIVE_TIMEOUT_SECONDS=1800`、`AGENT_MAX_RUN_HOURS=48`、
   `AGENT_MAX_HITL_REQUESTS=5`、`DELEGATION_TTL_HOURS=48`、`APPROVAL_EXPIRY_HOURS=24`、`RAG_TOP_K=8`、
   `AGENT_WORKER_ENABLED/AGENT_SCHEDULER_ENABLED/AGENT_CONSUMER_ENABLED=true` 与轮询/重连间隔。
+- T23 RAG 配置：`RAG_CHUNK_TOKENS=600`、`RAG_CHUNK_OVERLAP=80`、`RAG_TOP_K=8`、`RAG_RERANK_TOP_N=5`、`RAG_RRF_K=60`、
+  `RAG_MIN_RERANK_SCORE=0.0`、`RAG_QUERY_REWRITE_ENABLED=true`、`RAG_COLLECTION_NAME`（可选覆盖；默认 `knowledge_<模型>_<维度>`）、
+  `RAG_VECTOR_BACKEND=qdrant|memory`（未设置时 fake embedding 用 memory 离线确定性，local 用 qdrant）、
+  `EMBEDDING_BACKEND=fake|local`（默认 fake）、`EMBEDDING_MODEL=BAAI/bge-small-zh-v1.5`、
+  `RERANKER_BACKEND=fake|local`（默认 fake）、`RERANKER_MODEL=BAAI/bge-reranker-v2-m3`、`HUGGINGFACE_CACHE_DIR`。
 - `test` 环境默认不启动后台 Worker/Scheduler/RabbitMQ 消费者，测试可手动驱动；其它环境启动并在 RabbitMQ/DB 暂不可用时降级重连。
 - 密钥字段使用 `SecretStr`，配置错误仅报告字段名与错误类型，不回显配置值。
 - `prod` 环境拒绝占位密钥、拒绝开启 `SHOPOPS_DEMO_RESET_ENABLED`，并要求 JWT 公钥文件存在。
@@ -129,8 +135,9 @@ openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-p
 - RabbitMQ：持久化 topic exchange `shopops.events` + durable queue `shopops.agent.events`（`#` 绑定），
   处理 `ShopOpsEventEnvelope`，按 `approval.*`/业务事件与等待关联键幂等唤醒；RabbitMQ 不可用仅记录日志并退避重连。
 - Scheduler：租约过期、活跃超时、最大生命周期、委托过期、等待/事件超时兜底；恢复前校验成员身份/凭据/最新 Checkpoint。
-- `AGENT_NATIVE` 仅 `generate_listing`（确定性模板、不落库）与 `search_policy/search_sop`（RAG 接口抽象；
-  T23 前显式返回空 items/pending，不编造政策内容）。Memory 服务提供按店铺隔离、版本递增与软删除。
+- `AGENT_NATIVE` 为 `generate_listing`（确定性模板、不落库）与 `search_policy/search_sop`（T23 起真实调用
+  KnowledgeService RAG，按工具 doc_type/店铺范围过滤，返回带 document_id/version/chunk_id/source/score 的引用；
+  无证据返回 `items=[]`/`no_answer=true`，不编造）。Memory 服务提供按店铺隔离、版本递增与软删除。
 - 说明：Python 按冻结 OpenAPI 契约调用 Java `/api/internal/authz/check`、`/api/internal/auth/delegation`、
   `/api/internal/tools/invoke`，测试使用 MockTransport/Fake；Java 侧对等实现由并行任务按同一契约联调。
 
@@ -143,10 +150,43 @@ openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-p
 - `app/api/deps.py` 提供 `get_current_user`、`require_service_token` 与 DB 会话依赖。
 - 内部服务凭证使用常量时间比较，不写日志。
 
+## T23 知识库与 RAG
+
+- 知识 API（均用户 JWT + Java authz 实时角色校验）：`GET/POST /api/agent/knowledge/documents`、
+  `GET/PUT /api/agent/knowledge/documents/{id}`、`POST .../{id}/publish`、`POST .../{id}/archive`、
+  `POST .../{id}/reindex`、`GET .../{id}/chunks`、`POST /api/agent/knowledge/search`。
+  写接口要求 `Idempotency-Key`（服务进程内幂等缓存，同 key 同 body 重放，异 body 409）；平台管理员管理 GLOBAL，
+  店铺 `STORE_ADMIN/OPS` 管理，`CS/APPROVER` 只读；发布/归档/重建写 `knowledge_ingest_jobs` 与结构化审计日志 `knowledge.audit`（不进 Action Registry）。
+- 摄取：发布 DRAFT → `INGEST` job → 段落/标题/句子递归分块（目标 `rag_chunk_tokens`、重叠 `rag_chunk_overlap`）→
+  写 `knowledge_chunks`（PENDING）→ embedding → Qdrant/内存向量库（payload 含 document_id/store_id/scope_key/version/status/doc_type/chunk_no 等）→
+  chunks 置 `INDEXED`、job 置 `SUCCEEDED`；失败 mark `FAILED` 保留错误，可通过 reindex 重试；chunk id 由
+  `document_id+version+checksum+chunk_no` 确定性派生，reindex 幂等无重复；新版本发布自动归档同范围/类型/标题旧 PUBLISHED 版本，
+  archive 后删除向量且不可检索。
+- 检索：先按 `PUBLISHED + 生效时间 + scope_key∈{GLOBAL, 当前店铺} + doc_type + chunks.vector_status=INDEXED` 从 DB 取候选；
+  BM25（jieba + BM25L，按快照签名缓存）与 dense（embedding + 向量库，受同一 DB 候选集约束）并行召回 → 去重 →
+  RRF(k) → Rerank top_n → 返回引用字段；空候选/低于 `rag_min_rerank_score` 返回空 items。
+  collection 默认 `knowledge_<embedding_model_slug>_<dimension>`（与未来意图样例集合前缀区分），可用 `RAG_COLLECTION_NAME` 覆盖。
+- 离线测试/CI 默认 `EMBEDDING_BACKEND=fake` + `RERANKER_BACKEND=fake`（确定性向量/词法打分，自动内存向量库，不依赖 Qdrant）；
+  Qdrant 适配保留 `qdrant-client`，集成测试用 fake/内存向量库。
+- Seed 导入：`python scripts/seed_knowledge.py [--seed-file /path/policy-sop-seed.json]`，或
+  `KNOWLEDGE_SEED_FILE=/path/policy-sop-seed.json python scripts/seed_knowledge.py`；默认查找仓库
+  `backend-java/src/main/resources/seed/knowledge/policy-sop-seed.json`。幂等导入 50 篇 GLOBAL 文档并 publish/分块/索引，
+  二次执行全部 skipped，不重复插入文档/chunks/jobs/points。
+- 真实模型验证（宿主机/容器）：
+  - 安装可选依赖：`pip install -e ".[models]"`（sentence-transformers）。
+  - 环境变量：`EMBEDDING_BACKEND=local`、`RERANKER_BACKEND=local`、`EMBEDDING_MODEL=BAAI/bge-small-zh-v1.5`、
+    `RERANKER_MODEL=BAAI/bge-reranker-v2-m3`（`EMBEDDING_BACKEND=local` 时默认 `RAG_VECTOR_BACKEND=qdrant`）。
+  - 宿主机缓存 `D:/AppData/huggingface_data/huggingface`（含 `hub/models--BAAI--bge-small-zh-v1.5` 与
+    `hub/models--BAAI--bge-reranker-v2-m3`）；容器建议挂载该目录到 `/data/huggingface` 并设置
+    `HUGGINGFACE_CACHE_DIR=/data/huggingface`（代码自动解析 `hub/` 子目录）或 `HF_HOME=/data/huggingface`，
+    离线验证可加 `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`。
+  - 容器内如需运行 seed 脚本且未打包 Java 种子资源，需额外挂载 seed 文件（如 `/seed/policy-sop-seed.json`）并设 `KNOWLEDGE_SEED_FILE`；
+    若使用 Qdrant 需保证容器可访问 `QDRANT_URL`，并挂载 `/data/huggingface`（models 较大）以及已有 `model_cache:/data/models` 可选保留。
+
 ## Qdrant 封装
 
-`app/rag/qdrant.py` 提供健康检查、collection 存在性与幂等创建方法；T03 不写业务向量，
-测试通过 fake 异步客户端覆盖，不依赖运行中的 Qdrant。
+`app/rag/qdrant.py` 提供健康检查、collection 创建与 T23 向量追加/检索/按 document 删除适配；
+单元测试通过 fake 异步客户端/内存向量库覆盖，不依赖运行中的 Qdrant。
 
 ## Docker 与 Compose
 
@@ -164,6 +204,6 @@ Dockerfile 支持构建参数 `PIP_INDEX_URL`（默认 `https://pypi.tuna.tsingh
 
 ## 当前不在范围
 
-- T23 真实 RAG 摄取/混合检索/重排与知识管理 API；T24 六类业务工作流与 Java Handler 实现；T25 多 Agent 路由；T30+ 评测。
+- T24 六类业务工作流/客服意图/Skill/MCP Server；T25 多 Agent 路由；T30+ 评测；前端知识页面。
 - `/metrics` 指标接口留给后续观测任务。
 - 不修改冻结契约 `specs/**`；Python 不访问 `shopops` 业务库；写工具只经 Java Action Registry/白名单。

@@ -300,6 +300,9 @@ class InternalToolsInvokeIT extends Batch2TestBase {
         assertEquals("WAITING_HUMAN", created.path("data").path("status").asText());
         String createApprovalId = created.path("data").path("approval_id").asText();
         assertTrue(createApprovalId.length() == 36);
+        assertEquals(run, jdbcTemplate.queryForObject(
+                "SELECT agent_run_id FROM approval_requests WHERE id = ?", String.class,
+                createApprovalId));
         assertEquals(0, countRows("SELECT COUNT(*) FROM products WHERE store_id = ? AND spu_code = ?",
                 store, spu));
         // Replay returns the first result and creates no additional approval.
@@ -337,6 +340,9 @@ class InternalToolsInvokeIT extends Batch2TestBase {
                 "it-hitl-update-0001");
         assertEquals("WAITING_HUMAN", updated.path("data").path("status").asText());
         String updateApprovalId = updated.path("data").path("approval_id").asText();
+        assertEquals(run, jdbcTemplate.queryForObject(
+                "SELECT agent_run_id FROM approval_requests WHERE id = ?", String.class,
+                updateApprovalId));
         assertEquals("工具草稿商品", jdbcTemplate.queryForObject(
                 "SELECT title FROM products WHERE id = ?", String.class, productId));
         ResponseEntity<JsonNode> confirmUpdate = confirm(store, admin, updateApprovalId,
@@ -384,6 +390,9 @@ class InternalToolsInvokeIT extends Batch2TestBase {
                 "it-send-reply-0001");
         assertEquals("WAITING_HUMAN", send.path("data").path("status").asText());
         String sendApprovalId = send.path("data").path("approval_id").asText();
+        assertEquals(csRun, jdbcTemplate.queryForObject(
+                "SELECT agent_run_id FROM approval_requests WHERE id = ?", String.class,
+                sendApprovalId));
         assertEquals("DRAFT", jdbcTemplate.queryForObject(
                 "SELECT status FROM support_messages WHERE id = ?", String.class, messageId));
         ResponseEntity<JsonNode> confirmSend = confirm(store, admin, sendApprovalId,
@@ -602,6 +611,172 @@ class InternalToolsInvokeIT extends Batch2TestBase {
         assertEquals("测试供应商", order.get("supplier"));
         assertEquals("ORDERED", order.get("status"));
         assertEquals(approvalId, order.get("approval_id"));
+    }
+
+    @Test
+    void customerSupportAndRefundToolsAreRealScopedAndHitlSafe() {
+        TestUser admin = newDirectUser("cs_admin", "管理员");
+        String store = newStore(admin, "Support Tool Store");
+        TestUser ops = newMember(store, "cs_ops", "OPS", "运营");
+        TestUser cs = newMember(store, "cs_cs", "CS", "客服");
+        TestUser buyer = newDirectUser("cs_buyer", "买家");
+        String categoryId = newCategory("cscat");
+        ProductFixture product = createProduct(store, ops, categoryId, "spu_cs_" + suffix(),
+                "客服测试商品", 1000, 400);
+        setInventoryDirect(store, product.skuId(), 50, 0, 0);
+        jdbcTemplate.update("UPDATE products SET status = 'ONLINE' WHERE id = ?",
+                product.productId());
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).withNano(0);
+        OrderItemFixture paid = insertPaidOrderItem(store, buyer.id(), product.productId(),
+                product.skuId(), 2, 1000, now.minusMinutes(10));
+        String trackingNo = "IT-TRK-" + suffix();
+        insertLogisticsRaw(store, paid.orderId(), "IN_TRANSIT", trackingNo,
+                now.minusMinutes(5), now.minusMinutes(5));
+        String ticketId = createMallTicket(buyer, store, paid.orderId(), "LOGISTICS", "物流查询");
+        String csRun = UuidV7.nextString();
+        String csToken = delegate(cs, store, csRun);
+
+        JsonNode orderDetail = invokeOk(csToken, csRun, "get_order_detail",
+                Map.of("order_id", paid.orderId()), "it-cs-read-01");
+        assertEquals(paid.orderId(), orderDetail.path("data").path("data").path("id").asText());
+        assertTrue(orderDetail.path("data").path("data").path("items").size() >= 1);
+        JsonNode logistics = invokeOk(csToken, csRun, "get_logistics_status",
+                Map.of("order_id", paid.orderId()), "it-cs-read-02");
+        assertEquals(trackingNo, logistics.path("data").path("data").path("tracking_no").asText());
+        assertEquals("IN_TRANSIT", logistics.path("data").path("data").path("status").asText());
+        JsonNode byTracking = invokeOk(csToken, csRun, "get_logistics_status",
+                Map.of("tracking_no", trackingNo), "it-cs-read-03");
+        assertEquals(paid.orderId(), byTracking.path("data").path("data").path("order_id").asText());
+        JsonNode productRead = invokeOk(csToken, csRun, "get_product",
+                Map.of("product_id", product.productId()), "it-cs-read-04");
+        assertEquals(product.productId(), productRead.path("data").path("data").path("id").asText());
+        JsonNode inventoryRead = invokeOk(csToken, csRun, "get_inventory",
+                Map.of("sku_id", product.skuId()), "it-cs-read-05");
+        assertEquals(product.skuId(), inventoryRead.path("data").path("data").path("sku_id").asText());
+
+        JsonNode draft = invokeOk(csToken, csRun, "draft_customer_reply",
+                TestHttpSupport.map("ticket_id", ticketId,
+                        "content", "您好，您的订单已发货，请留意物流。"), "it-cs-draft-01");
+        String messageId = draft.path("data").path("data").path("id").asText();
+        assertEquals("DRAFT", draft.path("data").path("data").path("status").asText());
+        Map<String, Object> draftRow = jdbcTemplate.queryForMap(
+                "SELECT status, sent_at, sender_type, run_id FROM support_messages WHERE id = ?",
+                messageId);
+        assertEquals("DRAFT", draftRow.get("status"));
+        assertEquals(null, draftRow.get("sent_at"));
+        assertEquals("AGENT", draftRow.get("sender_type"));
+        assertEquals(csRun, draftRow.get("run_id"));
+        assertEquals("OPEN", jdbcTemplate.queryForObject(
+                "SELECT status FROM support_tickets WHERE id = ?", String.class, ticketId));
+
+        JsonNode send = invokeOk(csToken, csRun, "send_customer_reply",
+                TestHttpSupport.map("ticket_id", ticketId, "message_id", messageId),
+                "it-cs-send-01");
+        assertEquals("WAITING_HUMAN", send.path("data").path("status").asText());
+        String sendApprovalId = send.path("data").path("approval_id").asText();
+        assertEquals(csRun, jdbcTemplate.queryForObject(
+                "SELECT agent_run_id FROM approval_requests WHERE id = ?", String.class,
+                sendApprovalId));
+        assertEquals("DRAFT", jdbcTemplate.queryForObject(
+                "SELECT status FROM support_messages WHERE id = ?", String.class, messageId));
+        assertEquals("OPEN", jdbcTemplate.queryForObject(
+                "SELECT status FROM support_tickets WHERE id = ?", String.class, ticketId));
+        ResponseEntity<JsonNode> confirmSend = confirm(store, admin, sendApprovalId,
+                "it-cs-confirm-01", null);
+        assertEquals(200, confirmSend.getStatusCode().value(),
+                String.valueOf(confirmSend.getBody()));
+        assertEquals("EXECUTED", confirmSend.getBody().path("data").path("status").asText());
+        assertEquals("SENT", jdbcTemplate.queryForObject(
+                "SELECT status FROM support_messages WHERE id = ?", String.class, messageId));
+        assertEquals("WAITING_USER", jdbcTemplate.queryForObject(
+                "SELECT status FROM support_tickets WHERE id = ?", String.class, ticketId));
+        assertEquals(1, countRows("SELECT COUNT(*) FROM audit_logs WHERE store_id = ? "
+                + "AND action = 'SUPPORT_MESSAGE_SENT' AND biz_id = ?", store, ticketId));
+
+        // propose_refund creates an APPROVAL proposal and pending refund only, linked to the run.
+        Map<String, Object> refundArgs = TestHttpSupport.map("order_id", paid.orderId(),
+                "refund_type", "REFUND_ONLY", "items", List.of(paid.itemId()),
+                "reason_code", "BUYER_REMORSE");
+        JsonNode refundProposal = invokeOk(csToken, csRun, "propose_refund", refundArgs,
+                "it-cs-refund-01");
+        assertEquals("WAITING_HUMAN", refundProposal.path("data").path("status").asText());
+        String refundApproval = refundProposal.path("data").path("approval_id").asText();
+        Map<String, Object> refundApprovalRow = jdbcTemplate.queryForMap(
+                "SELECT action_type, approval_mode, status, agent_run_id, requester_user_id "
+                        + "FROM approval_requests WHERE id = ?", refundApproval);
+        assertEquals("CREATE_REFUND", refundApprovalRow.get("action_type"));
+        assertEquals("APPROVAL", refundApprovalRow.get("approval_mode"));
+        assertEquals("PENDING", refundApprovalRow.get("status"));
+        assertEquals(csRun, refundApprovalRow.get("agent_run_id"));
+        assertEquals(cs.id(), refundApprovalRow.get("requester_user_id"));
+        Map<String, Object> pendingRefund = jdbcTemplate.queryForMap(
+                "SELECT status, amount_cents, refund_type FROM refunds WHERE approval_id = ?",
+                refundApproval);
+        assertEquals("PENDING_APPROVAL", pendingRefund.get("status"));
+        assertEquals(2000L, ((Number) pendingRefund.get("amount_cents")).longValue());
+        assertEquals("REFUND_ONLY", pendingRefund.get("refund_type"));
+        assertEquals("PAID", jdbcTemplate.queryForObject(
+                "SELECT status FROM orders WHERE id = ?", String.class, paid.orderId()));
+        assertEquals(0, countRows("SELECT COUNT(*) FROM refunds WHERE store_id = ? "
+                + "AND status IN ('REFUNDING','SUCCEEDED')", store));
+
+        // propose_compensation also creates only an APPROVAL proposal (separate paid order).
+        OrderItemFixture paid2 = insertPaidOrderItem(store, buyer.id(), product.productId(),
+                product.skuId(), 1, 1000, now.minusMinutes(5));
+        JsonNode compProposal = invokeOk(csToken, csRun, "propose_compensation",
+                TestHttpSupport.map("order_id", paid2.orderId(), "amount_cents", 300,
+                        "reason_code", "LATE_DELIVERY"), "it-cs-comp-01");
+        assertEquals("WAITING_HUMAN", compProposal.path("data").path("status").asText());
+        String compApproval = compProposal.path("data").path("approval_id").asText();
+        Map<String, Object> compApprovalRow = jdbcTemplate.queryForMap(
+                "SELECT action_type, approval_mode, status, agent_run_id FROM approval_requests "
+                        + "WHERE id = ?", compApproval);
+        assertEquals("CREATE_COMPENSATION", compApprovalRow.get("action_type"));
+        assertEquals("APPROVAL", compApprovalRow.get("approval_mode"));
+        assertEquals("PENDING", compApprovalRow.get("status"));
+        assertEquals(csRun, compApprovalRow.get("agent_run_id"));
+        Map<String, Object> pendingComp = jdbcTemplate.queryForMap(
+                "SELECT status, amount_cents, refund_type FROM refunds WHERE approval_id = ?",
+                compApproval);
+        assertEquals("PENDING_APPROVAL", pendingComp.get("status"));
+        assertEquals(300L, ((Number) pendingComp.get("amount_cents")).longValue());
+        assertEquals("COMPENSATION", pendingComp.get("refund_type"));
+        assertEquals(0, countRows("SELECT COUNT(*) FROM refunds WHERE store_id = ? "
+                + "AND status IN ('REFUNDING','SUCCEEDED')", store));
+
+        // Cross-store resources are rejected with CROSS_STORE_ACCESS and create nothing.
+        TestUser adminB = newDirectUser("csb_admin", "他店管理员");
+        String storeB = newStore(adminB, "Support Other Store");
+        TestUser opsB = newMember(storeB, "csb_ops", "OPS", "他店运营");
+        String categoryB = newCategory("csbcat");
+        ProductFixture productB = createProduct(storeB, opsB, categoryB, "spu_csb_" + suffix(),
+                "他店客服商品", 1000, 400);
+        OrderItemFixture paidB = insertPaidOrderItem(storeB, buyer.id(), productB.productId(),
+                productB.skuId(), 1, 1000, now.minusMinutes(5));
+        String ticketB = createMallTicket(buyer, storeB, paidB.orderId(), "LOGISTICS", "他店工单");
+
+        JsonNode crossOrder = invokeOk(csToken, csRun, "get_order_detail",
+                Map.of("order_id", paidB.orderId()), "it-cs-cross-01");
+        assertEquals("REJECTED", crossOrder.path("data").path("status").asText());
+        assertEquals("CROSS_STORE_ACCESS", crossOrder.path("data").path("error_code").asText());
+        JsonNode crossTicket = invokeOk(csToken, csRun, "get_support_ticket",
+                Map.of("ticket_id", ticketB), "it-cs-cross-02");
+        assertEquals("REJECTED", crossTicket.path("data").path("status").asText());
+        assertEquals("CROSS_STORE_ACCESS", crossTicket.path("data").path("error_code").asText());
+        JsonNode crossDraft = invokeOk(csToken, csRun, "draft_customer_reply",
+                TestHttpSupport.map("ticket_id", ticketB, "content", "越权回复"),
+                "it-cs-cross-03");
+        assertEquals("REJECTED", crossDraft.path("data").path("status").asText());
+        assertEquals("CROSS_STORE_ACCESS", crossDraft.path("data").path("error_code").asText());
+        JsonNode crossRefund = invokeOk(csToken, csRun, "propose_refund",
+                TestHttpSupport.map("order_id", paidB.orderId(), "refund_type", "REFUND_ONLY",
+                        "items", List.of(paidB.itemId()), "reason_code", "OTHER"),
+                "it-cs-cross-04");
+        assertEquals("REJECTED", crossRefund.path("data").path("status").asText());
+        assertEquals("CROSS_STORE_ACCESS", crossRefund.path("data").path("error_code").asText());
+        assertEquals(0, countRows("SELECT COUNT(*) FROM refunds WHERE store_id = ?", storeB));
+        assertEquals(0, countRows("SELECT COUNT(*) FROM approval_requests WHERE store_id = ?",
+                storeB));
     }
 
     private String delegate(TestUser user, String storeId, String runId) {

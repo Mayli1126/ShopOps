@@ -73,6 +73,9 @@ public class ApprovalEventService {
         after.put("expected_biz_version", row.expectedBizVersion());
         after.put("risk_level", row.riskLevel());
         after.put("requester_user_id", row.requesterUserId());
+        if (row.agentRunId() != null) {
+            after.put("agent_run_id", row.agentRunId());
+        }
         after.put("execution_attempts", row.executionAttempts());
         after.put("expires_at", instant(row.expiresAt()));
         if (comment != null) {

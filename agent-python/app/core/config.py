@@ -109,7 +109,16 @@ class ShopOpsSettings(_EnvSettings):
     agent_scheduler_enabled: bool = True
     agent_worker_poll_interval_seconds: float = Field(default=0.5, gt=0)
     agent_consumer_reconnect_seconds: float = Field(default=2.0, gt=0)
+    rag_chunk_tokens: int = Field(default=600, ge=1)
+    rag_chunk_overlap: int = Field(default=80, ge=0)
     rag_top_k: int = Field(default=8, ge=1)
+    rag_rerank_top_n: int = Field(default=5, ge=1)
+    rag_rrf_k: int = Field(default=60, ge=1)
+    rag_min_rerank_score: float = 0.0
+    rag_query_rewrite_enabled: bool = True
+    rag_collection_name: str | None = None
+    rag_vector_backend: Literal["memory", "qdrant"] | None = None
+    huggingface_cache_dir: Path | None = None
 
     model_provider: ModelProviderName = "fake"
     model_base_url: str | None = None
@@ -119,9 +128,10 @@ class ShopOpsSettings(_EnvSettings):
     model_timeout_seconds: int = Field(default=60, ge=1)
     model_max_retries: int = Field(default=2, ge=0)
 
-    embedding_backend: str = "local"
+    embedding_backend: Literal["fake", "local"] = "fake"
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
-    reranker_model: str = "BAAI/bge-reranker-base"
+    reranker_backend: Literal["fake", "local"] = "fake"
+    reranker_model: str = "BAAI/bge-reranker-v2-m3"
 
     cors_allow_origins: str = ""
     log_level: str = "INFO"
@@ -130,6 +140,9 @@ class ShopOpsSettings(_EnvSettings):
         "jwt_public_key_path",
         "jwt_jwks_url",
         "tools_registry_dir",
+        "rag_collection_name",
+        "rag_vector_backend",
+        "huggingface_cache_dir",
         "model_base_url",
         "model_api_key",
         "model_name",
@@ -189,6 +202,9 @@ class ShopOpsSettings(_EnvSettings):
         ):
             raise ValueError("jwt_public_key_path file is missing in prod")
 
+        if self.rag_chunk_overlap >= self.rag_chunk_tokens:
+            raise ValueError("rag_chunk_overlap must be smaller than rag_chunk_tokens")
+
         if self.model_provider == "openai_compatible":
             if self.model_base_url is None or not self.model_base_url.startswith(("http://", "https://")):
                 raise ValueError("model_base_url is required for openai_compatible provider")
@@ -210,6 +226,12 @@ class ShopOpsSettings(_EnvSettings):
     @property
     def cors_origins(self) -> list[str]:
         return [origin.strip() for origin in self.cors_allow_origins.split(",") if origin.strip()]
+
+    @property
+    def resolved_rag_vector_backend(self) -> str:
+        if self.rag_vector_backend:
+            return self.rag_vector_backend
+        return "memory" if self.embedding_backend == "fake" else "qdrant"
 
 
 def _format_validation_error(exc: ValidationError) -> str:

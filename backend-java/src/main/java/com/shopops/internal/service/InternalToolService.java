@@ -1087,7 +1087,7 @@ public class InternalToolService {
         String summary = proposalSummary(def, args);
         ActionProposalService.ProposalResult proposal = actionProposalService.propose(
                 userId, storeId, key, new ActionProposalRequest(def.actionType(), def.hitlMode(),
-                        params, summary, null));
+                        params, summary, null), request.runId());
         ActionProposalResponse response = proposal.response();
         Map<String, Object> data = toMap(response);
         return ToolInvokeResult.waiting(response.approvalId(), "等待人工处理", data);

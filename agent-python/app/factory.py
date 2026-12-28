@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.api.errors import register_exception_handlers
 from app.api.routes.health import router as health_router
+from app.api.routes.knowledge import router as knowledge_router
 from app.api.routes.runs import router as runs_router
 from app.core.config import ShopOpsSettings, get_settings
 from app.core.jwks import create_key_provider
@@ -21,7 +22,11 @@ from app.observability.middleware import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
+from app.rag.embeddings import create_embedder
+from app.rag.knowledge_service import KnowledgeService
 from app.rag.qdrant import QdrantStore
+from app.rag.reranker import create_reranker
+from app.rag.vector_store import create_vector_store
 from app.runtime.background import BackgroundRuntime
 from app.tools.java_client import create_java_client
 from app.tools.registry import load_tool_registry
@@ -59,6 +64,9 @@ def create_app(
             key_provider = getattr(application.state, "key_provider", None)
             if key_provider is not None:
                 await key_provider.close()
+            knowledge_service = getattr(application.state, "knowledge_service", None)
+            if knowledge_service is not None:
+                await knowledge_service.close()
             qdrant_store = getattr(application.state, "qdrant", None)
             if qdrant_store is not None:
                 await qdrant_store.close()
@@ -80,12 +88,25 @@ def create_app(
     application.state.qdrant = QdrantStore(resolved_settings)
     application.state.db_engine = create_db_engine(resolved_settings)
     application.state.session_factory = create_session_factory(application.state.db_engine)
+    application.state.embedding_provider = create_embedder(resolved_settings)
+    application.state.reranker = create_reranker(resolved_settings)
+    application.state.vector_store = create_vector_store(
+        resolved_settings, application.state.qdrant
+    )
+    application.state.knowledge_service = KnowledgeService(
+        settings=resolved_settings,
+        session_factory=application.state.session_factory,
+        embedder=application.state.embedding_provider,
+        reranker=application.state.reranker,
+        vector_store=application.state.vector_store,
+    )
     application.state.runtime_background = BackgroundRuntime(
         settings=resolved_settings,
         session_factory=application.state.session_factory,
         registry=application.state.tool_registry,
         java_client=application.state.java_client,
         model_gateway=application.state.model_gateway,
+        knowledge_service=application.state.knowledge_service,
     )
 
     register_exception_handlers(application)
@@ -113,4 +134,5 @@ def create_app(
 
     application.include_router(health_router)
     application.include_router(runs_router)
+    application.include_router(knowledge_router)
     return application

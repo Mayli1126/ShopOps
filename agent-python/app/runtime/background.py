@@ -18,12 +18,14 @@ class BackgroundRuntime:
         registry: Any,
         java_client: Any,
         model_gateway: Any,
+        knowledge_service: Any = None,
     ) -> None:
         self.settings = settings
         self.session_factory = session_factory
         self.registry = registry
         self.java_client = java_client
         self.model_gateway = model_gateway
+        self.knowledge_service = knowledge_service
         self._stop = asyncio.Event()
         self._tasks: list[asyncio.Task[Any]] = []
         self._consumer: RabbitMQEventConsumerThread | None = None
@@ -40,6 +42,7 @@ class BackgroundRuntime:
                 registry=self.registry,
                 java_client=self.java_client,
                 model_gateway=self.model_gateway,
+                knowledge_service=self.knowledge_service,
             )
             self._tasks.append(asyncio.create_task(self._worker_loop(), name="shopops-agent-worker"))
         if getattr(self.settings, "agent_scheduler_enabled", True):
