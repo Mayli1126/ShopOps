@@ -12,9 +12,11 @@ from app.api.errors import register_exception_handlers
 from app.api.routes.health import router as health_router
 from app.api.routes.knowledge import router as knowledge_router
 from app.api.routes.runs import router as runs_router
+from app.mcp.server import router as mcp_router
 from app.core.config import ShopOpsSettings, get_settings
 from app.core.jwks import create_key_provider
 from app.db.session import create_db_engine, create_session_factory
+from app.intent.recognizer import create_intent_recognizer
 from app.model_gateway.factory import create_model_provider
 from app.model_gateway.gateway import ModelGateway
 from app.observability.logging import setup_logging
@@ -28,6 +30,7 @@ from app.rag.qdrant import QdrantStore
 from app.rag.reranker import create_reranker
 from app.rag.vector_store import create_vector_store
 from app.runtime.background import BackgroundRuntime
+from app.skills.resolver import create_default_skill_resolver
 from app.tools.java_client import create_java_client
 from app.tools.registry import load_tool_registry
 
@@ -100,6 +103,10 @@ def create_app(
         reranker=application.state.reranker,
         vector_store=application.state.vector_store,
     )
+    application.state.skill_resolver = create_default_skill_resolver(application.state.tool_registry)
+    application.state.intent_recognizer = create_intent_recognizer(
+        resolved_settings, embedder=application.state.embedding_provider
+    )
     application.state.runtime_background = BackgroundRuntime(
         settings=resolved_settings,
         session_factory=application.state.session_factory,
@@ -107,6 +114,8 @@ def create_app(
         java_client=application.state.java_client,
         model_gateway=application.state.model_gateway,
         knowledge_service=application.state.knowledge_service,
+        skill_resolver=application.state.skill_resolver,
+        intent_recognizer=application.state.intent_recognizer,
     )
 
     register_exception_handlers(application)
@@ -135,4 +144,5 @@ def create_app(
     application.include_router(health_router)
     application.include_router(runs_router)
     application.include_router(knowledge_router)
+    application.include_router(mcp_router)
     return application

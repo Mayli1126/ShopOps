@@ -1,9 +1,11 @@
 # ShopOps Agent Harness（agent-python）
 
-T20/T21/T22/T23 已实现：62 工具 Registry/Gateway、Java 内部委托/工具客户端、Run/Checkpoint/Wait/Cancel/Resume/SSE/Trace API、
+T20–T23 已实现：62 工具 Registry/Gateway、Java 内部委托/工具客户端、Run/Checkpoint/Wait/Cancel/Resume/SSE/Trace API、
 DB-lease Worker、Scheduler、RabbitMQ 消费、Context/Policy/Memory 基线、OpenAI-compatible Model Gateway，
 以及知识文档管理 API、BM25+Qdrant 混合检索/RRF/Rerank、T19 50 篇 GLOBAL 种子幂等导入与真实 RAG native 工具。
-六类业务工作流（T24）、多 Agent/评测（T25/T30+）仍待后续任务。
+T24 Python P0 已实现：动态 Skill 注入（7 个 manifest + 角色/域/MCP scope 收敛）、客服三路意图识别（9 类/多意图/实体/阈值分流/LLM few-shot）、
+客服 Agent 工作流（工单→意图→Skill→事实工具/RAG→草稿→CONFIRMATION/APPROVAL 等待与恢复）与 P1 MCP Server façade（JSON-RPC tools/list/tools/call）。
+其余五类业务工作流、多 Agent/评测（T25/T30+）仍待后续任务。
 
 ## 目录结构
 
@@ -16,7 +18,11 @@ app/
   db/                  引擎/会话、DeclarativeBase
   model_gateway/       Provider 契约、Fake / OpenAI-compatible Provider、格式修复 Gateway
   rag/                 知识 Service、分块/BM25/RRF/改写、Embedding/Reranker（fake/local）、Qdrant/内存向量存储、seed 导入
-  tools/               62 工具 Registry、Tool Gateway、Java 内部客户端、AGENT_NATIVE 处理器
+  skills/              SkillManifest/SkillRegistry/SkillResolver（customer_service + 6 个基础 manifest）
+  intent/              9 类客服意图：规则/向量样例/LLM few-shot 融合、实体抽取、阈值分流
+  workflows/           可注册 workflow（customer_service + general 回退）
+  mcp/                 MCP Server façade（JSON-RPC tools/list、tools/call，Streamable HTTP/SSE 响应）
+  tools/               62 工具 Registry、Tool Gateway（支持 allowed_tools/skill 收敛）、Java 内部客户端、AGENT_NATIVE 处理器
   policy/              role/schema/系统字段预检与 §7.10 失败分类
   runtime/             Run Service、状态机、事件/Checkpoint、Worker、Scheduler、Event Consumer、凭据加密
   context/ memory/     分层上下文裁剪与 agent_memories 服务
@@ -70,6 +76,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log
   `RAG_VECTOR_BACKEND=qdrant|memory`（未设置时 fake embedding 用 memory 离线确定性，local 用 qdrant）、
   `EMBEDDING_BACKEND=fake|local`（默认 fake）、`EMBEDDING_MODEL=BAAI/bge-small-zh-v1.5`、
   `RERANKER_BACKEND=fake|local`（默认 fake）、`RERANKER_MODEL=BAAI/bge-reranker-v2-m3`、`HUGGINGFACE_CACHE_DIR`。
+- T24 配置：`INTENT_HIGH_THRESHOLD=0.8`、`INTENT_MEDIUM_THRESHOLD=0.5`、`INTENT_AMBIGUITY_MARGIN=0.15`、
+  `INTENT_LLM_ENABLED=true`（校验 medium ≤ high；高置信 ROUTE、中置信 CLARIFY、低置信 HANDOFF，规则+向量融合低于高阈值或模糊时才调用 LLM）。
 - `test` 环境默认不启动后台 Worker/Scheduler/RabbitMQ 消费者，测试可手动驱动；其它环境启动并在 RabbitMQ/DB 暂不可用时降级重连。
 - 密钥字段使用 `SecretStr`，配置错误仅报告字段名与错误类型，不回显配置值。
 - `prod` 环境拒绝占位密钥、拒绝开启 `SHOPOPS_DEMO_RESET_ENABLED`，并要求 JWT 公钥文件存在。
@@ -182,6 +190,26 @@ openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-p
     离线验证可加 `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`。
   - 容器内如需运行 seed 脚本且未打包 Java 种子资源，需额外挂载 seed 文件（如 `/seed/policy-sop-seed.json`）并设 `KNOWLEDGE_SEED_FILE`；
     若使用 Qdrant 需保证容器可访问 `QDRANT_URL`，并挂载 `/data/huggingface`（models 较大）以及已有 `model_cache:/data/models` 可选保留。
+
+## T24 动态 Skill / 意图 / 客服工作流 / MCP
+
+- Skill：`app/skills/` 内置 `customer_service`（14 个工具，按 `specs/tools/*.json` 的 `required_roles` 与角色再收敛；CS 可提案退款但无 list_products，
+  APPROVER 仅只读，STORE_ADMIN/OPS 全量）及 `product_ops/inventory_ops/ads_ops/anomaly_ops/marketing_ops/ops_general`；
+  `SkillResolver.resolve(roles, domain/intent, agent_name, mcp_scope)` 返回 `injected_skills/allowed_tools/hitl_policy/prompt_refs/limits`。
+  ToolGateway `allowed_tools`/`skill_context` 不在白名单直接 `REJECTED/FORBIDDEN` 不调 Java；Worker 按 Roles∩allowed_tools 过滤模型可见工具 Schema，Checkpoint 记录注入结果。
+- 意图：`app/intent/` 三路融合——规则关键词/正则（标准问法高分）、向量样例索引（9 类种子样例，独立命名 `intent_<model>_<dim>`，Fake/本地 Embedder 可切换）、
+  LLM few-shot（仅融合低于高阈值或模糊时调用，结构化输出 `{intents:[{intent,confidence,entities}],reason}`；超时/解析失败按低置信 DEGRADED/HANDOFF）。
+  支持 primary/secondary 多意图、ticket/order/product/sku/refund/tracking/address 实体抽取、阈值配置化；用户文本视为不可信数据，不能更改系统规则。
+- 客服工作流：goal 含客服/工单/ticket 等语义时由 `WorkflowRegistry` 路由；普通 goal 保持既有 T21 通用循环。
+  流程：加载 `get_support_ticket`（无 ticket 澄清、无权限/不存在转 MANUAL）→ 最新用户消息三路意图 → `customer_service` Skill 注入写 Checkpoint/事件 →
+  按意图执行：ORDER_STATUS/LOGISTICS/PRODUCT_INFO/INVENTORY 调对应只读工具；REFUND_RETURN 查订单+`search_policy`，仅通过 `propose_refund` 建 APPROVAL 提案；
+  COMPLAINT/URGENT 查 `search_sop`/`search_policy` 引用；MODIFY_ADDRESS 仅引导/草稿说明，不直接改地址；HUMAN 调 `transfer_to_human` 转 MANUAL；
+  高置信 `draft_customer_reply`（DRAFT+citations_json）→ `send_customer_reply` 返回 WAITING_HUMAN 进入 `WAITING_CONFIRMATION`；
+  中置信仅澄清（无业务写）；低置信/无证据/冲突转人工 MANUAL；确认/审批事件通过 RabbitMQ/EventConsumer 恢复，恢复时用 `get_support_ticket`
+  验证消息 SENT 或 `get_order_detail` 验证退款状态，不重复 draft/send/propose，不伪造“已发送/已退款”；上下文按 ticket_id 隔离保存于 Checkpoint。
+- MCP façade（P1 最小可运行）：`POST /api/agent/mcp` JSON-RPC 2.0，支持 `initialize`、`ping`、`tools/list`、`tools/call`（`Accept: text/event-stream` 返回单条 SSE 事件）；
+  需用户 JWT + `X-Store-Id`，实时 Java authz 后按角色/Skill/mcp_scope 过滤工具；`tools/call` 经 Java `/api/internal/auth/delegation` 获取委托令牌后走现有
+  ToolGateway（原生或 Java 内部工具），HITL 原样返回 `WAITING_HUMAN`/`approval_id` 不绕过 Java。MCP 外部工具（Client）第二期扩展未实现。
 
 ## Qdrant 封装
 

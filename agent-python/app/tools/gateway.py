@@ -82,6 +82,8 @@ class ToolGateway:
         credential_expires_at: datetime | None = None,
         domains: Iterable[str] | None = None,
         expert_allowlist: Iterable[str] | None = None,
+        allowed_tools: Iterable[str] | None = None,
+        skill_context: Any | None = None,
         call_store: ToolCallStore | None = None,
     ) -> ToolGatewayResult:
         store = call_store or self.call_store
@@ -162,6 +164,23 @@ class ToolGateway:
                     message="tool is not registered",
                 )
             )
+
+        effective_allowed = allowed_tools
+        if effective_allowed is None and skill_context is not None:
+            if isinstance(skill_context, dict):
+                effective_allowed = skill_context.get("allowed_tools")
+            else:
+                effective_allowed = getattr(skill_context, "allowed_tools", None)
+        if effective_allowed is not None:
+            allowed_set = {str(name) for name in effective_allowed}
+            if tool.name not in allowed_set:
+                return await finalize(
+                    ToolGatewayResult(
+                        status="REJECTED",
+                        error_code=ErrorCode.FORBIDDEN.value,
+                        message="tool is not allowed by the active skill scope",
+                    )
+                )
 
         effective_policy = self.policy
         if domains is not None or expert_allowlist is not None:

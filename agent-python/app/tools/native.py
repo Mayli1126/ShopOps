@@ -166,7 +166,10 @@ class NativeToolExecutor:
                 message="no reliable knowledge evidence found",
             )
         safe_items = []
+        has_conflict = False
         for item in items:
+            if item.get("conflict"):
+                has_conflict = True
             safe_items.append(
                 {
                     "chunk_id": item.get("chunk_id"),
@@ -183,14 +186,17 @@ class NativeToolExecutor:
                     "scope_key": item.get("scope_key"),
                 }
             )
+        data = {
+            "items": safe_items,
+            "source": "RAG",
+            "query": query,
+            "doc_type": doc_type,
+            "no_answer": False,
+        }
+        if has_conflict:
+            data["conflict"] = True
         return ToolGatewayResult(
             status="OK",
-            data={
-                "items": safe_items,
-                "source": "RAG",
-                "query": query,
-                "doc_type": doc_type,
-                "no_answer": False,
-            },
+            data=data,
             message="knowledge snippets retrieved",
         )

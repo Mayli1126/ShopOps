@@ -27,10 +27,13 @@ from app.observability.context import bind_context
 from app.observability.logging import log_event
 from app.observability.redaction import redact_value
 from app.policy.policy import canonical_args_hash
+from app.intent.recognizer import IntentRecognizer, create_intent_recognizer
 from app.rag.embeddings import create_embedder
 from app.rag.knowledge_service import KnowledgeService
 from app.rag.reranker import create_reranker
 from app.rag.vector_store import create_vector_store
+from app.skills.resolver import SkillResolver, create_default_skill_resolver
+from app.workflows.registry import WorkflowRegistry, create_default_workflow_registry
 from app.runtime.credentials import TokenCipher, token_cipher_from_settings
 from app.runtime.state_machine import WAITING_STATES, is_terminal
 from app.runtime.time_utils import isoformat_utc, utc_now
@@ -66,6 +69,9 @@ class RuntimeWorker:
         native_executor: NativeToolExecutor | None = None,
         context_manager: ContextManager | None = None,
         knowledge_service: Any = None,
+        skill_resolver: SkillResolver | None = None,
+        intent_recognizer: IntentRecognizer | None = None,
+        workflow_registry: WorkflowRegistry | None = None,
         worker_id: str | None = None,
     ) -> None:
         self.settings = settings
@@ -86,6 +92,16 @@ class RuntimeWorker:
             rag_default_top_k=getattr(settings, "rag_top_k", 8),
         )
         self.context_manager = context_manager or ContextManager()
+        self.skill_resolver = skill_resolver or create_default_skill_resolver(registry)
+        if intent_recognizer is not None:
+            self.intent_recognizer = intent_recognizer
+        elif getattr(self.knowledge_service, "embedder", None) is not None:
+            self.intent_recognizer = create_intent_recognizer(
+                settings, embedder=self.knowledge_service.embedder
+            )
+        else:
+            self.intent_recognizer = create_intent_recognizer(settings, embedder=create_embedder(settings))
+        self.workflow_registry = workflow_registry or create_default_workflow_registry()
         self.worker_id = worker_id or f"worker-{new_uuid7_str()}"
 
     # ------------------------------------------------------------------ claim
@@ -359,6 +375,8 @@ class RuntimeWorker:
             state["messages"] = messages
         resume_event = state.get("resume_event")
         waiting_call = state.get("waiting_tool_call")
+        if isinstance(resume_event, dict) and resume_event:
+            state["last_resume_event"] = redact_value(resume_event)
         if isinstance(waiting_call, dict):
             call_id = str(waiting_call.get("call_id") or "")
             tool_name = str(waiting_call.get("tool_name") or "")
@@ -526,6 +544,18 @@ class RuntimeWorker:
             native_executor=self.native_executor,
             call_store=SessionToolCallStore(session),
         )
+        workflow_entry = self.workflow_registry.match(run.goal, state)
+        if workflow_entry is not None and workflow_entry.name != "general":
+            if workflow_entry.handler is not None:
+                await workflow_entry.handler(self, session, run, state, delegated_token, credential)
+                return
+            if workflow_entry.name == "customer_service":
+                from app.workflows.customer_service import CustomerServiceWorkflow
+
+                await CustomerServiceWorkflow(self).run(
+                    session, run, state, delegated_token, credential
+                )
+                return
 
         while True:
             now = utc_now()
@@ -573,6 +603,10 @@ class RuntimeWorker:
 
             roles = state.get("roles") if isinstance(state.get("roles"), list) else []
             available_tools = self.registry.filter_tools(roles)
+            state_allowed_tools = state.get("allowed_tools")
+            if state_allowed_tools is not None:
+                allowed_set = {str(name) for name in state_allowed_tools}
+                available_tools = [tool for tool in available_tools if tool.name in allowed_set]
             model_tools = self.registry.model_tool_definitions(available_tools)
             memories = MemoryService(session).list_active(store_id=run.store_id, limit=10)
             messages = self.context_manager.build_messages(
@@ -709,6 +743,7 @@ class RuntimeWorker:
                         store_id=run.store_id,
                         user_id=run.user_id,
                         credential_expires_at=credential.token_expires_at,
+                        allowed_tools=state.get("allowed_tools"),
                         call_store=SessionToolCallStore(session),
                     )
                     state["tool_call_count"] = tool_call_count + 1

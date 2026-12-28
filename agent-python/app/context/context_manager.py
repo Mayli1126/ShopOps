@@ -52,6 +52,11 @@ class ContextManager:
         unfinished_plan = state.get("plan") or []
         if isinstance(unfinished_plan, list) and unfinished_plan:
             pinned_lines.append("当前计划: " + json.dumps(unfinished_plan, ensure_ascii=False)[:1000])
+        injected_skills = state.get("injected_skills")
+        if isinstance(injected_skills, list) and injected_skills:
+            pinned_lines.append("已注入Skills: " + ", ".join(str(item) for item in injected_skills[:10]))
+        if state.get("clarification"):
+            pinned_lines.append("当前澄清问题: " + str(state["clarification"])[:500])
         memory_lines = [line for line in memories or [] if isinstance(line, str) and line.strip()]
         system_parts = [f"[prompt_version={SYSTEM_PROMPT_VERSION}]", _SYSTEM_RULES]
         if pinned_lines:

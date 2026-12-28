@@ -119,6 +119,10 @@ class ShopOpsSettings(_EnvSettings):
     rag_collection_name: str | None = None
     rag_vector_backend: Literal["memory", "qdrant"] | None = None
     huggingface_cache_dir: Path | None = None
+    intent_high_threshold: float = Field(default=0.8, ge=0.0, le=1.0)
+    intent_medium_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    intent_ambiguity_margin: float = Field(default=0.15, ge=0.0, le=1.0)
+    intent_llm_enabled: bool = True
 
     model_provider: ModelProviderName = "fake"
     model_base_url: str | None = None
@@ -204,6 +208,8 @@ class ShopOpsSettings(_EnvSettings):
 
         if self.rag_chunk_overlap >= self.rag_chunk_tokens:
             raise ValueError("rag_chunk_overlap must be smaller than rag_chunk_tokens")
+        if self.intent_medium_threshold > self.intent_high_threshold:
+            raise ValueError("intent_medium_threshold must not exceed intent_high_threshold")
 
         if self.model_provider == "openai_compatible":
             if self.model_base_url is None or not self.model_base_url.startswith(("http://", "https://")):

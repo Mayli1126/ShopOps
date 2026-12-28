@@ -31,28 +31,28 @@ def _normalize_vector(vector: list[float]) -> list[float]:
 class FakeEmbedder:
     """Deterministic hashing embedder for offline tests/CI."""
 
-    def __init__(self, model_name: str = "fake-embedding", dimension: int = 64) -> None:
+    def __init__(self, model_name: str = "fake-embedding", dimension: int = 128) -> None:
         if dimension <= 0:
             raise ValueError("dimension must be positive")
         self.model_name = model_name
         self.dimension = int(dimension)
 
-    def _features(self, text: str) -> list[str]:
+    def _features(self, text: str) -> list[tuple[str, float]]:
         normalized = normalize_text(text).lower()
         tokens = tokenize(normalized)
-        features = list(tokens)
-        # Character bigrams improve Chinese substring matching deterministically.
+        weighted: list[tuple[str, float]] = [(token, 3.0) for token in tokens]
+        # Character bigrams add deterministic substring matching at lower weight.
         compact = "".join(ch for ch in normalized if not ch.isspace())
         for index in range(max(0, len(compact) - 1)):
-            features.append(compact[index:index + 2])
-        return features
+            weighted.append((compact[index:index + 2], 0.5))
+        return weighted
 
     def _embed_one(self, text: str) -> list[float]:
         vector = [0.0] * self.dimension
-        for feature in self._features(text):
+        for feature, weight in self._features(text):
             digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
             bucket = int.from_bytes(digest, "big") % self.dimension
-            vector[bucket] += 1.0
+            vector[bucket] += weight
         return _normalize_vector(vector)
 
     async def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
@@ -143,7 +143,7 @@ def create_embedder(settings: Any) -> Embedder:
     backend = str(getattr(settings, "embedding_backend", "fake")).strip().lower()
     model_name = str(getattr(settings, "embedding_model", "BAAI/bge-small-zh-v1.5"))
     if backend == "fake":
-        return FakeEmbedder(model_name=model_name, dimension=64)
+        return FakeEmbedder(model_name=model_name, dimension=128)
     if backend == "local":
         cache_dir = getattr(settings, "huggingface_cache_dir", None)
         return LocalSentenceTransformerEmbedder(model_name=model_name, cache_dir=cache_dir)
