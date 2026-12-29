@@ -646,6 +646,26 @@ class ProductWorkflow(BusinessWorkflow):
                 product_id = str(candidate)
             elif is_uuid_text(event_payload.get("biz_id")):
                 product_id = str(event_payload["biz_id"])
+        if kind == "draft" and not product_id:
+            # CREATE_PRODUCT_DRAFT 的审批 biz_id 不是商品 ID；按 spu_code 回查刚创建的商品。
+            spu_code = str(args.get("spu_code") or "").strip()
+            if spu_code:
+                lookup = await self._invoke_tool(
+                    session, run, state,
+                    logical_id=f"lookup_draft:{spu_code}:{pending.get('approval_id') or pending.get('action_type') or 'draft'}",
+                    tool_name="list_products",
+                    args={"keyword": spu_code, "page": 1, "page_size": 10},
+                )
+                if lookup.status == "OK" and isinstance(lookup.data, dict):
+                    items = extract_list(lookup.data, ("items", "products", "list", "records"))
+                    matched_ids = [
+                        str(pick(item, "id", "product_id", default=""))
+                        for item in items
+                        if isinstance(item, dict)
+                        and str(pick(item, "spu_code", "spuCode", default="")) == spu_code
+                    ]
+                    if len(matched_ids) == 1 and is_uuid_text(matched_ids[0]):
+                        product_id = matched_ids[0]
         if not product_id or not is_uuid_text(product_id):
             self._record_verification(
                 state, f"{self.workflow_name}_resume_verified", False,

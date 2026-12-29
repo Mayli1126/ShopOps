@@ -276,6 +276,16 @@ openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-p
   与完整 RAG/工具/审批指标聚合仍待 T30 后续；运行中 Java 容器需包含最新 `/api/internal/eval/**` 路由，且 EVAL 店 Agent 运行
   需要可用的非平台管理员评测成员凭据（当前骨架复用调用者 JWT，平台管理员在真实 Java EVAL 店会被 StoreAuthzService 拒绝）。
 
+## 真实全闭环 smoke（商品 / 广告 / 库存 / 客服）
+
+- 脚本：`scripts/live_closed_loop_smoke.py`（宿主 venv 运行，依赖本地 Java/Agent 容器与真实模型/RAG，不使用 Fake/Mock）。
+  默认跑四条链路：商品草稿 CONFIRMATION→发布 APPROVAL→ONLINE；广告表现/低ROAS/异常证据→暂停/预算 APPROVAL→恢复 CONFIRMATION；
+  库存低库存/趋势/预测→采购单/库存调整 APPROVAL→回读验证；客服真实 LLM 意图→RAG citation→草稿→发送 CONFIRMATION→SENT，
+  并校验 Java 查单/物流/商品/库存工具、无答案检索与越权拒绝。
+- 脚本自动注册唯一临时管理员/APPROVER/买家/店铺，从 `.env`/环境变量读取模型配置但绝不打印 API Key；结束时删除临时业务/Agent
+  数据（含 outbox/audit/processed_events 关联）并校验清理结果；只读快照 DEMO 店铺数据并在报告中确认未变。支持 `--only product|ads|inventory|customer`，
+  `--keep` 仅用于调试。运行示例：`.venv/Scripts/python.exe scripts/live_closed_loop_smoke.py`。
+
 ## Qdrant 封装
 
 `app/rag/qdrant.py` 提供健康检查、collection 创建与 T23 向量追加/检索/按 document 删除适配；

@@ -442,7 +442,10 @@ class AdsWorkflow(BusinessWorkflow):
             await self._finish_tool_failure(session, run, state, result=result, what="广告异常解释")
             return
         data = result.data
-        evidence_keys = ("evidence", "metrics", "reasons", "causes", "explanation", "summary", "finding")
+        evidence_keys = (
+            "evidence", "metrics", "metrics_summary", "findings", "finding_count", "finding",
+            "reasons", "causes", "explanation", "summary",
+        )
         evidence = {key: recursive_get(data, (key,)) for key in evidence_keys if recursive_get(data, (key,)) is not None}
         if not evidence and not data:
             content = "广告异常解释接口未返回足够证据，无法给出结论（不编造原因）。"
@@ -454,7 +457,7 @@ class AdsWorkflow(BusinessWorkflow):
                 [
                     ("活动", campaign_id or finding_id),
                     ("状态", status),
-                    ("指标", recursive_get(data, ("metrics",))),
+                    ("指标", recursive_get(data, ("metrics", "metrics_summary"))),
                     ("证据/原因", evidence),
                 ]
             )

@@ -1086,6 +1086,109 @@ async def test_product_workflow_create_draft_with_category_uuid_and_model_needs_
 
 
 @pytest.mark.asyncio
+async def test_product_draft_resume_looks_up_created_product_by_spu_code(
+    runtime_settings, db_session_factory
+) -> None:
+    spu = "SPU-RESUME-LOOKUP-1"
+    seen_list_keyword: list[str] = []
+
+    def responder(**kwargs):
+        name = kwargs["tool_name"]
+        if name == "create_product_draft":
+            return ToolInvokeResult(status="WAITING_HUMAN", approval_id=APPROVAL_PRODUCT)
+        if name == "list_products":
+            seen_list_keyword.append(str(kwargs["args"].get("keyword")))
+            return ToolInvokeResult(
+                status="OK",
+                data={
+                    "items": [
+                        {"id": PRODUCT_ID, "product_id": PRODUCT_ID, "spu_code": spu, "title": "回查商品"}
+                    ],
+                    "total": 1,
+                },
+            )
+        if name == "get_product":
+            assert kwargs["args"]["product_id"] == PRODUCT_ID
+            return ToolInvokeResult(
+                status="OK",
+                data={"id": PRODUCT_ID, "status": "DRAFT", "current_version_no": 1, "skus": [{"id": SKU_ID}]},
+            )
+        return None
+
+    java = _java(responder)
+    payload = {
+        "spu_code": spu,
+        "category_id": CATEGORY_ID,
+        "title": "回查商品",
+        "skus": [{"sku_code": f"{spu}-S1", "price_cents": 1999, "cost_cents": 800}],
+    }
+    run_id = await _create_run(
+        runtime_settings, db_session_factory, java,
+        "商品工作流：创建商品草稿 " + json.dumps(payload, ensure_ascii=False),
+    )
+    worker = _worker(runtime_settings, db_session_factory, java)
+    assert await worker.run_once() == run_id
+    state = _state(db_session_factory, run_id)
+    assert state["_run_status"] == "WAITING_CONFIRMATION"
+    assert state["product_workflow"]["pending_action"]["args"]["spu_code"] == spu
+
+    # approval.executed payload intentionally has no product_id/biz_id for draft creation.
+    await _resume(
+        db_session_factory,
+        worker,
+        _envelope("approval.executed", APPROVAL_PRODUCT, {"action_type": "CREATE_PRODUCT_DRAFT"}),
+        run_id,
+    )
+    state = _state(db_session_factory, run_id)
+    assert state["_run_status"] == "SUCCEEDED"
+    assert state["result_summary"]["outcome"] == "DRAFT_VERIFIED"
+    assert state["result_summary"]["verification"]["verified"] is True
+    assert state["result_summary"]["verification"]["product_id"] == PRODUCT_ID
+    assert seen_list_keyword == [spu]
+    assert _tool_names(java) == ["create_product_draft", "list_products", "get_product"]
+
+
+@pytest.mark.asyncio
+async def test_ads_workflow_anomaly_explain_cites_metrics_summary_and_findings(
+    runtime_settings, db_session_factory
+) -> None:
+    finding_id = "abababab-1111-7111-8111-abababababab"
+
+    def responder(**kwargs):
+        if kwargs["tool_name"] == "explain_ad_anomaly":
+            return ToolInvokeResult(
+                status="OK",
+                data={
+                    "campaign_id": CAMPAIGN_ID,
+                    "campaign": {"id": CAMPAIGN_ID, "status": "ACTIVE", "budget_cents": 10000},
+                    "metrics_summary": {"spend_cents": 20000, "revenue_cents": 1000, "roas": 0.05},
+                    "findings": [
+                        {"id": finding_id, "anomaly_type": "HIGH_SPEND_NO_CONVERSION", "severity": "HIGH"}
+                    ],
+                    "finding_count": 1,
+                },
+            )
+        return None
+
+    java = _java(responder)
+    run_id = await _create_run(
+        runtime_settings, db_session_factory, java,
+        f"广告工作流：解释广告异常，广告活动 {CAMPAIGN_ID}",
+    )
+    worker = _worker(runtime_settings, db_session_factory, java)
+    assert await worker.run_once() == run_id
+    state = _state(db_session_factory, run_id)
+    assert state["_run_status"] == "SUCCEEDED"
+    summary = state["result_summary"]
+    assert summary["outcome"] == "AD_ANOMALY_EXPLAINED"
+    assert "metrics_summary" in summary["content"] and "0.05" in summary["content"]
+    assert summary["citations"]
+    evidence = summary["citations"][0]["data"]
+    assert evidence["metrics_summary"]["spend_cents"] == 20000
+    assert evidence["findings"][0]["id"] == finding_id
+
+
+@pytest.mark.asyncio
 async def test_product_list_with_category_uuid_does_not_call_get_product(
     runtime_settings, db_session_factory
 ) -> None:
