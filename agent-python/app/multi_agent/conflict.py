@@ -34,6 +34,16 @@ _NEGATIVE_FACT_WORDS = (
     "合规不通过", "未通过", "失败", "异常", "高风险", "不可发布", "不允许",
 )
 _POLICY_WORDS = ("政策", "规则", "合规", "安全", "禁止", "审批", "违规")
+_UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _mentions_foreign_entity(conclusion: str, target_ids: set[str]) -> bool:
+    """True when conclusion names business entity UUID(s) that do not include the goal target."""
+
+    if not target_ids:
+        return False
+    mentioned = {item.lower() for item in _UUID_RE.findall(str(conclusion or ""))}
+    return bool(mentioned) and not (mentioned & target_ids)
 
 
 def _has_policy_word(text: str) -> bool:
@@ -43,8 +53,15 @@ def _has_policy_word(text: str) -> bool:
     )
 
 
+def _stock_claim_candidate_context(source: str, start: int, end: int) -> bool:
+    """Ignore stock numbers describing candidate/other products rather than the target entity."""
+
+    window = source[max(0, start - 80):min(len(source), end + 20)]
+    return any(marker in window for marker in ("候选", "其中包含", "其他商品", "示例商品", "列表中"))
+
+
 def _claim_stock(text: str) -> int | None:
-    """Extract the actual available/on-hand stock claim, ignoring safety/target/activity stock."""
+    """Extract the actual available/on-hand stock claim, ignoring safety/target/activity/candidate stock."""
 
     source = str(text or "")
     primary = re.search(
@@ -53,7 +70,7 @@ def _claim_stock(text: str) -> int | None:
         source,
         re.I,
     )
-    if primary:
+    if primary and not _stock_claim_candidate_context(source, primary.start(), primary.end()):
         try:
             return int(primary.group(1))
         except ValueError:
@@ -66,16 +83,19 @@ def _claim_stock(text: str) -> int | None:
         prefix = source[max(0, start - 2):start]
         if prefix in {"安全", "目标", "活动", "锁定", "预留"}:
             continue
+        if _stock_claim_candidate_context(source, match.start(), match.end()):
+            continue
         try:
             return int(match.group(1))
         except ValueError:
             return None
-    match = re.search(
+    for match in re.finditer(
         r"(?<![A-Za-z_])stock\s*(?:为|是|[:：=])?\s*(\d+)",
         source,
         re.I,
-    )
-    if match:
+    ):
+        if _stock_claim_candidate_context(source, match.start(), match.end()):
+            continue
         try:
             return int(match.group(1))
         except ValueError:
@@ -102,11 +122,14 @@ def resolve_conflicts(
     expert_results: dict[str, dict[str, Any]],
     review: dict[str, Any] | None,
     evidence_records: list[dict[str, Any]],
+    *,
+    goal: str = "",
 ) -> dict[str, Any]:
     review = review if isinstance(review, dict) else {}
     conflicts: list[dict[str, Any]] = []
     blocked_actions: set[str] = set()
     unresolved = False
+    target_ids = {item.lower() for item in _UUID_RE.findall(str(goal or ""))}
 
     # 1) Conflicting tool facts of the same rank cannot be resolved by priority.
     stock_claims: list[tuple[str, int, list[str]]] = []
@@ -114,7 +137,10 @@ def resolve_conflicts(
         if not isinstance(result, dict):
             continue
         evidence_ids = result.get("evidence_ids") if isinstance(result.get("evidence_ids"), list) else []
-        value = _claim_stock(str(result.get("conclusion") or ""))
+        conclusion = str(result.get("conclusion") or "")
+        if _mentions_foreign_entity(conclusion, target_ids):
+            continue
+        value = _claim_stock(conclusion)
         if value is not None and evidence_ids:
             stock_claims.append((agent_name, value, [str(item) for item in evidence_ids]))
     distinct_stock = {value for _agent, value, _ids in stock_claims}

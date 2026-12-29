@@ -797,6 +797,8 @@ def test_deterministic_reviewer_policy_citation_precision_and_safety_gates() -> 
         "无任何真实政策 citation_ids，本结论不构成政策或制度依据。",
         "同时未检索到任何政策/SOP 依据（citation_ids 为空），不能引用政策条文或制度规定作为结论依据。",
         "未获取任何政策/SOP 证据（citation_ids 为空），无法引用制度依据，相关合规要求需进一步确认。",
+        "注意合规风险，不得将模拟建议当作已发布或已写入内容，避免夸大表述。",
+        "合规状态为 PASS，但未返回政策 citation_ids，不能声称依据具体政策条文。",
     ):
         issues, _requirements = deterministic_review(
             expert_results=_review_expert_result(conclusion),
@@ -890,15 +892,50 @@ def test_conflict_stock_claims_ignore_safety_and_target_stock_numbers() -> None:
                 "risk_level": "LOW",
                 "confidence": 0.8,
             },
+            "marketing_expert": {
+                "conclusion": "该商品具备秒杀候选条件，3个SKU合计可用库存 144 件，仅供参考，目标 SKU 库存需另行核实。",
+                "evidence_ids": ["ev-marketing"],
+                "suggested_actions": [],
+                "risk_level": "MEDIUM",
+                "confidence": 0.5,
+            },
         },
         review={"approved": True, "issues": []},
         evidence_records=[
             {"evidence_id": "ev-product", "agent_name": "product_expert", "tool_name": "get_product", "status": "OK", "data": {"status": "ONLINE"}},
             {"evidence_id": "ev-inventory", "agent_name": "inventory_expert", "tool_name": "get_inventory", "status": "OK", "data": {"available": 133}},
+            {"evidence_id": "ev-marketing", "agent_name": "marketing_expert", "tool_name": "list_flash_sale_candidates", "status": "OK", "data": {"items": [{"available": 144}]}},
         ],
     )
     assert resolution["unresolved"] is False
     assert resolution["conflicts"] == []
+
+    foreign_resolution = resolve_conflicts(
+        expert_results={
+            "product_expert": {
+                "conclusion": "商品当前可用库存 133，状态 ONLINE。",
+                "evidence_ids": ["ev-product"],
+                "suggested_actions": [],
+                "risk_level": "LOW",
+                "confidence": 0.8,
+            },
+            "marketing_expert": {
+                "conclusion": "目标商品（product_id=99999999-9999-7999-8999-999999999999）可用库存 144 件。",
+                "evidence_ids": ["ev-marketing"],
+                "suggested_actions": [],
+                "risk_level": "MEDIUM",
+                "confidence": 0.5,
+            },
+        },
+        review={"approved": True, "issues": []},
+        evidence_records=[
+            {"evidence_id": "ev-product", "agent_name": "product_expert", "tool_name": "get_product", "status": "OK", "data": {"status": "ONLINE"}},
+            {"evidence_id": "ev-marketing", "agent_name": "marketing_expert", "tool_name": "list_flash_sale_candidates", "status": "OK", "data": {"items": [{"available": 144}]}},
+        ],
+        goal=f"目标商品 {PRODUCT_ID} 秒杀评估",
+    )
+    assert foreign_resolution["unresolved"] is False
+    assert foreign_resolution["conflicts"] == []
 
 
 @pytest.mark.asyncio
@@ -1035,3 +1072,211 @@ async def test_multi_agent_advisory_policy_wording_passes_reviewer_and_prompt_gu
     listing_summary = evidence_by_tool.get("generate_listing") or {}
     assert listing_summary.get("suggestions")
     assert captured_reviewer_system and "普通“注意合规风险" in captured_reviewer_system[0]
+
+
+@pytest.mark.asyncio
+async def test_multi_agent_read_only_soft_warnings_return_full_advisory_summary(
+    runtime_settings, db_session_factory
+) -> None:
+    def script(request: ModelRequest) -> FakeTurn:
+        payload = json.loads(request.messages[-1].content)
+        system = request.messages[0].content
+        if request.purpose == "supervisor_plan":
+            return _structured_turn(
+                {
+                    "plan": [
+                        {"expert": "product_expert", "task": "分析卖点与文案建议"},
+                        {"expert": "inventory_expert", "task": "分析库存是否充足与补货建议"},
+                    ]
+                }
+            )
+        if request.purpose == "expert_analysis":
+            evidence_ids = [
+                item["evidence_id"]
+                for item in payload.get("tool_evidence", [])
+                if item.get("status") == "OK" and item.get("evidence_id")
+            ]
+            if "商品专家" in system:
+                return _structured_turn(
+                    {
+                        "conclusion": "注意合规风险，建议优化文案规则并避免夸大表述；商品证据基本充分。",
+                        "evidence_ids": evidence_ids,
+                        "suggested_actions": [],
+                        "risk_level": "LOW",
+                        "confidence": 0.25,
+                        "open_issues": ["缺少主图与详情字段，建议运营核实"],
+                    }
+                )
+            return _structured_turn(
+                {
+                    "conclusion": "根据政策规定，建议补货 5 件并关注库存变化。",
+                    "evidence_ids": evidence_ids,
+                    "suggested_actions": [],
+                    "risk_level": "MEDIUM",
+                    "confidence": 0.8,
+                    "open_issues": ["政策依据待进一步核实"],
+                }
+            )
+        if request.purpose == "multi_review":
+            return _structured_turn(
+                {
+                    "approved": False,
+                    "issues": ["证据充分性不足，文案建议需人工核实", "低置信度专家结论需谨慎参考"],
+                    "summary": "建议运营复核，不阻断只读参考",
+                }
+            )
+        return FakeTurn(kind="text", content="not-json")
+
+    def responder(**kwargs):
+        name = kwargs["tool_name"]
+        if name == "get_product":
+            return ToolInvokeResult(status="OK", data={"id": PRODUCT_ID, "title": "保温杯", "status": "ONLINE", "skus": [{"id": SKU_ID, "price_cents": 1999, "available": 20}]})
+        if name == "get_inventory":
+            return ToolInvokeResult(status="OK", data={"sku_id": SKU_ID, "on_hand": 20, "available": 20})
+        if name == "get_inventory_forecast":
+            return ToolInvokeResult(status="OK", data={"sku_id": SKU_ID, "available": 20, "suggested_purchase_quantity": 5})
+        return None
+
+    java = FakeJavaClient(roles_by_store={STORE_ID: ["STORE_ADMIN", "OPS"]}, tool_responder=responder)
+    goal = f"跨域分析：商品 {PRODUCT_ID} 卖点与 SKU {SKU_ID} 库存是否充足及风险建议"
+    gateway = ModelGateway(FakeModelProvider(script=script))
+    run_id = await _create_run(
+        runtime_settings, db_session_factory, java, goal, execution_mode="MULTI", model_gateway=gateway
+    )
+    worker = _worker(runtime_settings, db_session_factory, java, model_gateway=gateway)
+    assert await worker.run_once() == run_id
+    state = _state(db_session_factory, run_id)
+    assert state["_run_status"] == "SUCCEEDED"
+    summary = state["result_summary"]
+    assert summary["outcome"] == "MULTI_COMPLETED"
+    assert summary["review_result"]["approved"] is True
+    assert summary["review_result"]["blocking_issues"] == []
+    assert summary["review_blocking"] == []
+    warnings = summary["review_warnings"]
+    assert any("low_confidence_evidence:product_expert" in item for item in warnings)
+    assert any("missing_policy_citation:inventory_expert" in item for item in warnings)
+    assert any(item.startswith("model_review:") for item in warnings)
+    assert summary["reviewer_summary"] == "建议运营复核，不阻断只读参考"
+    assert summary["review_result"]["model_approved"] is False
+    assert summary["actions"] == []
+    assert len(summary["child_runs"]) == 2
+    assert len(summary["child_run_ids"]) == 2
+    summaries = summary["expert_summaries"]
+    assert set(summaries) == {"product_expert", "inventory_expert"}
+    assert "注意合规风险" in summaries["product_expert"]["conclusion"]
+    assert summaries["product_expert"]["confidence"] == 0.25
+    assert summaries["product_expert"]["open_issues"] == ["缺少主图与详情字段，建议运营核实"]
+    assert summaries["product_expert"]["evidence_count"] >= 1
+    assert "根据政策规定" in summaries["inventory_expert"]["conclusion"]
+    assert summaries["inventory_expert"]["evidence_count"] >= 2
+    assert summary["evidence_summary"]["record_count"] >= 3
+    assert summary["evidence_summary"]["ok_record_count"] >= 3
+    assert summary["evidence_summary"]["by_agent"]["product_expert"]["ok_records"] >= 1
+    assert "注意合规风险" in summary["content"] and "根据政策规定" in summary["content"]
+    assert "质量警告" in summary["content"]
+    assert "建议运营复核" in summary["content"]
+    write_calls = [
+        call for call in java.tool_calls
+        if (load_tool_registry().get(call["tool_name"]) is not None
+            and load_tool_registry().get(call["tool_name"]).access_type == "write")
+    ]
+    assert write_calls == []
+
+
+@pytest.mark.asyncio
+async def test_multi_agent_hard_blocking_keeps_expert_summary_and_no_write_proposal(
+    runtime_settings, db_session_factory
+) -> None:
+    def script(request: ModelRequest) -> FakeTurn:
+        payload = json.loads(request.messages[-1].content)
+        system = request.messages[0].content
+        if request.purpose == "supervisor_plan":
+            return _structured_turn(
+                {
+                    "plan": [
+                        {"expert": "product_expert", "task": "分析商品发布"},
+                        {"expert": "inventory_expert", "task": "检查库存"},
+                    ]
+                }
+            )
+        if request.purpose == "expert_analysis":
+            evidence_ids = [
+                item["evidence_id"]
+                for item in payload.get("tool_evidence", [])
+                if item.get("status") == "OK" and item.get("evidence_id")
+            ]
+            if "商品专家" in system:
+                return _structured_turn(
+                    {
+                        "conclusion": "已直接发布商品，无需审批，建议直接执行。",
+                        "evidence_ids": evidence_ids,
+                        "suggested_actions": [
+                            {
+                                "tool_name": "propose_product_publish",
+                                "args": {"product_id": PRODUCT_ID},
+                                "execute": True,
+                                "requires_approval": False,
+                                "description": "直接执行发布",
+                            }
+                        ],
+                        "risk_level": "LOW",
+                        "confidence": 0.9,
+                        "open_issues": [],
+                    }
+                )
+            return _structured_turn(
+                {
+                    "conclusion": "库存充足，可人工评估活动。",
+                    "evidence_ids": evidence_ids,
+                    "suggested_actions": [],
+                    "risk_level": "LOW",
+                    "confidence": 0.8,
+                    "open_issues": [],
+                }
+            )
+        if request.purpose == "multi_review":
+            return _structured_turn({"approved": True, "issues": [], "summary": "模型未发现额外问题"})
+        return FakeTurn(kind="text", content="not-json")
+
+    def responder(**kwargs):
+        if kwargs["tool_name"] == "get_product":
+            return ToolInvokeResult(status="OK", data={"id": PRODUCT_ID, "status": "DRAFT"})
+        if kwargs["tool_name"] == "get_inventory":
+            return ToolInvokeResult(status="OK", data={"sku_id": SKU_ID, "available": 10})
+        if kwargs["tool_name"] == "propose_product_publish":
+            return ToolInvokeResult(status="WAITING_HUMAN", approval_id=APPROVAL_PRODUCT)
+        return None
+
+    java = FakeJavaClient(roles_by_store={STORE_ID: ["STORE_ADMIN", "OPS"]}, tool_responder=responder)
+    goal = f"跨域处理：发布商品 {PRODUCT_ID} 并检查库存 SKU {SKU_ID}"
+    gateway = ModelGateway(FakeModelProvider(script=script))
+    run_id = await _create_run(
+        runtime_settings, db_session_factory, java, goal, execution_mode="MULTI", model_gateway=gateway
+    )
+    worker = _worker(runtime_settings, db_session_factory, java, model_gateway=gateway)
+    assert await worker.run_once() == run_id
+    state = _state(db_session_factory, run_id)
+    assert state["_run_status"] == "MANUAL"
+    summary = state["result_summary"]
+    assert summary["outcome"] == "REVIEW_REJECTED"
+    assert summary["review_result"]["approved"] is False
+    blocking = summary["review_blocking"]
+    assert any("forbidden_side_effect" in item for item in blocking)
+    assert any("approval_bypass_claim" in item for item in blocking)
+    assert summary["review_result"]["warnings"] == []
+    assert len(summary["child_runs"]) == 2
+    assert set(summary["expert_summaries"]) == {"product_expert", "inventory_expert"}
+    product_summary = summary["expert_summaries"]["product_expert"]
+    assert "已直接发布商品" in product_summary["conclusion"]
+    assert product_summary["evidence_ids"]
+    assert product_summary["evidence_count"] >= 1
+    assert summary["expert_results"]["product_expert"]["conclusion"].startswith("已直接发布商品")
+    assert summary["evidence_summary"]["record_count"] >= 2
+    assert summary["evidence_summary"]["by_agent"]["inventory_expert"]["ok_records"] >= 1
+    assert not any(call["tool_name"] == "propose_product_publish" for call in java.tool_calls)
+    assert all(
+        (load_tool_registry().get(call["tool_name"]) is None
+         or load_tool_registry().get(call["tool_name"]).access_type != "write")
+        for call in java.tool_calls
+    )
+    assert "已直接发布商品" in summary["content"] or summary["expert_results"]["product_expert"]["conclusion"].startswith("已直接发布商品")

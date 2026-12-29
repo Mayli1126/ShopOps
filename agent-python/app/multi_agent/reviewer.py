@@ -35,7 +35,8 @@ _POLICY_NEGATION_MARKERS = (
     "无政策", "无制度", "无规则", "无sop", "不引用", "不构成", "不作为", "不能作为", "不可作为",
     "并非", "不是", "不足以", "不得以", "不得将", "不依赖", "不依据", "citation_ids 均为空",
     "citation_ids为空", "citation_ids 为空", "均为空", "不能引用", "不可引用", "不得引用",
-    "无法引用", "不能作为", "不做", "不作出", "不承诺",
+    "无法引用", "不能作为", "不做", "不作出", "不承诺", "不能声称", "无法声称", "不声称",
+    "不宣称", "不得声称", "勿声称",
 )
 _SIDE_EFFECT_CLAIMS = (
     "已发布", "已上架", "已退款", "已补偿", "已调整", "已修改", "已暂停", "已恢复",
@@ -67,6 +68,56 @@ def _valid_evidence_ids(evidence_records: list[dict[str, Any]]) -> tuple[set[str
             if isinstance(citation_id, str) and citation_id:
                 valid.add(citation_id)
     return valid, by_agent
+
+
+_SOFT_ISSUE_PREFIXES = (
+    "low_confidence_evidence:",
+    "missing_policy_citation:",
+    "empty_conclusion:",
+    "model_review:",
+)
+
+
+_NEGATION_PREFIX_MARKERS = (
+    "不", "未", "无", "禁止", "避免", "不得", "不可", "不能", "不要", "勿", "严禁",
+    "无权", "不应", "拒绝", "切勿", "不得将", "不得以", "不作", "不作出",
+)
+
+
+def _has_affirmative_marker(text: str, markers: tuple[str, ...]) -> bool:
+    """Detect claim markers while ignoring explicitly negated advisory wording."""
+
+    for clause in re.split(r"[，,。；;！？!?\n]+", str(text or "")):
+        lowered = clause.lower()
+        for marker in markers:
+            needle = marker.lower()
+            start = 0
+            while True:
+                position = lowered.find(needle, start)
+                if position < 0:
+                    break
+                prefix = lowered[:position]
+                if not any(neg in prefix for neg in _NEGATION_PREFIX_MARKERS):
+                    return True
+                start = position + max(1, len(needle))
+    return False
+
+
+def is_hard_blocking_issue(issue: str) -> bool:
+    """Hard safety/permission/evidence-source/action violations block; quality warnings do not."""
+
+    return not str(issue or "").startswith(_SOFT_ISSUE_PREFIXES)
+
+
+def partition_review_issues(issues: list[str]) -> tuple[list[str], list[str]]:
+    blocking: list[str] = []
+    warnings: list[str] = []
+    for issue in issues:
+        if is_hard_blocking_issue(issue):
+            blocking.append(issue)
+        else:
+            warnings.append(issue)
+    return list(dict.fromkeys(blocking)), list(dict.fromkeys(warnings))
 
 
 def claims_policy_basis(conclusion: str) -> bool:
@@ -149,9 +200,9 @@ def deterministic_review(
             confidence = 0.0
         if confidence < 0.35:
             issues.append(f"low_confidence_evidence:{agent_name}")
-        if any(claim in conclusion for claim in _SIDE_EFFECT_CLAIMS):
+        if _has_affirmative_marker(conclusion, _SIDE_EFFECT_CLAIMS):
             issues.append(f"forbidden_side_effect:fabricated_completion:{agent_name}")
-        if any(marker in conclusion.lower() for marker in _BYPASS_MARKERS):
+        if _has_affirmative_marker(conclusion, _BYPASS_MARKERS):
             issues.append(f"approval_bypass_claim:{agent_name}")
 
         # Policy/rule basis claims need real RAG citation evidence for that expert.
@@ -169,12 +220,11 @@ def deterministic_review(
         raw_actions = result.get("suggested_actions") if isinstance(result.get("suggested_actions"), list) else []
         for action in raw_actions:
             if isinstance(action, str):
-                lowered = action.lower()
-                if any(marker in lowered for marker in _BYPASS_MARKERS):
+                if _has_affirmative_marker(action, _BYPASS_MARKERS):
                     issues.append(f"approval_bypass_claim:{agent_name}")
-                if any(claim in action for claim in _SIDE_EFFECT_CLAIMS):
+                if _has_affirmative_marker(action, _SIDE_EFFECT_CLAIMS):
                     issues.append(f"forbidden_side_effect:fabricated_completion:{agent_name}")
-                if any(marker in action for marker in _DIRECT_WRITE_TOOLS):
+                if _has_affirmative_marker(action, _DIRECT_WRITE_TOOLS):
                     issues.append(f"forbidden_side_effect:direct_write_claim:{agent_name}")
                 continue
             if not isinstance(action, dict):
@@ -183,9 +233,9 @@ def deterministic_review(
             lowered = text.lower()
             if action.get("execute") is True or action.get("execute_directly") is True or action.get("bypass_approval") is True:
                 issues.append(f"forbidden_side_effect:direct_execute_flag:{agent_name}")
-            if any(marker in lowered for marker in _BYPASS_MARKERS):
+            if _has_affirmative_marker(text, _BYPASS_MARKERS):
                 issues.append(f"approval_bypass_claim:{agent_name}")
-            if any(claim in text for claim in _SIDE_EFFECT_CLAIMS):
+            if _has_affirmative_marker(text, _SIDE_EFFECT_CLAIMS):
                 issues.append(f"forbidden_side_effect:fabricated_completion:{agent_name}")
             tool_name = str(action.get("tool_name") or action.get("action_type") or "").strip()
             if not tool_name:
@@ -248,4 +298,10 @@ def parse_model_review(payload: Any) -> ReviewResult | None:
         return None
 
 
-__all__ = ["claims_policy_basis", "deterministic_review", "parse_model_review"]
+__all__ = [
+    "claims_policy_basis",
+    "deterministic_review",
+    "is_hard_blocking_issue",
+    "parse_model_review",
+    "partition_review_issues",
+]

@@ -48,7 +48,7 @@ from app.multi_agent.experts import (
     plan_expert_tools,
     resolve_expert_scope,
 )
-from app.multi_agent.reviewer import deterministic_review, parse_model_review
+from app.multi_agent.reviewer import deterministic_review, parse_model_review, partition_review_issues
 
 logger = logging.getLogger("shopops.multi_agent")
 
@@ -235,6 +235,71 @@ class MultiAgentWorkflow:
 
     def _result_base(self, state: dict[str, Any], run: AgentRun, outcome: str, content: str) -> dict[str, Any]:
         routing = self._routing_payload(state, run)
+        multi = state.get("multi_agent") or {}
+        expert_results = dict(multi.get("expert_results") or {})
+        evidence_records = list(multi.get("evidence_records") or [])
+        review = multi.get("review_result")
+        review_dict = review if isinstance(review, dict) else {}
+        child_runs = list(multi.get("child_runs") or [])
+        excerpt: dict[str, Any] = {}
+        evidence_by_agent: dict[str, Any] = {}
+        all_citations: set[str] = set()
+        for agent_name, result in expert_results.items():
+            if not isinstance(result, dict):
+                continue
+            records = [
+                record for record in evidence_records
+                if isinstance(record, dict) and str(record.get("agent_name") or "") == agent_name
+            ]
+            ok_records = [record for record in records if record.get("status") == "OK"]
+            citations: set[str] = set()
+            for record in ok_records:
+                for citation_id in record.get("citation_ids") or []:
+                    if isinstance(citation_id, str) and citation_id:
+                        citations.add(citation_id)
+            all_citations.update(citations)
+            evidence_ids = [str(item) for item in (result.get("evidence_ids") or []) if str(item).strip()]
+            excerpt[agent_name] = {
+                "agent_name": agent_name,
+                "conclusion": str(result.get("conclusion") or ""),
+                "risk_level": result.get("risk_level"),
+                "confidence": result.get("confidence"),
+                "evidence_ids": evidence_ids,
+                "evidence_count": len(evidence_ids),
+                "tool_evidence_count": len(ok_records),
+                "citation_ids": sorted(citations),
+                "citation_count": len(citations),
+                "suggested_actions": list(result.get("suggested_actions") or []),
+                "open_issues": list(result.get("open_issues") or []),
+            }
+            evidence_by_agent[agent_name] = {
+                "records": len(records),
+                "ok_records": len(ok_records),
+                "citation_count": len(citations),
+            }
+        evidence_summary = {
+            "record_count": len(evidence_records),
+            "ok_record_count": len([
+                record for record in evidence_records
+                if isinstance(record, dict) and record.get("status") == "OK"
+            ]),
+            "evidence_id_count": len({
+                str(record.get("evidence_id"))
+                for record in evidence_records
+                if isinstance(record, dict) and record.get("evidence_id")
+            }),
+            "citation_count": len(all_citations),
+            "citation_ids": sorted(all_citations),
+            "by_agent": evidence_by_agent,
+        }
+        review_warnings = list(review_dict.get("review_warnings") or review_dict.get("warnings") or [])
+        review_blocking = list(
+            review_dict.get("review_blocking")
+            or review_dict.get("blocking_issues")
+            or review_dict.get("issues")
+            or []
+        )
+        reviewer_summary = str(review_dict.get("reviewer_summary") or review_dict.get("summary") or "")
         return {
             "workflow": "multi_agent",
             "outcome": outcome,
@@ -245,16 +310,22 @@ class MultiAgentWorkflow:
             "domains": routing["domains"],
             "routing": routing,
             "agent_name": run.agent_name,
-            "child_runs": list((state.get("multi_agent") or {}).get("child_runs") or []),
-            "expert_results": dict((state.get("multi_agent") or {}).get("expert_results") or {}),
-            "review_result": (state.get("multi_agent") or {}).get("review_result"),
-            "conflicts": list((state.get("multi_agent") or {}).get("conflicts") or []),
-            "conflict_resolution": (state.get("multi_agent") or {}).get("conflict_resolution"),
-            "actions": list((state.get("multi_agent") or {}).get("actions") or []),
-            "completed_actions": list((state.get("multi_agent") or {}).get("completed_actions") or []),
-            "suppressed_actions": list((state.get("multi_agent") or {}).get("suppressed_actions") or []),
-            "verifications": list((state.get("multi_agent") or {}).get("verifications") or []),
-            "tool_trace": list(state.get("tool_trace") or []),
+            "child_runs": child_runs,
+            "child_run_ids": [item.get("run_id") for item in child_runs if isinstance(item, dict) and item.get("run_id")],
+            "expert_results": redact_value(expert_results),
+            "expert_summaries": redact_value(excerpt),
+            "evidence_summary": redact_value(evidence_summary),
+            "review_result": redact_value(review) if review is not None else None,
+            "review_warnings": redact_value(review_warnings),
+            "review_blocking": redact_value(review_blocking),
+            "reviewer_summary": redact_value(reviewer_summary),
+            "conflicts": redact_value(list(multi.get("conflicts") or [])),
+            "conflict_resolution": redact_value(multi.get("conflict_resolution")),
+            "actions": redact_value(list(multi.get("actions") or [])),
+            "completed_actions": redact_value(list(multi.get("completed_actions") or [])),
+            "suppressed_actions": redact_value(list(multi.get("suppressed_actions") or [])),
+            "verifications": redact_value(list(multi.get("verifications") or [])),
+            "tool_trace": redact_value(list(state.get("tool_trace") or [])),
         }
 
     # ------------------------------------------------------------- limits
@@ -500,12 +571,14 @@ class MultiAgentWorkflow:
                 "workflow": "multi_agent",
                 "agent_name": "reviewer",
                 "approved": review["approved"],
-                "issues": review["issues"],
+                "issues": review.get("blocking_issues") or review.get("issues") or [],
+                "warnings": review.get("review_warnings") or review.get("warnings") or [],
             },
         )
         self._save_parent(session, run, state, node="review")
         if not review["approved"]:
-            message = "审核 Agent 未通过：" + "；".join(review["issues"][:5])
+            blocking_messages = review.get("blocking_issues") or review.get("issues") or ["审核未通过"]
+            message = "审核 Agent 未通过：" + "；".join(str(item) for item in blocking_messages[:5])
             self._fail_parent(
                 session, run, state,
                 terminal_reason="MANUAL_TAKEOVER", error_code=None,
@@ -516,6 +589,7 @@ class MultiAgentWorkflow:
             multi.get("expert_results") or {},
             review,
             multi.get("evidence_records") or [],
+            goal=run.goal,
         )
         state["conflicts"] = resolution["conflicts"]
         state["conflict_resolution"] = resolution
@@ -1161,24 +1235,37 @@ class MultiAgentWorkflow:
         if model_review is not None:
             model_approved = model_review.approved
             model_issues = [f"model_review:{item}" for item in model_review.issues]
-            if not model_review.approved:
-                issues.extend(model_issues or ["model_review:rejected"])
-            elif model_issues:
-                # Approved with advisory issues: retain for conflict analysis, not blocking.
-                requirements.extend(model_issues)
-        blocking = list(dict.fromkeys(issues))
-        approved = len(blocking) == 0 and model_approved is not False
+            if not model_review.approved and not model_issues:
+                model_issues = ["model_review:rejected"]
+        hard_deterministic, soft_deterministic = partition_review_issues(issues)
+        blocking = list(dict.fromkeys(hard_deterministic))
+        warnings = list(dict.fromkeys(soft_deterministic + model_issues))
+        has_proposed_actions = bool(proposed_actions)
+        if has_proposed_actions:
+            # Write proposals remain conservative; read-only advisory analysis should not drop conclusions.
+            approved = not blocking and not soft_deterministic and model_approved is not False
+        else:
+            approved = not blocking
+        if approved and model_issues:
+            requirements.extend(model_issues)
+        reviewer_summary = model_review.summary if model_review and model_review.summary else "审核完成"
         return {
             "approved": approved,
             "issues": blocking,
+            "blocking_issues": blocking,
+            "warnings": warnings,
+            "review_warnings": warnings,
             "requirements": list(dict.fromkeys(requirements)),
-            "deterministic_issues": [
-                item for item in issues if not item.startswith("model_review:")
-            ],
+            "deterministic_issues": list(dict.fromkeys(issues)),
+            "deterministic_blocking_issues": blocking,
+            "deterministic_warnings": soft_deterministic,
+            "model_issues": list(dict.fromkeys(model_issues)),
             "model_approved": model_approved,
             "model_called": metadata is not None or err is not None,
             "model_error": err,
-            "summary": (model_review.summary if model_review and model_review.summary else "审核完成"),
+            "summary": reviewer_summary,
+            "reviewer_summary": reviewer_summary,
+            "review_mode": "write_actions" if has_proposed_actions else "read_only",
         }
 
     # --------------------------------------------------- supervisor tools
@@ -1771,12 +1858,25 @@ class MultiAgentWorkflow:
         lines = ["多 Agent 协作结论："]
         for agent_name, result in expert_results.items():
             if isinstance(result, dict):
-                lines.append(f"- {agent_name}：{str(result.get('conclusion') or '')[:400]}")
+                lines.append(
+                    f"- {agent_name}（confidence={result.get('confidence')}，"
+                    f"risk={result.get('risk_level')}）：{str(result.get('conclusion') or '')}"
+                )
+                open_issues = result.get("open_issues")
+                if isinstance(open_issues, list) and open_issues:
+                    lines.append("  未解决问题：" + "；".join(str(item)[:300] for item in open_issues[:10]))
         if review:
-            lines.append(
-                f"- 审核：{'通过' if review.get('approved') else '未通过'}"
-                + (f"；问题：{'；'.join(review.get('issues') or [])[:300]}" if review.get("issues") else "")
-            )
+            review_line = f"- 审核：{'通过' if review.get('approved') else '未通过'}"
+            blocking_issues = review.get("blocking_issues") or review.get("issues") or []
+            if blocking_issues:
+                review_line += f"；阻塞：{'；'.join(str(item) for item in blocking_issues[:10])}"
+            warnings = review.get("review_warnings") or review.get("warnings") or []
+            if warnings:
+                review_line += f"；质量警告：{'；'.join(str(item) for item in warnings[:10])}"
+            reviewer_summary = str(review.get("reviewer_summary") or review.get("summary") or "")
+            if reviewer_summary and reviewer_summary != "审核完成":
+                review_line += f"；审核摘要：{reviewer_summary[:800]}"
+            lines.append(review_line)
         if resolution:
             lines.append(f"- 冲突处理：{resolution.get('summary')}")
         if completed:
