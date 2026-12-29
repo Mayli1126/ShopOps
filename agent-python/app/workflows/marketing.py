@@ -11,6 +11,7 @@ from app.core.errors import ErrorCode
 from app.models.entities import AgentRun
 from app.workflows.domain_base import (
     BusinessWorkflow,
+    collect_uuid_values,
     extract_datetime_tokens,
     extract_int,
     extract_iso_datetime,
@@ -53,12 +54,23 @@ class MarketingWorkflow(BusinessWorkflow):
             or extract_labeled_uuid(goal, (r"优惠券\s*(?:ID|id|编号)?", r"券\s*(?:ID|id|编号)?", r"coupon[_\s-]?id"))
         )
         if not activity_id and not coupon_id:
-            uuids = [item for item in (entities.get("uuids") or []) if is_uuid_text(item)]
+            assigned = {
+                str(value).lower()
+                for key, value in entities.items()
+                if key != "uuids" and isinstance(value, str) and is_uuid_text(value)
+            }
+            blocked = assigned | collect_uuid_values(payload, exclude_keys=("activity_id", "coupon_id"))
+            uuids = [
+                str(item).lower()
+                for item in (entities.get("uuids") or [])
+                if is_uuid_text(item) and str(item).lower() not in blocked
+            ]
+            lowered = goal.lower()
             if len(uuids) == 1:
-                if "优惠券" in goal or "券" in goal:
-                    coupon_id = str(uuids[0])
-                else:
-                    activity_id = str(uuids[0])
+                if "优惠券" in goal or "券" in goal or "coupon" in lowered:
+                    coupon_id = uuids[0]
+                elif "秒杀" in lowered or "活动" in goal or "flash sale" in lowered:
+                    activity_id = uuids[0]
         return activity_id, coupon_id
 
     @staticmethod

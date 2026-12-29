@@ -17,6 +17,13 @@ from app.model_gateway.contracts import (
     ToolCallRequest,
 )
 from app.model_gateway.errors import ModelFailedError, ModelFormatError, ModelTimeoutError
+from app.model_gateway.pricing import (
+    PricingTable,
+    calculate_cost_microcents,
+    extract_cached_input_tokens,
+    extract_explicit_cost_microcents,
+    parse_token_count,
+)
 
 
 def _message_payload(message: ChatMessage) -> dict[str, Any]:
@@ -43,6 +50,8 @@ class OpenAICompatibleProvider:
         timeout_seconds: float = 60.0,
         max_retries: int = 2,
         client: httpx.AsyncClient | None = None,
+        model_pricing_json: str | None = None,
+        pricing_table: PricingTable | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
@@ -52,6 +61,7 @@ class OpenAICompatibleProvider:
         self._max_retries = max(0, int(max_retries))
         self._client = client
         self._owns_client = client is None
+        self._pricing = pricing_table or PricingTable.from_json(model_pricing_json)
 
     @property
     def model_name(self) -> str:
@@ -185,15 +195,31 @@ class OpenAICompatibleProvider:
             finish_reason = "stop"
 
         usage_raw = document.get("usage") if isinstance(document.get("usage"), dict) else {}
-        input_tokens = int(usage_raw.get("prompt_tokens") or 0)
-        output_tokens = int(usage_raw.get("completion_tokens") or 0)
-        cost_value = usage_raw.get("cost_microcents")
-        if cost_value is None:
-            cost_value = document.get("cost_microcents")
-        cost_microcents = int(cost_value) if isinstance(cost_value, (int, float)) and cost_value >= 0 else 0
+        input_tokens = parse_token_count(
+            usage_raw.get("prompt_tokens") if "prompt_tokens" in usage_raw else usage_raw.get("input_tokens")
+        )
+        output_tokens = parse_token_count(
+            usage_raw.get("completion_tokens")
+            if "completion_tokens" in usage_raw
+            else usage_raw.get("output_tokens")
+        )
+        cached_input_tokens = extract_cached_input_tokens(usage_raw)
+        explicit_cost = extract_explicit_cost_microcents(usage_raw, document)
 
         response_model = document.get("model")
-        resolved_model = response_model if isinstance(response_model, str) and response_model else model
+        resolved_model = (
+            response_model.strip()
+            if isinstance(response_model, str) and response_model.strip()
+            else model
+        )
+        cost_microcents = calculate_cost_microcents(
+            resolved_model,
+            input_tokens,
+            output_tokens,
+            cached_input_tokens,
+            explicit_cost_microcents=explicit_cost,
+            pricing=self._pricing,
+        )
         request_id = response.headers.get("x-request-id") or document.get("id") or f"openai-{uuid.uuid4().hex[:16]}"
         return ProviderCompletion(
             provider=self.name,
@@ -251,6 +277,7 @@ def create_openai_compatible_provider(settings: Any) -> OpenAICompatibleProvider
         fallback_model_name=settings.fallback_model_name,
         timeout_seconds=float(settings.model_timeout_seconds),
         max_retries=int(settings.model_max_retries),
+        model_pricing_json=getattr(settings, "model_pricing_json", None),
     )
 
 

@@ -12,6 +12,7 @@ from app.models.entities import AgentRun
 from app.workflows.domain_base import (
     BusinessWorkflow,
     WorkflowAborted,
+    collect_uuid_values,
     extract_float,
     extract_int,
     extract_iso_datetime,
@@ -88,9 +89,19 @@ class AnomalyWorkflow(BusinessWorkflow):
             or extract_labeled_uuid(goal, (r"sku\s*(?:ID|id|编号)?", r"规格\s*(?:ID|id|编号)?"))
         )
         if not anomaly_id:
-            uuids = [value for value in (entities.get("uuids") or []) if is_uuid_text(value)]
+            assigned = {
+                str(value).lower()
+                for key, value in entities.items()
+                if key != "uuids" and isinstance(value, str) and is_uuid_text(value)
+            }
+            blocked = assigned | collect_uuid_values(payload, exclude_keys=("anomaly_id",))
+            uuids = [
+                str(value).lower()
+                for value in (entities.get("uuids") or [])
+                if is_uuid_text(value) and str(value).lower() not in blocked
+            ]
             if len(uuids) == 1 and any(word in goal for word in ("异常", "anomaly")) and not order_id and not sku_id:
-                anomaly_id = str(uuids[0])
+                anomaly_id = uuids[0]
         return {"anomaly_id": anomaly_id, "order_id": order_id, "sku_id": sku_id}
 
     @staticmethod

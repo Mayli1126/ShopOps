@@ -131,6 +131,11 @@ openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-p
 - `MODEL_PROVIDER=openai_compatible` 返回 `OpenAICompatibleProvider`：httpx 调用 `/chat/completions`，
   支持工具定义、`response_format` JSON 输出、`MODEL_MAX_RETRIES` 重试、主备模型故障转移
   （`MODEL_NAME` → `FALLBACK_MODEL_NAME`）、usage/cost 解析；不打印 API Key，测试使用 MockTransport，不访问真实外网。
+- 成本核算（`app/model_gateway/pricing.py`）：`cost_microcents = tokens × 元/百万 tokens 数值`，按实际响应模型名大小写/空白不敏感匹配；
+  上游 `usage.cost_microcents`（或顶层 `cost_microcents`）存在时优先，否则默认定价 `qwen3.8-flash`（输入 0.8 / 缓存命中 0.1 / 输出 2.7）与
+  `deepseek-v4.1-flash-1214`（输入 1 / 缓存命中 0.02 / 输出 4），未知模型为 0；支持 `prompt_tokens_details.cached_tokens` /
+  `cached_tokens` / `prompt_cache_hit_tokens` 拆分缓存输入，总成本 Decimal 四舍五入（half-up）。可通过 `MODEL_PRICING_JSON`
+  覆盖，格式如 `{"qwen3.8-flash":{"input":0.8,"cached_input":0.1,"output":2.7}}`（或 `{"models":{...}}`）。
 - 每次调用记录 `ModelCallMetadata` 并写 `agent_model_calls`（Worker 持久化），日志仅记录元数据不记录完整 Prompt。
 - Fake 结果不能作为真实能力指标。
 

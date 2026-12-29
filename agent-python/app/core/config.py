@@ -133,6 +133,7 @@ class ShopOpsSettings(_EnvSettings):
     fallback_model_name: str | None = None
     model_timeout_seconds: int = Field(default=60, ge=1)
     model_max_retries: int = Field(default=2, ge=0)
+    model_pricing_json: str | None = None
 
     embedding_backend: Literal["fake", "local"] = "fake"
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
@@ -153,6 +154,7 @@ class ShopOpsSettings(_EnvSettings):
         "model_api_key",
         "model_name",
         "fallback_model_name",
+        "model_pricing_json",
         mode="before",
     )
     @classmethod

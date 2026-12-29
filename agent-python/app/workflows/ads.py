@@ -12,6 +12,7 @@ from app.models.entities import AgentRun
 from app.runtime.time_utils import utc_now
 from app.workflows.domain_base import (
     BusinessWorkflow,
+    collect_uuid_values,
     extract_float,
     extract_int,
     extract_iso_datetime,
@@ -55,10 +56,6 @@ class AdsWorkflow(BusinessWorkflow):
             or str(entities.get("campaign_id") or "")
             or extract_labeled_uuid(goal, (r"广告\s*(?:活动|计划)?\s*(?:ID|id|编号)?", r"campaign[_\s-]?id"))
         )
-        if not campaign_id:
-            candidate = first_uuid_text(goal)
-            if candidate and not entities.get("batch_id") and not entities.get("finding_id"):
-                campaign_id = candidate
         finding_id = (
             str(payload.get("finding_id") or "")
             or str(entities.get("finding_id") or "")
@@ -102,28 +99,63 @@ class AdsWorkflow(BusinessWorkflow):
                 error_code=ErrorCode.FORBIDDEN.value,
             )
             return
-        if any(word in lowered for word in ("导入广告", "导入 csv", "导入csv", "广告导入", "import_ads", "导入批次")):
+        is_import = any(
+            word in lowered for word in ("导入广告", "导入 csv", "导入csv", "广告导入", "import_ads", "导入批次")
+        )
+        is_import_status = any(word in lowered for word in ("导入状态", "批次状态", "get_ad_import_status"))
+        is_resume = any(word in lowered for word in ("恢复广告", "启用广告", "恢复投放", "resume_ad", "resume_campaign"))
+        is_pause = any(word in lowered for word in ("暂停广告", "暂停投放", "暂停活动", "pause_ad", "pause_campaign"))
+        is_budget = "预算" in goal or any(word in lowered for word in ("budget", "new_budget"))
+        is_low_roas = any(
+            word in lowered for word in ("低roas", "低 roas", "低效广告", "低效活动", "find_low_roas", "roas 低")
+        )
+        is_explain = any(
+            word in lowered for word in ("解释广告异常", "广告异常", "诊断广告", "异常原因", "explain_ad_anomaly")
+        )
+        is_performance = any(
+            word in lowered for word in ("广告表现", "广告数据", "广告指标", "投放表现", "广告分析", "query_ad_performance")
+        )
+        if (
+            not campaign_id
+            and not finding_id
+            and not batch_id
+            and (is_resume or is_pause or is_budget or is_explain or is_performance)
+        ):
+            blocked = collect_uuid_values(payload, exclude_keys=("campaign_id",))
+            entities = state.get("entities") or {}
+            for key in (
+                "product_id", "sku_id", "activity_id", "coupon_id", "order_id",
+                "anomaly_id", "batch_id", "finding_id",
+            ):
+                value = entities.get(key)
+                if isinstance(value, str) and is_uuid_text(value):
+                    blocked.add(value.lower())
+            candidate = first_uuid_text(goal, exclude=blocked)
+            if candidate:
+                campaign_id = candidate
+                entities["campaign_id"] = candidate
+        if is_import:
             await self._import_csv(session, run, state, goal, payload, batch_id)
             return
-        if any(word in lowered for word in ("导入状态", "批次状态", "get_ad_import_status")):
+        if is_import_status:
             await self._import_status(session, run, state, goal, payload, batch_id)
             return
-        if any(word in lowered for word in ("恢复广告", "启用广告", "恢复投放", "resume_ad", "resume_campaign")):
+        if is_resume:
             await self._resume_campaign(session, run, state, goal, payload, campaign_id)
             return
-        if any(word in lowered for word in ("暂停广告", "暂停投放", "暂停活动", "pause_ad", "pause_campaign")):
+        if is_pause:
             await self._pause_campaign(session, run, state, goal, payload, campaign_id)
             return
-        if "预算" in goal or any(word in lowered for word in ("budget", "new_budget")):
+        if is_budget:
             await self._budget_change(session, run, state, goal, payload, campaign_id)
             return
-        if any(word in lowered for word in ("低roas", "低 roas", "低效广告", "低效活动", "find_low_roas", "roas 低")):
+        if is_low_roas:
             await self._low_roas(session, run, state, goal, payload)
             return
-        if any(word in lowered for word in ("解释广告异常", "广告异常", "诊断广告", "异常原因", "explain_ad_anomaly")):
+        if is_explain:
             await self._explain_anomaly(session, run, state, goal, payload, campaign_id, finding_id)
             return
-        if any(word in lowered for word in ("广告表现", "广告数据", "广告指标", "投放表现", "广告分析", "query_ad_performance")):
+        if is_performance:
             await self._performance(session, run, state, goal, payload, campaign_id)
             return
         if campaign_id and any(word in lowered for word in ("分析", "诊断", "检查")):

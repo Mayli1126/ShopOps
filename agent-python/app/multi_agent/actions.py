@@ -13,6 +13,7 @@ from app.intent.entities import extract_entities
 from app.policy.policy import ToolPolicyError, canonical_args_hash, validate_tool_arguments
 from app.tools.registry import ToolRegistry
 from app.workflows.domain_base import (
+    collect_uuid_values,
     extract_int,
     extract_iso_datetime,
     extract_json_payload,
@@ -169,11 +170,17 @@ def extract_goal_actions(
     anomaly_id = str(entities.get("anomaly_id") or "")
     batch_id = str(entities.get("batch_id") or "")
     if not product_id and not sku_id:
-        candidate = first_uuid_text(text)
-        if candidate and not any(
-            word in text for word in ("广告", "活动", "优惠券", "订单", "异常", "批次")
+        blocked = collect_uuid_values(data, exclude_keys=("product_id",))
+        for key, value in entities.items():
+            if key != "uuids" and isinstance(value, str) and is_uuid_text(value):
+                blocked.add(value.lower())
+        if not any(
+            word in text
+            for word in ("广告", "活动", "优惠券", "订单", "异常", "批次", "创建草稿", "创建商品草稿", "商品草稿", "商品列表", "查询商品", "list_products")
         ):
-            product_id = candidate
+            candidate = first_uuid_text(text, exclude=blocked)
+            if candidate:
+                product_id = candidate
     actions: list[dict[str, Any]] = []
 
     def add(tool_name: str, args: dict[str, Any], reason: str) -> None:

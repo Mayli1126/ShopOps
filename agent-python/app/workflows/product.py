@@ -11,6 +11,7 @@ from app.models.entities import AgentRun
 from app.workflows.domain_base import (
     BusinessWorkflow,
     WorkflowAborted,
+    collect_uuid_values,
     extract_int,
     extract_iso_datetime,
     extract_json_payload,
@@ -49,20 +50,37 @@ class ProductWorkflow(BusinessWorkflow):
     state_key = "product_workflow"
     domain = "PRODUCT"
 
+    def _fallback_product_id(
+        self, goal: str, payload: dict[str, Any], state: dict[str, Any]
+    ) -> str:
+        """Infer a lone product UUID only for actions that need a product entity."""
+
+        entities = state.get("entities") or {}
+        blocked = collect_uuid_values(payload, exclude_keys=("product_id",))
+        for key in (
+            "sku_id", "campaign_id", "activity_id", "coupon_id", "order_id",
+            "anomaly_id", "batch_id", "finding_id",
+        ):
+            value = entities.get(key)
+            if isinstance(value, str) and is_uuid_text(value):
+                blocked.add(value.lower())
+        candidate = first_uuid_text(goal, exclude=blocked)
+        if candidate:
+            entities["product_id"] = candidate
+            return candidate
+        return ""
+
     async def execute_new(self, session: Session, run: AgentRun, state: dict[str, Any]) -> None:
         goal = run.goal or ""
         lowered = goal.lower()
         entities = state.get("entities") or {}
         payload = extract_json_payload(goal) or {}
-        product_id = (
-            str(payload.get("product_id") or "")
-            or str(entities.get("product_id") or "")
-            or extract_labeled_uuid(goal, (r"商品\s*(?:ID|id|编号)?", r"产品\s*(?:ID|id|编号)?", r"product[_\s-]?id"))
+        product_id = str(payload.get("product_id") or "") or extract_labeled_uuid(
+            goal, (r"商品\s*(?:ID|id|编号)?", r"产品\s*(?:ID|id|编号)?", r"product[_\s-]?id")
         )
-        if not product_id:
-            candidate = first_uuid_text(goal)
-            if candidate and not entities.get("sku_id"):
-                product_id = candidate
+        if not product_id and entities.get("product_id"):
+            # Product workflow only uses payload/explicitly labeled product IDs; drop contextual guesses.
+            entities.pop("product_id", None)
         if not state.get("allowed_tools"):
             await self._finish_manual(
                 session,
@@ -73,14 +91,21 @@ class ProductWorkflow(BusinessWorkflow):
                 error_code=ErrorCode.FORBIDDEN.value,
             )
             return
-        if not product_id and any(word in lowered for word in ("政策", "规则", "sop", "规范")):
-            await self._policy_query(session, run, state, goal)
-            return
         if any(word in lowered for word in ("创建商品", "新建商品", "创建草稿", "创建商品草稿")) or (
             "商品草稿" in goal and "创建" in goal
         ):
             await self._create_draft(session, run, state, goal, payload)
             return
+        if not product_id and any(word in lowered for word in ("政策", "规则", "sop", "规范")):
+            await self._policy_query(session, run, state, goal)
+            return
+        if not product_id and any(
+            word in lowered for word in ("列表", "查询商品", "list_products", "商品清单", "全部商品")
+        ):
+            await self._list_products(session, run, state, goal)
+            return
+        if not product_id:
+            product_id = self._fallback_product_id(goal, payload, state)
         if product_id and any(word in lowered for word in ("更新", "修改", "编辑")) and any(
             word in lowered for word in ("草稿", "商品", "标题", "描述", "卖点")
         ):

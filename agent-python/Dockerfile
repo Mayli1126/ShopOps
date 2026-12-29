@@ -17,6 +17,8 @@ COPY scripts/seed_knowledge.py ./scripts/seed_knowledge.py
 
 # Override with --build-arg PIP_INDEX_URL=... when using another registry/mirror.
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+# Prefer the CPU-only PyTorch wheel; avoids gigabytes of CUDA runtime libraries in slim images.
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 # Optional local Embedding/Reranker dependencies (sentence-transformers + torch).
 # Default false keeps normal images small and CI fast; build with
 # `--build-arg INSTALL_MODELS=true` for EMBEDDING_BACKEND=local / RERANKER_BACKEND=local.
@@ -29,7 +31,8 @@ ENV HF_HUB_OFFLINE=1 \
     TOKENIZERS_PARALLELISM=false
 
 RUN if [ "${INSTALL_MODELS}" = "true" ]; then \
-      pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" ".[models]" \
+      pip install --no-cache-dir --index-url "${TORCH_INDEX_URL}" --extra-index-url "${PIP_INDEX_URL}" torch \
+      && pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" ".[models]" \
       && python -c "import sentence_transformers"; \
     else \
       pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" .; \

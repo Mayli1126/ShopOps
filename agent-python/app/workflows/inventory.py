@@ -10,6 +10,7 @@ from app.core.errors import ErrorCode
 from app.models.entities import AgentRun
 from app.workflows.domain_base import (
     BusinessWorkflow,
+    collect_uuid_values,
     extract_int,
     extract_iso_datetime,
     extract_json_payload,
@@ -41,10 +42,6 @@ class InventoryWorkflow(BusinessWorkflow):
             or str(entities.get("sku_id") or "")
             or extract_labeled_uuid(goal, (r"sku\s*(?:ID|id|编号)?", r"规格\s*(?:ID|id|编号)?"))
         )
-        if not sku_id and not entities.get("product_id"):
-            candidate = first_uuid_text(goal)
-            if candidate:
-                sku_id = candidate
         if not state.get("allowed_tools"):
             await self._finish_manual(
                 session,
@@ -68,28 +65,53 @@ class InventoryWorkflow(BusinessWorkflow):
             word in lowered
             for word in ("库存调整", "调整库存", "盘点修正", "库存修正", "adjust_inventory", "库存增减")
         ) or ("调整" in goal and "库存" in goal)
+        is_trend = any(word in lowered for word in ("销量趋势", "销售趋势", "sales_trend", "trend"))
+        is_forecast = any(word in lowered for word in ("库存预测", "补货预测", "forecast", "预测"))
+        is_purchase_list = any(
+            word in lowered for word in ("采购单列表", "查询采购单", "采购订单列表", "list_purchase_orders")
+        )
+        is_low_stock = any(
+            word in lowered for word in ("低库存", "库存预警", "补货建议", "补货分析", "预警")
+        )
+        is_inventory_list = any(word in lowered for word in ("库存列表", "查询库存", "库存清单", "get_inventory"))
+        needs_sku_entity = wants_adjust or wants_purchase or is_trend or is_forecast or (
+            not is_purchase_list and not (is_low_stock and not sku_id) and not is_inventory_list
+        )
+        if not sku_id and needs_sku_entity and not entities.get("product_id"):
+            blocked = collect_uuid_values(payload, exclude_keys=("sku_id",))
+            for key in (
+                "product_id", "campaign_id", "activity_id", "coupon_id", "order_id",
+                "anomaly_id", "batch_id", "finding_id",
+            ):
+                value = entities.get(key)
+                if isinstance(value, str) and is_uuid_text(value):
+                    blocked.add(value.lower())
+            candidate = first_uuid_text(goal, exclude=blocked)
+            if candidate:
+                sku_id = candidate
+                entities["sku_id"] = candidate
         if wants_adjust:
             await self._adjust_inventory(session, run, state, goal, payload, sku_id)
             return
         if wants_purchase:
             await self._propose_purchase(session, run, state, goal, payload, sku_id)
             return
-        if any(word in lowered for word in ("销量趋势", "销售趋势", "sales_trend", "trend")):
+        if is_trend:
             await self._sales_trend(session, run, state, goal, payload, sku_id)
             return
-        if any(word in lowered for word in ("库存预测", "补货预测", "forecast", "预测")):
+        if is_forecast:
             await self._forecast(session, run, state, goal, payload, sku_id)
             return
-        if any(word in lowered for word in ("采购单列表", "查询采购单", "采购订单列表", "list_purchase_orders")):
+        if is_purchase_list:
             await self._list_purchase_orders(session, run, state, goal, payload)
             return
-        if any(word in lowered for word in ("低库存", "库存预警", "补货建议", "补货分析", "预警")) and not sku_id:
+        if is_low_stock and not sku_id:
             await self._low_stock(session, run, state, goal, payload)
             return
         if sku_id:
             await self._sku_analysis(session, run, state, goal, payload, sku_id)
             return
-        if any(word in lowered for word in ("库存列表", "查询库存", "库存清单", "get_inventory")):
+        if is_inventory_list:
             await self._list_inventory(session, run, state, goal, payload)
             return
         await self._finish_clarification(

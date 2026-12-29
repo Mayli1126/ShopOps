@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
@@ -25,6 +26,7 @@ from tests.runtime_helpers import FakeJavaClient
 STORE_ID = "aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa"
 USER_ID = "bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb"
 PRODUCT_ID = "44444444-4444-7444-8444-444444444444"
+CATEGORY_ID = "4f4f4f4f-4444-7444-8444-4f4f4f4f4f4f"
 SKU_ID = "55555555-5555-7555-8555-555555555555"
 ORDER_ID = "22222222-2222-7222-8222-222222222222"
 ITEM_ID = "33333333-3333-7333-8333-333333333333"
@@ -982,7 +984,7 @@ async def test_marketing_workflow_risk_evidence_conflict_and_approver_readonly(
 
 
 @pytest.mark.asyncio
-async def test_product_workflow_model_handoff_blocks_write_and_policy_rag_citations(
+async def test_product_workflow_advisory_needs_human_continues_to_hitl_and_policy_rag_citations(
     runtime_settings, db_session_factory
 ) -> None:
     def responder(**kwargs):
@@ -992,13 +994,27 @@ async def test_product_workflow_model_handoff_blocks_write_and_policy_rag_citati
 
     java = _java(responder)
     run_id = await _create_run(runtime_settings, db_session_factory, java, f"商品工作流：发布商品 {PRODUCT_ID}")
-    script = [FakeTurn(kind="structured", structured_output={"summary": "证据不足，请人工复核", "needs_human": True})]
+    script = [
+        FakeTurn(
+            kind="structured",
+            structured_output={
+                "summary": "未包含工具返回/执行回执，无法确认发布是否已执行",
+                "risk_notes": ["缺少执行回执"],
+                "needs_human": True,
+            },
+        )
+    ]
     worker = _worker(runtime_settings, db_session_factory, java, script=script)
     assert await worker.run_once() == run_id
     state = _state(db_session_factory, run_id)
-    assert state["_run_status"] == "MANUAL"
-    assert state["result_summary"]["outcome"] == "MODEL_HANDOFF"
-    assert "propose_product_publish" not in _tool_names(java)
+    assert state["_run_status"] == "WAITING_APPROVAL"
+    assert state["product_workflow"]["stage"] == "WAITING_PUBLISH_APPROVAL"
+    assert "propose_product_publish" in _tool_names(java)
+    analysis = state["model_analysis"]
+    assert analysis["needs_human"] is False
+    assert analysis["handoff_suppressed"] is True
+    assert "缺少执行回执" in analysis["risk_notes"]
+    assert any("模型分析建议人工复核" in note for note in analysis["risk_notes"])
 
     knowledge = FakeKnowledge()
     policy_worker = _worker(runtime_settings, db_session_factory, java, knowledge=knowledge)
@@ -1012,6 +1028,246 @@ async def test_product_workflow_model_handoff_blocks_write_and_policy_rag_citati
     assert policy_state["citations"]
     assert "参考依据" in policy_state["result_summary"]["content"]
     assert knowledge.queries and knowledge.queries[-1]["doc_type"] == "POLICY"
+
+
+@pytest.mark.asyncio
+async def test_product_workflow_create_draft_with_category_uuid_and_model_needs_human(
+    runtime_settings, db_session_factory
+) -> None:
+    draft_args: dict[str, Any] = {}
+
+    def responder(**kwargs):
+        name = kwargs["tool_name"]
+        if name == "create_product_draft":
+            draft_args.update(kwargs["args"])
+            return ToolInvokeResult(
+                status="OK",
+                data={"id": PRODUCT_ID, "product_id": PRODUCT_ID, "status": "DRAFT", "title": draft_args.get("title")},
+            )
+        if name == "get_product":
+            return ToolInvokeResult(
+                status="OK",
+                data={"id": PRODUCT_ID, "title": draft_args.get("title"), "status": "DRAFT"},
+            )
+        return None
+
+    java = _java(responder)
+    payload = {"title": "真实模型草稿测试", "category_id": CATEGORY_ID, "brand": "Demo"}
+    goal = "商品工作流：创建商品草稿 " + json.dumps(payload, ensure_ascii=False)
+    run_id = await _create_run(runtime_settings, db_session_factory, java, goal)
+    prompts: list[str] = []
+
+    def script(request: ModelRequest) -> FakeTurn:
+        prompts.append(request.messages[0].content)
+        return FakeTurn(
+            kind="structured",
+            structured_output={
+                "summary": "未包含工具返回/执行回执，无法确认草稿是否已创建",
+                "risk_notes": ["尚未执行，缺少工具回执"],
+                "needs_human": True,
+            },
+        )
+
+    worker = _worker(runtime_settings, db_session_factory, java, script=script)
+    assert await worker.run_once() == run_id
+    state = _state(db_session_factory, run_id)
+    assert state["_run_status"] == "SUCCEEDED"
+    assert state["result_summary"]["outcome"] == "DRAFT_VERIFIED"
+    assert "create_product_draft" in _tool_names(java)
+    assert draft_args == payload
+    assert "product_id" not in draft_args
+    assert "product_id" not in state["entities"]
+    analysis = state["model_analysis"]
+    assert analysis["needs_human"] is False
+    assert analysis["handoff_suppressed"] is True
+    assert "尚未执行，缺少工具回执" in analysis["risk_notes"]
+    assert any("模型分析建议人工复核" in note for note in analysis["risk_notes"])
+    assert prompts and "不得仅因尚未执行" in prompts[0] and "没有工具返回或执行回执" in prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_product_list_with_category_uuid_does_not_call_get_product(
+    runtime_settings, db_session_factory
+) -> None:
+    java = _java()
+    goal = "商品工作流：查询商品列表 " + json.dumps({"category_id": CATEGORY_ID, "page": 1}, ensure_ascii=False)
+    run_id = await _create_run(runtime_settings, db_session_factory, java, goal)
+    worker = _worker(runtime_settings, db_session_factory, java)
+    assert await worker.run_once() == run_id
+    state = _state(db_session_factory, run_id)
+    assert state["_run_status"] == "SUCCEEDED"
+    assert _tool_names(java) == ["list_products"]
+    assert java.tool_calls[0]["args"] == {"category_id": CATEGORY_ID, "page": 1}
+    assert "product_id" not in state["entities"]
+
+
+@pytest.mark.asyncio
+async def test_all_workflows_suppress_advisory_needs_human_and_keep_hitl(
+    runtime_settings, db_session_factory
+) -> None:
+    advisory_turn = {
+        "summary": "未包含工具返回/执行回执，无法确认动作是否已执行",
+        "risk_notes": ["缺少工具回执"],
+        "needs_human": True,
+    }
+
+    # Inventory purchase proposal continues to real HITL.
+    inv_java = _java(_waiting("propose_purchase_order", APPROVAL_PURCHASE))
+    inv_run = await _create_run(
+        runtime_settings, db_session_factory, inv_java,
+        f"库存工作流：为 SKU {SKU_ID} 提交采购单，数量 20，供应商 测试供应商，预计到货 2026-12-31",
+    )
+    inv_worker = _worker(
+        runtime_settings, db_session_factory, inv_java,
+        script=[FakeTurn(kind="structured", structured_output=advisory_turn)],
+    )
+    assert await inv_worker.run_once() == inv_run
+    inv_state = _state(db_session_factory, inv_run)
+    assert inv_state["_run_status"] == "WAITING_APPROVAL"
+    assert "propose_purchase_order" in _tool_names(inv_java)
+    assert inv_state["model_analysis"]["needs_human"] is False
+    assert inv_state["model_analysis"]["handoff_suppressed"] is True
+    assert any("模型分析建议人工复核" in note for note in inv_state["model_analysis"]["risk_notes"])
+
+    # Ads pause proposal continues to real HITL.
+    ads_java = _java(_waiting("propose_campaign_pause", APPROVAL_AD_PAUSE))
+    ads_run = await _create_run(
+        runtime_settings, db_session_factory, ads_java, f"广告工作流：暂停广告活动 {CAMPAIGN_ID}"
+    )
+    ads_worker = _worker(
+        runtime_settings, db_session_factory, ads_java,
+        script=[FakeTurn(kind="structured", structured_output=advisory_turn)],
+    )
+    assert await ads_worker.run_once() == ads_run
+    ads_state = _state(db_session_factory, ads_run)
+    assert ads_state["_run_status"] == "WAITING_APPROVAL"
+    assert "propose_campaign_pause" in _tool_names(ads_java)
+    assert ads_state["model_analysis"]["needs_human"] is False
+    assert ads_state["model_analysis"]["handoff_suppressed"] is True
+
+    # Marketing coupon publish proposal continues to real HITL.
+    mkt_java = _java(_waiting("propose_coupon_publish", APPROVAL_COUPON_PUBLISH))
+    mkt_run = await _create_run(
+        runtime_settings, db_session_factory, mkt_java, f"营销工作流：发布优惠券 {COUPON_ID}"
+    )
+    mkt_worker = _worker(
+        runtime_settings, db_session_factory, mkt_java,
+        script=[FakeTurn(kind="structured", structured_output=advisory_turn)],
+    )
+    assert await mkt_worker.run_once() == mkt_run
+    mkt_state = _state(db_session_factory, mkt_run)
+    assert mkt_state["_run_status"] == "WAITING_APPROVAL"
+    assert "propose_coupon_publish" in _tool_names(mkt_java)
+    assert mkt_state["model_analysis"]["needs_human"] is False
+    assert mkt_state["model_analysis"]["handoff_suppressed"] is True
+
+    # Anomaly save plan succeeds instead of MANUAL handoff.
+    context = {
+        "anomaly_id": ANOMALY_ID,
+        "anomaly_type": "LATE_SHIPMENT",
+        "order_id": ORDER_ID,
+        "confidence": 0.9,
+        "conflict": False,
+    }
+
+    def anomaly_responder(**kwargs):
+        if kwargs["tool_name"] == "get_anomaly_context":
+            return ToolInvokeResult(status="OK", data=context)
+        if kwargs["tool_name"] == "save_anomaly_plan":
+            return ToolInvokeResult(status="OK", data={"anomaly_id": ANOMALY_ID, "status": "SAVED"})
+        return None
+
+    anom_java = _java(anomaly_responder)
+    anom_run = await _create_run(
+        runtime_settings, db_session_factory, anom_java,
+        f"异常工作流：为异常工单 {ANOMALY_ID} 保存处理方案",
+    )
+    anom_worker = _worker(
+        runtime_settings, db_session_factory, anom_java,
+        script=[FakeTurn(kind="structured", structured_output=advisory_turn)],
+    )
+    assert await anom_worker.run_once() == anom_run
+    anom_state = _state(db_session_factory, anom_run)
+    assert anom_state["_run_status"] == "SUCCEEDED"
+    assert anom_state["result_summary"]["outcome"] == "ANOMALY_PLAN_SAVED"
+    assert "save_anomaly_plan" in _tool_names(anom_java)
+    assert anom_state["model_analysis"]["needs_human"] is False
+    assert anom_state["model_analysis"]["handoff_suppressed"] is True
+
+
+@pytest.mark.asyncio
+async def test_payload_category_and_sku_uuids_are_not_misassigned_across_workflows(
+    runtime_settings, db_session_factory
+) -> None:
+    # Inventory list with only category_id must not treat it as a SKU identifier.
+    inv_java = _java()
+    inv_run = await _create_run(
+        runtime_settings, db_session_factory, inv_java,
+        "库存工作流：查询库存列表 " + json.dumps({"category_id": CATEGORY_ID}, ensure_ascii=False),
+    )
+    inv_worker = _worker(runtime_settings, db_session_factory, inv_java)
+    assert await inv_worker.run_once() == inv_run
+    inv_state = _state(db_session_factory, inv_run)
+    assert inv_state["_run_status"] == "SUCCEEDED"
+    assert _tool_names(inv_java) == ["get_inventory"]
+    assert "sku_id" not in inv_state["entities"]
+
+    # Ads performance with category_id payload must not pass it as campaign_id.
+    ads_java = _java()
+    ads_run = await _create_run(
+        runtime_settings, db_session_factory, ads_java,
+        "广告工作流：查询广告表现 2026-12-01 到 2026-12-07 "
+        + json.dumps({"category_id": CATEGORY_ID}, ensure_ascii=False),
+    )
+    ads_worker = _worker(runtime_settings, db_session_factory, ads_java)
+    assert await ads_worker.run_once() == ads_run
+    ads_state = _state(db_session_factory, ads_run)
+    assert ads_state["_run_status"] == "SUCCEEDED"
+    assert _tool_names(ads_java) == ["query_ad_performance"]
+    assert "campaign_id" not in ads_java.tool_calls[0]["args"]
+    assert "campaign_id" not in ads_state["entities"]
+
+    # Anomaly ticket list with category_id payload must not call get_anomaly_context.
+    anom_java = _java()
+    anom_run = await _create_run(
+        runtime_settings, db_session_factory, anom_java,
+        "异常工作流：查询异常工单列表 " + json.dumps({"category_id": CATEGORY_ID}, ensure_ascii=False),
+    )
+    anom_worker = _worker(runtime_settings, db_session_factory, anom_java)
+    assert await anom_worker.run_once() == anom_run
+    anom_state = _state(db_session_factory, anom_run)
+    assert anom_state["_run_status"] == "SUCCEEDED"
+    assert _tool_names(anom_java) == ["list_anomaly_tickets"]
+    assert "anomaly_id" not in anom_state["entities"]
+
+    # Marketing plan items' sku_id/category_id must not become activity_id/coupon_id.
+    mkt_java = _java()
+    plan_payload = {
+        "name": "UUID 校验秒杀",
+        "start_at": "2026-12-29T00:00:00Z",
+        "end_at": "2026-12-31T00:00:00Z",
+        "items": [
+            {
+                "sku_id": SKU_ID,
+                "sale_price_cents": 6900,
+                "activity_stock": 50,
+                "per_user_limit": 2,
+            }
+        ],
+        "category_id": CATEGORY_ID,
+    }
+    mkt_run = await _create_run(
+        runtime_settings, db_session_factory, mkt_java,
+        "营销工作流：创建秒杀活动计划 " + json.dumps(plan_payload, ensure_ascii=False),
+    )
+    mkt_worker = _worker(runtime_settings, db_session_factory, mkt_java)
+    assert await mkt_worker.run_once() == mkt_run
+    mkt_state = _state(db_session_factory, mkt_run)
+    assert mkt_state["_run_status"] == "SUCCEEDED"
+    assert mkt_state["result_summary"]["outcome"] == "FLASH_SALE_PLAN_DRAFT"
+    assert mkt_state["entities"].get("sku_id") == SKU_ID
+    assert mkt_state["entities"].get("activity_id") is None
+    assert mkt_state["entities"].get("coupon_id") is None
 
 
 @pytest.mark.asyncio

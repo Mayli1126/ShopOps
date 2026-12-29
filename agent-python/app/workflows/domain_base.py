@@ -245,9 +245,32 @@ def extract_list(data: Any, keys: tuple[str, ...]) -> list[Any]:
     return []
 
 
-def first_uuid_text(text: str) -> str | None:
-    match = _UUID_RE.search(str(text or ""))
-    return match.group(0).lower() if match else None
+def collect_uuid_values(data: Any, *, exclude_keys: tuple[str, ...] = ()) -> set[str]:
+    """Recursively collect UUID string values from payload fields except excluded keys."""
+
+    excluded = {key.lower() for key in exclude_keys}
+    found: set[str] = set()
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if str(key).lower() in excluded:
+                continue
+            found.update(collect_uuid_values(value, exclude_keys=exclude_keys))
+    elif isinstance(data, list):
+        for item in data:
+            found.update(collect_uuid_values(item, exclude_keys=exclude_keys))
+    elif isinstance(data, str) and is_uuid_text(data.strip()):
+        found.add(data.strip().lower())
+    return found
+
+
+def first_uuid_text(text: str, *, exclude: set[str] | None = None) -> str | None:
+    excluded = {str(item).lower() for item in (exclude or set())}
+    for match in _UUID_RE.finditer(str(text or "")):
+        candidate = match.group(0).lower()
+        if candidate in excluded:
+            continue
+        return candidate
+    return None
 
 
 class BusinessWorkflow:
@@ -397,6 +420,7 @@ class BusinessWorkflow:
         *,
         purpose: str,
         facts: Any,
+        allow_handoff: bool = False,
     ) -> dict[str, Any]:
         wf = state.setdefault(self.state_key, {})
         step = int(state.get("step_count") or 0)
@@ -408,8 +432,11 @@ class BusinessWorkflow:
             "facts": redact_value(facts),
         }
         system_prompt = (
-            "你是 ShopOps 运营工作流分析助手。仅基于提供的事实与工具证据输出 JSON 对象，"
-            "不得编造数值、订单/商品状态、审批结果或政策依据；不确定性请写入 risk_notes。"
+            "你是 ShopOps 运营工作流分析助手。当前输入是执行前计划/辅助分析阶段可见的已知事实与参数，"
+            "可能尚未调用工具、没有工具返回或执行回执，这是正常情况；不得仅因尚未执行、缺少工具回执或无法确认动作已发生而设置 needs_human=true，"
+            "也不要中断后续正常的流程/人工审批（HITL）。仅基于提供的事实与工具证据输出 JSON 对象，"
+            "不得编造数值、订单/商品状态、审批结果或政策依据；普通信息不足或不确定性请写入 risk_notes 并继续按工作流执行。"
+            "只有在存在明确的安全/权限/政策冲突或已有证据冲突且无法安全继续时，才可将 needs_human 设为 true（由工作流策略决定是否接管）。"
             "输出 JSON：{\"summary\":\"...\",\"recommended_actions\":[\"...\"],\"risk_notes\":[\"...\"],"
             "\"needs_human\":false}。"
         )
@@ -491,17 +518,29 @@ class BusinessWorkflow:
             summary = parsed.get("summary")
             recommendations = parsed.get("recommended_actions")
             risk_notes = parsed.get("risk_notes")
+            risk_note_items = [str(item)[:200] for item in risk_notes[:10]] if isinstance(risk_notes, list) else []
+            summary_text = str(summary)[:1000] if summary is not None else ""
+            model_needs_human = parsed.get("needs_human") is True
+            if model_needs_human and not allow_handoff:
+                advisory_note = (
+                    f"模型分析建议人工复核（已记录为风险，不中断工作流）：{summary_text}"
+                    if summary_text
+                    else "模型分析建议人工复核（已记录为风险，不中断工作流）。"
+                )
+                advisory_note = advisory_note[:200]
+                if advisory_note not in risk_note_items:
+                    risk_note_items = (risk_note_items + [advisory_note])[:10]
             analysis = {
                 "structured": True,
-                "summary": str(summary)[:1000] if summary is not None else "",
+                "summary": summary_text,
                 "recommended_actions": [str(item)[:200] for item in recommendations[:10]]
                 if isinstance(recommendations, list)
                 else [],
-                "risk_notes": [str(item)[:200] for item in risk_notes[:10]]
-                if isinstance(risk_notes, list)
-                else [],
-                "needs_human": bool(parsed.get("needs_human") is True),
+                "risk_notes": risk_note_items,
+                "needs_human": bool(model_needs_human and allow_handoff),
             }
+            if model_needs_human and not allow_handoff:
+                analysis["handoff_suppressed"] = True
         self._store_model_analysis(state, wf, analysis, record_event=True)
         self._check_model_budget(session, run, state)
         self._save_progress(session, run, state, node="model_analysis")
@@ -1232,6 +1271,7 @@ class BusinessWorkflow:
 __all__ = [
     "BusinessWorkflow",
     "WorkflowAborted",
+    "collect_uuid_values",
     "content_hash",
     "extract_datetime_tokens",
     "extract_float",
