@@ -1,5 +1,6 @@
 package com.shopops.payment.service;
 
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.payment.repository.PaymentRepository;
 import com.shopops.payment.repository.PaymentRows.PaymentRow;
 import org.springframework.beans.factory.annotation.Value;
@@ -39,28 +40,30 @@ public class PaymentStuckService {
     }
 
     public int scanStuckPendingPayments(LocalDateTime now) {
-        List<PaymentRow> candidates = paymentRepository.findPendingCandidates(batchSize);
-        Map<String, PaymentConfigService.PaymentConfig> configCache = new HashMap<>();
-        int detected = 0;
-        for (PaymentRow payment : candidates) {
-            PaymentConfigService.PaymentConfig config = configCache.computeIfAbsent(
-                    payment.storeId(), paymentConfigService::load);
-            LocalDateTime threshold = payment.createdAt().plusHours(config.pendingStuckHours());
-            if (!now.isAfter(threshold)) {
-                continue;
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-payment-stuck")) {
+            List<PaymentRow> candidates = paymentRepository.findPendingCandidates(batchSize);
+            Map<String, PaymentConfigService.PaymentConfig> configCache = new HashMap<>();
+            int detected = 0;
+            for (PaymentRow payment : candidates) {
+                PaymentConfigService.PaymentConfig config = configCache.computeIfAbsent(
+                        payment.storeId(), paymentConfigService::load);
+                LocalDateTime threshold = payment.createdAt().plusHours(config.pendingStuckHours());
+                if (!now.isAfter(threshold)) {
+                    continue;
+                }
+                Map<String, Object> evidence = new LinkedHashMap<>();
+                evidence.put("payment_id", payment.id());
+                evidence.put("order_id", payment.orderId());
+                evidence.put("attempt_no", payment.attemptNo());
+                evidence.put("status", payment.status());
+                evidence.put("created_at", PaymentSupport.isoInstant(payment.createdAt()));
+                evidence.put("payment_pending_stuck_hours", config.pendingStuckHours());
+                transactionTemplate.executeWithoutResult(tx ->
+                        anomalyService.recordPaymentException(payment.storeId(), payment.orderId(),
+                                "PENDING_STUCK", evidence, "PAYMENT_STUCK_SCAN", now));
+                detected++;
             }
-            Map<String, Object> evidence = new LinkedHashMap<>();
-            evidence.put("payment_id", payment.id());
-            evidence.put("order_id", payment.orderId());
-            evidence.put("attempt_no", payment.attemptNo());
-            evidence.put("status", payment.status());
-            evidence.put("created_at", PaymentSupport.isoInstant(payment.createdAt()));
-            evidence.put("payment_pending_stuck_hours", config.pendingStuckHours());
-            transactionTemplate.executeWithoutResult(tx ->
-                    anomalyService.recordPaymentException(payment.storeId(), payment.orderId(),
-                            "PENDING_STUCK", evidence, "PAYMENT_STUCK_SCAN", now));
-            detected++;
+            return detected;
         }
-        return detected;
     }
 }

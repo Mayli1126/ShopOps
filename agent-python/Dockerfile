@@ -13,11 +13,27 @@ COPY app ./app
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY scripts/entrypoint.sh ./scripts/entrypoint.sh
+COPY scripts/seed_knowledge.py ./scripts/seed_knowledge.py
 
 # Override with --build-arg PIP_INDEX_URL=... when using another registry/mirror.
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+# Optional local Embedding/Reranker dependencies (sentence-transformers + torch).
+# Default false keeps normal images small and CI fast; build with
+# `--build-arg INSTALL_MODELS=true` for EMBEDDING_BACKEND=local / RERANKER_BACKEND=local.
+ARG INSTALL_MODELS=false
 
-RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" . \
+# Local model containers load weights exclusively from the mounted HuggingFace cache.
+ENV HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    TOKENIZERS_PARALLELISM=false
+
+RUN if [ "${INSTALL_MODELS}" = "true" ]; then \
+      pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" ".[models]" \
+      && python -c "import sentence_transformers"; \
+    else \
+      pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" .; \
+    fi \
     && chmod +x ./scripts/entrypoint.sh \
     && useradd --create-home --uid 10001 shopops
 

@@ -15,6 +15,7 @@ import com.shopops.common.error.ErrorCode;
 import com.shopops.common.id.UuidV7;
 import com.shopops.common.outbox.OutboxEventCommand;
 import com.shopops.common.outbox.OutboxEventService;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.common.web.PageQuery;
 import com.shopops.common.web.PageResult;
 import com.shopops.order.dto.AddressSnapshot;
@@ -440,44 +441,46 @@ public class OrderService {
     }
 
     public boolean cancelExpiredOrder(String orderId, LocalDateTime now) {
-        Boolean result = transactionTemplate.execute(tx -> {
-            OrderRow order = orderRepository.findById(orderId).orElse(null);
-            if (order == null || !"PENDING_PAYMENT".equals(order.status())) {
-                return false;
-            }
-            int updated = orderRepository.cancelPendingOrder(orderId, null, "PAYMENT_TIMEOUT", now);
-            if (updated != 1) {
-                return false;
-            }
-            List<OrderItemRow> items = orderRepository.listOrderItems(orderId);
-            paymentLifecycleService.timeoutPendingPaymentOnOrderTimeout(order.storeId(), orderId, now);
-            List<OrderItemRow> normalItems = items.stream()
-                    .filter(item -> item.flashSaleRecordId() == null && item.activityId() == null)
-                    .toList();
-            List<OrderItemRow> flashItems = items.stream()
-                    .filter(item -> item.flashSaleRecordId() != null || item.activityId() != null)
-                    .toList();
-            if (!normalItems.isEmpty()) {
-                inventoryService.release(order.storeId(), orderId, null, "ORDER_TIMEOUT",
-                        normalItems.stream().map(item -> new OrderInventoryService.Line(
-                                item.skuId(), item.quantity())).toList(), now);
-            }
-            if (!flashItems.isEmpty()) {
-                flashSaleOrderLifecycle.releaseOnCancelOrTimeoutInTx(order, flashItems, "EXPIRED",
-                        null, "ORDER_TIMEOUT", now);
-            }
-            couponCheckoutService.releaseForOrderInTx(order.storeId(), orderId, now);
-            writeCancelledOutbox(order, "PAYMENT_TIMEOUT", now, order.version() + 1);
-            Map<String, Object> before = new LinkedHashMap<>();
-            before.put("status", "PENDING_PAYMENT");
-            Map<String, Object> after = new LinkedHashMap<>();
-            after.put("status", "CANCELLED");
-            after.put("cancel_reason", "PAYMENT_TIMEOUT");
-            securityAuditService.recordStore(order.storeId(), "SYSTEM", null, "ORDER_TIMEOUT", "ORDER",
-                    orderId, "ORDER_CANCELLED", before, after);
-            return true;
-        });
-        return Boolean.TRUE.equals(result);
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-order-timeout")) {
+            Boolean result = transactionTemplate.execute(tx -> {
+                OrderRow order = orderRepository.findById(orderId).orElse(null);
+                if (order == null || !"PENDING_PAYMENT".equals(order.status())) {
+                    return false;
+                }
+                int updated = orderRepository.cancelPendingOrder(orderId, null, "PAYMENT_TIMEOUT", now);
+                if (updated != 1) {
+                    return false;
+                }
+                List<OrderItemRow> items = orderRepository.listOrderItems(orderId);
+                paymentLifecycleService.timeoutPendingPaymentOnOrderTimeout(order.storeId(), orderId, now);
+                List<OrderItemRow> normalItems = items.stream()
+                        .filter(item -> item.flashSaleRecordId() == null && item.activityId() == null)
+                        .toList();
+                List<OrderItemRow> flashItems = items.stream()
+                        .filter(item -> item.flashSaleRecordId() != null || item.activityId() != null)
+                        .toList();
+                if (!normalItems.isEmpty()) {
+                    inventoryService.release(order.storeId(), orderId, null, "ORDER_TIMEOUT",
+                            normalItems.stream().map(item -> new OrderInventoryService.Line(
+                                    item.skuId(), item.quantity())).toList(), now);
+                }
+                if (!flashItems.isEmpty()) {
+                    flashSaleOrderLifecycle.releaseOnCancelOrTimeoutInTx(order, flashItems, "EXPIRED",
+                            null, "ORDER_TIMEOUT", now);
+                }
+                couponCheckoutService.releaseForOrderInTx(order.storeId(), orderId, now);
+                writeCancelledOutbox(order, "PAYMENT_TIMEOUT", now, order.version() + 1);
+                Map<String, Object> before = new LinkedHashMap<>();
+                before.put("status", "PENDING_PAYMENT");
+                Map<String, Object> after = new LinkedHashMap<>();
+                after.put("status", "CANCELLED");
+                after.put("cancel_reason", "PAYMENT_TIMEOUT");
+                securityAuditService.recordStore(order.storeId(), "SYSTEM", null, "ORDER_TIMEOUT", "ORDER",
+                        orderId, "ORDER_CANCELLED", before, after);
+                return true;
+            });
+            return Boolean.TRUE.equals(result);
+        }
     }
 
     private void writeCancelledOutbox(OrderRow order, String reason, LocalDateTime cancelledAt,

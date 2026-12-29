@@ -6,8 +6,10 @@ import com.shopops.common.error.ApiException;
 import com.shopops.common.error.ErrorCode;
 import com.shopops.common.event.ProcessedEventService;
 import com.shopops.common.id.UuidV7;
+import com.shopops.common.logging.LogSanitizer;
 import com.shopops.common.outbox.OutboxEventCommand;
 import com.shopops.common.outbox.OutboxEventService;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.order.repository.OrderRepository;
 import com.shopops.order.repository.OrderRows.OrderItemRow;
 import com.shopops.order.repository.OrderRows.OrderRow;
@@ -77,7 +79,9 @@ public class PaymentCallbackService {
     }
 
     public PaymentCallbackAck process(VerifiedPaymentCallback callback, LocalDateTime now) {
-        return transactionTemplate.execute(status -> processInTx(callback, now));
+        try (TraceContextScope ignored = TraceContextScope.ensure("callback-payment")) {
+            return transactionTemplate.execute(status -> processInTx(callback, now));
+        }
     }
 
     private PaymentCallbackAck processInTx(VerifiedPaymentCallback callback, LocalDateTime now) {
@@ -240,7 +244,7 @@ public class PaymentCallbackService {
         after.put("status", "FAILED");
         after.put("callback_id", callback.callbackId());
         if (callback.failureReason() != null) {
-            after.put("failure_reason", truncate(callback.failureReason(), 256));
+            after.put("failure_reason", safeFailureReason(callback.failureReason()));
         }
         securityAuditService.recordStore(order.storeId(), "SYSTEM", null, "PAYMENT_CALLBACK",
                 "PAYMENT", payment.id(), "PAYMENT_FAILED", before, after);
@@ -267,7 +271,7 @@ public class PaymentCallbackService {
             evidence.put("current_attempt_no", payment.attemptNo());
         }
         if (callback.failureReason() != null) {
-            evidence.put("failure_reason", truncate(callback.failureReason(), 256));
+            evidence.put("failure_reason", safeFailureReason(callback.failureReason()));
         }
         anomalyService.recordPaymentException(order.storeId(), order.id(), reason, evidence,
                 "PAYMENT_CALLBACK", now);
@@ -311,5 +315,12 @@ public class PaymentCallbackService {
             return null;
         }
         return value.length() > max ? value.substring(0, max) : value;
+    }
+
+    private static String safeFailureReason(String value) {
+        if (value == null) {
+            return null;
+        }
+        return truncate(LogSanitizer.sanitizeMessage(value), 256);
     }
 }

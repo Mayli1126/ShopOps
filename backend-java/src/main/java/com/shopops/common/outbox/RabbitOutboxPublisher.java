@@ -1,6 +1,7 @@
 package com.shopops.common.outbox;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.shopops.common.trace.TraceContextScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.AmqpAdmin;
@@ -55,21 +56,23 @@ public class RabbitOutboxPublisher implements OutboxPublisher {
 
     @Override
     public void publish(OutboxEnvelope envelope) {
-        ensureDeclared();
-        try {
-            String body = objectMapper.writeValueAsString(envelope.toMap());
-            Message message = MessageBuilder.withBody(body.getBytes(StandardCharsets.UTF_8))
-                    .setContentType(MessageProperties.CONTENT_TYPE_JSON)
-                    .setContentEncoding(StandardCharsets.UTF_8.name())
-                    .setDeliveryMode(MessageDeliveryMode.PERSISTENT)
-                    .setMessageId(envelope.eventId())
-                    .setCorrelationId(envelope.traceId())
-                    .setTimestamp(new Date())
-                    .build();
-            rabbitTemplate.send(exchangeName, envelope.eventType(), message);
-        } catch (Exception ex) {
-            declared = false;
-            throw new IllegalStateException("RabbitMQ publish failed", ex);
+        try (TraceContextScope ignored = TraceContextScope.openWithTrace(envelope.traceId())) {
+            ensureDeclared();
+            try {
+                String body = objectMapper.writeValueAsString(envelope.toMap());
+                Message message = MessageBuilder.withBody(body.getBytes(StandardCharsets.UTF_8))
+                        .setContentType(MessageProperties.CONTENT_TYPE_JSON)
+                        .setContentEncoding(StandardCharsets.UTF_8.name())
+                        .setDeliveryMode(MessageDeliveryMode.PERSISTENT)
+                        .setMessageId(envelope.eventId())
+                        .setCorrelationId(envelope.traceId())
+                        .setTimestamp(new Date())
+                        .build();
+                rabbitTemplate.send(exchangeName, envelope.eventType(), message);
+            } catch (Exception ex) {
+                declared = false;
+                throw new IllegalStateException("RabbitMQ publish failed", ex);
+            }
         }
     }
 

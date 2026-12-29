@@ -1,5 +1,6 @@
 package com.shopops.order.service;
 
+import com.shopops.common.trace.TraceContextScope;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -19,6 +20,8 @@ public class OrderTimeoutScheduler {
 
     @Scheduled(fixedDelayString = "${shopops.order.timeout-scan-interval-ms:60000}")
     public void scan() {
-        timeoutService.scanExpiredOrders(LocalDateTime.now(ZoneOffset.UTC));
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-order-timeout")) {
+            timeoutService.scanExpiredOrders(LocalDateTime.now(ZoneOffset.UTC));
+        }
     }
 }

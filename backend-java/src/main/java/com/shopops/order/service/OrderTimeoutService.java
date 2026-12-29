@@ -1,5 +1,6 @@
 package com.shopops.order.service;
 
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.order.repository.OrderRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -23,23 +24,25 @@ public class OrderTimeoutService {
     }
 
     public int scanExpiredOrders(LocalDateTime now) {
-        int cancelled = 0;
-        int guard = 0;
-        while (guard < 100) {
-            List<String> ids = orderRepository.findExpiredPendingIds(now, batchSize);
-            if (ids.isEmpty()) {
-                break;
-            }
-            for (String id : ids) {
-                if (orderService.cancelExpiredOrder(id, now)) {
-                    cancelled++;
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-order-timeout")) {
+            int cancelled = 0;
+            int guard = 0;
+            while (guard < 100) {
+                List<String> ids = orderRepository.findExpiredPendingIds(now, batchSize);
+                if (ids.isEmpty()) {
+                    break;
+                }
+                for (String id : ids) {
+                    if (orderService.cancelExpiredOrder(id, now)) {
+                        cancelled++;
+                    }
+                }
+                guard++;
+                if (ids.size() < batchSize) {
+                    break;
                 }
             }
-            guard++;
-            if (ids.size() < batchSize) {
-                break;
-            }
+            return cancelled;
         }
-        return cancelled;
     }
 }

@@ -1,6 +1,8 @@
 package com.shopops.common.outbox;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.shopops.common.logging.LogSanitizer;
+import com.shopops.common.trace.TraceContextScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -55,28 +57,32 @@ public class OutboxRelayService {
         if (!enabled) {
             return;
         }
-        try {
-            relayOnce();
-        } catch (RuntimeException ex) {
-            log.warn("Outbox relay batch failed: {}", safeMessage(ex));
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-outbox-relay")) {
+            try {
+                relayOnce();
+            } catch (RuntimeException ex) {
+                log.warn("Outbox relay batch failed: {}", safeMessage(ex));
+            }
         }
     }
 
     /** Processes one due batch; explicitly callable by tests and operations tooling. */
     public int relayOnce() {
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        List<String> ids = repository.listDueIds(now, batchSize);
-        int published = 0;
-        for (String id : ids) {
-            try {
-                if (relayOne(id)) {
-                    published++;
+        try (TraceContextScope ignored = TraceContextScope.ensure("outbox-relay")) {
+            LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+            List<String> ids = repository.listDueIds(now, batchSize);
+            int published = 0;
+            for (String id : ids) {
+                try {
+                    if (relayOne(id)) {
+                        published++;
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("Outbox relay row {} failed: {}", id, safeMessage(ex));
                 }
-            } catch (RuntimeException ex) {
-                log.warn("Outbox relay row {} failed: {}", id, safeMessage(ex));
             }
+            return published;
         }
-        return published;
     }
 
     private boolean relayOne(String id) {
@@ -89,23 +95,27 @@ public class OutboxRelayService {
             if (row.nextAttemptAt() != null && row.nextAttemptAt().isAfter(now)) {
                 return false;
             }
-            OutboxEnvelope envelope;
-            try {
-                envelope = OutboxEnvelope.from(row, objectMapper);
-            } catch (RuntimeException ex) {
-                recordFailure(row, now, ex);
-                return false;
-            }
-            try {
-                publisher.publish(envelope);
-                int updated = repository.markPublished(id, now);
-                if (updated == 1) {
-                    return true;
+            String eventTrace = row.traceId() == null || row.traceId().isBlank()
+                    ? row.eventId() : row.traceId();
+            try (TraceContextScope ignored = TraceContextScope.openWithTrace(eventTrace)) {
+                OutboxEnvelope envelope;
+                try {
+                    envelope = OutboxEnvelope.from(row, objectMapper);
+                } catch (RuntimeException ex) {
+                    recordFailure(row, now, ex);
+                    return false;
                 }
-                return false;
-            } catch (RuntimeException ex) {
-                recordFailure(row, now, ex);
-                return false;
+                try {
+                    publisher.publish(envelope);
+                    int updated = repository.markPublished(id, now);
+                    if (updated == 1) {
+                        return true;
+                    }
+                    return false;
+                } catch (RuntimeException ex) {
+                    recordFailure(row, now, ex);
+                    return false;
+                }
             }
         });
         return Boolean.TRUE.equals(result);
@@ -134,7 +144,8 @@ public class OutboxRelayService {
         if (message == null || message.isBlank()) {
             message = ex.getClass().getSimpleName();
         }
-        String flattened = message.replaceAll("[\\r\\n\\t]+", " ").trim();
+        String flattened = LogSanitizer.sanitizeMessage(message)
+                .replaceAll("[\\r\\n\\t]+", " ").trim();
         return flattened.length() > 1024 ? flattened.substring(0, 1024) : flattened;
     }
 }

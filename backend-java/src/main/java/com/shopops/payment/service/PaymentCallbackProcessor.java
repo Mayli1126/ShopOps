@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shopops.common.error.ApiException;
 import com.shopops.common.error.ErrorCode;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.aftersales.repository.RefundRepository;
 import com.shopops.aftersales.service.RefundCallbackPayload;
 import com.shopops.order.repository.OrderRepository;
@@ -69,6 +70,13 @@ public class PaymentCallbackProcessor {
 
     public PaymentCallbackAck handle(String provider, String callbackId, String timestamp,
                                      String signature, byte[] rawBody, LocalDateTime now) {
+        try (TraceContextScope ignored = TraceContextScope.ensure("callback-payment")) {
+            return handleInScope(provider, callbackId, timestamp, signature, rawBody, now);
+        }
+    }
+
+    private PaymentCallbackAck handleInScope(String provider, String callbackId, String timestamp,
+                                             String signature, byte[] rawBody, LocalDateTime now) {
         PaymentAdapter adapter = adapterRegistry.require(provider);
         if (callbackId == null || callbackId.isBlank() || callbackId.length() > 128
                 || timestamp == null || timestamp.isBlank()

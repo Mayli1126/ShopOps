@@ -1,5 +1,6 @@
 package com.shopops.common.outbox;
 
+import com.shopops.common.logging.LogSanitizer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -78,7 +79,8 @@ public class OutboxRelayRepository {
         if (error == null || error.isBlank()) {
             return "publish failed";
         }
-        String safe = error.replaceAll("[\\r\\n\\t]+", " ").trim();
+        String safe = LogSanitizer.sanitizeMessage(error)
+                .replaceAll("[\\r\\n\\t]+", " ").trim();
         return safe.length() > 1024 ? safe.substring(0, 1024) : safe;
     }
 

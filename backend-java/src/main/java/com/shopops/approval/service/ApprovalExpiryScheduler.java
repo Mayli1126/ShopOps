@@ -1,5 +1,6 @@
 package com.shopops.approval.service;
 
+import com.shopops.common.trace.TraceContextScope;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -19,6 +20,8 @@ public class ApprovalExpiryScheduler {
 
     @Scheduled(fixedDelayString = "${shopops.approval.expiry-scan-interval-ms:60000}")
     public void scan() {
-        expiryService.scanExpiredApprovals(LocalDateTime.now(ZoneOffset.UTC));
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-approval-expiry")) {
+            expiryService.scanExpiredApprovals(LocalDateTime.now(ZoneOffset.UTC));
+        }
     }
 }

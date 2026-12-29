@@ -1,5 +1,6 @@
 package com.shopops.logistics.service;
 
+import com.shopops.common.trace.TraceContextScope;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -19,6 +20,8 @@ public class LogisticsStallScheduler {
 
     @Scheduled(fixedDelayString = "${shopops.logistics.stall-scan-interval-ms:60000}")
     public void scan() {
-        stallService.scanStalledLogistics(LocalDateTime.now(ZoneOffset.UTC));
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-logistics-stall")) {
+            stallService.scanStalledLogistics(LocalDateTime.now(ZoneOffset.UTC));
+        }
     }
 }

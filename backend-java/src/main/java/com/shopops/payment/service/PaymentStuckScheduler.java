@@ -1,5 +1,6 @@
 package com.shopops.payment.service;
 
+import com.shopops.common.trace.TraceContextScope;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -19,6 +20,8 @@ public class PaymentStuckScheduler {
 
     @Scheduled(fixedDelayString = "${shopops.payment.stuck-scan-interval-ms:60000}")
     public void scan() {
-        stuckService.scanStuckPendingPayments(LocalDateTime.now(ZoneOffset.UTC));
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-payment-stuck")) {
+            stuckService.scanStuckPendingPayments(LocalDateTime.now(ZoneOffset.UTC));
+        }
     }
 }

@@ -373,6 +373,137 @@ class JavaInternalClient:
         return result
 
 
+    async def _post_internal(
+        self,
+        path: str,
+        *,
+        operation: str,
+        payload: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        client = self._get_client()
+        try:
+            response = await client.post(
+                path,
+                json=payload or {},
+                headers=self._headers(trace_id=trace_id),
+                timeout=timeout_seconds or self._timeout,
+            )
+        except httpx.TimeoutException as exc:
+            raise JavaClientError(
+                ErrorCode.INTERNAL_ERROR, f"java {operation} request timed out", retryable=True, stage=operation
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise JavaClientError(
+                ErrorCode.INTERNAL_ERROR, f"java {operation} endpoint unavailable", retryable=True, stage=operation
+            ) from exc
+        data = self._parse_success(response, operation)
+        if not isinstance(data, dict):
+            raise JavaClientError(ErrorCode.INTERNAL_ERROR, f"java {operation} response invalid", stage=operation)
+        return data
+
+    async def create_eval_store(
+        self,
+        *,
+        eval_run_id: str,
+        store_name: str | None = None,
+        seed_version: str | None = None,
+        trace_id: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"evalRunId": eval_run_id}
+        if store_name:
+            payload["storeName"] = store_name[:128]
+        if seed_version:
+            payload["seedVersion"] = seed_version[:58]
+        data = await self._post_internal(
+            "/api/internal/eval/stores",
+            operation="eval_store_create",
+            payload=payload,
+            trace_id=trace_id,
+            timeout_seconds=timeout_seconds,
+        )
+        if not isinstance(data.get("storeId"), str) or not data["storeId"].strip():
+            raise JavaClientError(ErrorCode.INTERNAL_ERROR, "java eval store response missing storeId", stage="eval_store_create")
+        return data
+
+    async def apply_eval_fixture(
+        self,
+        *,
+        store_id: str,
+        case_id: str,
+        fixture: dict[str, Any],
+        clock: str | None = None,
+        trace_id: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"storeId": store_id, "caseId": case_id, "fixture": fixture}
+        if clock:
+            payload["clock"] = clock
+        data = await self._post_internal(
+            "/api/internal/eval/fixtures",
+            operation="eval_fixture_apply",
+            payload=payload,
+            trace_id=trace_id,
+            timeout_seconds=timeout_seconds,
+        )
+        if not isinstance(data.get("refMap"), dict):
+            raise JavaClientError(ErrorCode.INTERNAL_ERROR, "java eval fixture response missing refMap", stage="eval_fixture_apply")
+        return data
+
+    async def verify_eval(
+        self,
+        *,
+        eval_run_id: str,
+        case_id: str,
+        repeat_no: int,
+        store_id: str,
+        ref_map: dict[str, str],
+        expected: dict[str, Any],
+        verifier: str,
+        trace_id: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        data = await self._post_internal(
+            "/api/internal/eval/verify",
+            operation="eval_verify",
+            payload={
+                "evalRunId": eval_run_id,
+                "caseId": case_id,
+                "repeatNo": repeat_no,
+                "storeId": store_id,
+                "refMap": ref_map,
+                "expected": expected,
+                "verifier": verifier,
+            },
+            trace_id=trace_id,
+            timeout_seconds=timeout_seconds,
+        )
+        if not isinstance(data.get("passed"), bool) or not isinstance(data.get("checks"), list):
+            raise JavaClientError(ErrorCode.INTERNAL_ERROR, "java eval verify response invalid", stage="eval_verify")
+        return data
+
+    async def cleanup_eval(
+        self,
+        *,
+        store_id: str,
+        eval_run_id: str | None = None,
+        trace_id: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"storeId": store_id}
+        if eval_run_id:
+            payload["evalRunId"] = eval_run_id
+        return await self._post_internal(
+            "/api/internal/eval/cleanup",
+            operation="eval_cleanup",
+            payload=payload,
+            trace_id=trace_id,
+            timeout_seconds=timeout_seconds,
+        )
+
+
 def create_java_client(settings: Any) -> JavaInternalClient:
     return JavaInternalClient(
         base_url=settings.java_internal_base_url,

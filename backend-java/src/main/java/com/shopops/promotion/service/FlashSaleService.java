@@ -8,6 +8,7 @@ import com.shopops.common.error.ErrorCode;
 import com.shopops.common.id.UuidV7;
 import com.shopops.common.idempotency.HttpIdempotencyCoordinator;
 import com.shopops.common.support.OpsSupport;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.common.web.PageQuery;
 import com.shopops.common.web.PageResult;
 import com.shopops.promotion.dto.FlashSaleActivityResponse;
@@ -341,47 +342,49 @@ public class FlashSaleService {
 
     /** Synchronizes SCHEDULED->ACTIVE and auto-END for one store (DB time authoritative). */
     public void syncStore(String storeId, LocalDateTime now) {
-        try {
-            transactionTemplate.executeWithoutResult(tx -> {
-                for (FlashActivityRow row : repository.listByStatusAndStartBefore("SCHEDULED",
-                        now)) {
-                    if (!storeId.equals(row.storeId())) {
-                        continue;
+        try (TraceContextScope traceScope = TraceContextScope.ensure("sched-flash-state")) {
+            try {
+                transactionTemplate.executeWithoutResult(tx -> {
+                    for (FlashActivityRow row : repository.listByStatusAndStartBefore("SCHEDULED",
+                            now)) {
+                        if (!storeId.equals(row.storeId())) {
+                            continue;
+                        }
+                        int updated = repository.updateActivityStatus(row.id(), row.version(),
+                                "SCHEDULED", "ACTIVE", null, now);
+                        if (updated == 1) {
+                            Map<String, Object> before = new LinkedHashMap<>();
+                            before.put("status", "SCHEDULED");
+                            Map<String, Object> after = new LinkedHashMap<>();
+                            after.put("activity_id", row.id());
+                            after.put("status", "ACTIVE");
+                            after.put("version", row.version() + 1);
+                            promotionSupport.audit(storeId, null, PromotionSupport.SOURCE_FLASH_STATE,
+                                    "FLASH_SALE_ACTIVITY", row.id(), "FLASH_SALE_ACTIVATED", before,
+                                    after);
+                            Map<String, Object> payload = new LinkedHashMap<>();
+                            payload.put("activity_id", row.id());
+                            payload.put("status", "ACTIVE");
+                            promotionSupport.emit("flash_sale.activity.changed", storeId,
+                                    "FLASH_SALE_ACTIVITY", row.id(), row.version() + 1, payload);
+                        }
                     }
-                    int updated = repository.updateActivityStatus(row.id(), row.version(),
-                            "SCHEDULED", "ACTIVE", null, now);
-                    if (updated == 1) {
-                        Map<String, Object> before = new LinkedHashMap<>();
-                        before.put("status", "SCHEDULED");
-                        Map<String, Object> after = new LinkedHashMap<>();
-                        after.put("activity_id", row.id());
-                        after.put("status", "ACTIVE");
-                        after.put("version", row.version() + 1);
-                        promotionSupport.audit(storeId, null, PromotionSupport.SOURCE_FLASH_STATE,
-                                "FLASH_SALE_ACTIVITY", row.id(), "FLASH_SALE_ACTIVATED", before,
-                                after);
-                        Map<String, Object> payload = new LinkedHashMap<>();
-                        payload.put("activity_id", row.id());
-                        payload.put("status", "ACTIVE");
-                        promotionSupport.emit("flash_sale.activity.changed", storeId,
-                                "FLASH_SALE_ACTIVITY", row.id(), row.version() + 1, payload);
+                    for (FlashActivityRow row : repository.listDueToEnd(now)) {
+                        if (!storeId.equals(row.storeId())) {
+                            continue;
+                        }
+                        FlashActivityRow locked = repository.findActivityByIdForUpdate(row.id())
+                                .orElse(null);
+                        if (locked == null || !Set.of("SCHEDULED", "ACTIVE", "PAUSED")
+                                .contains(locked.status())) {
+                            continue;
+                        }
+                        endLockedActivity(locked, null, PromotionSupport.SOURCE_FLASH_STATE, now);
                     }
-                }
-                for (FlashActivityRow row : repository.listDueToEnd(now)) {
-                    if (!storeId.equals(row.storeId())) {
-                        continue;
-                    }
-                    FlashActivityRow locked = repository.findActivityByIdForUpdate(row.id())
-                            .orElse(null);
-                    if (locked == null || !Set.of("SCHEDULED", "ACTIVE", "PAUSED")
-                            .contains(locked.status())) {
-                        continue;
-                    }
-                    endLockedActivity(locked, null, PromotionSupport.SOURCE_FLASH_STATE, now);
-                }
-            });
-        } catch (RuntimeException ignored) {
-            // best-effort lazy state sync; DB state remains authoritative and retried next call
+                });
+            } catch (RuntimeException ignored) {
+                // best-effort lazy state sync; DB state remains authoritative and retried next call
+            }
         }
     }
 

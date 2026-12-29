@@ -2,6 +2,7 @@ package com.shopops.approval.service;
 
 import com.shopops.approval.repository.ApprovalRepository;
 import com.shopops.approval.repository.ApprovalRows.ApprovalRow;
+import com.shopops.common.trace.TraceContextScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -39,47 +40,51 @@ public class ApprovalExpiryService {
     }
 
     public int scanExpiredApprovals(LocalDateTime now) {
-        int expired = 0;
-        for (int guard = 0; guard < 100; guard++) {
-            List<String> ids = approvalRepository.findExpiredCandidateIds(now, batchSize);
-            if (ids.isEmpty()) {
-                break;
-            }
-            int batchExpired = 0;
-            for (String id : ids) {
-                if (expireOne(id, now)) {
-                    batchExpired++;
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-approval-expiry")) {
+            int expired = 0;
+            for (int guard = 0; guard < 100; guard++) {
+                List<String> ids = approvalRepository.findExpiredCandidateIds(now, batchSize);
+                if (ids.isEmpty()) {
+                    break;
+                }
+                int batchExpired = 0;
+                for (String id : ids) {
+                    if (expireOne(id, now)) {
+                        batchExpired++;
+                    }
+                }
+                expired += batchExpired;
+                if (batchExpired == 0 || ids.size() < batchSize) {
+                    break;
                 }
             }
-            expired += batchExpired;
-            if (batchExpired == 0 || ids.size() < batchSize) {
-                break;
-            }
+            return expired;
         }
-        return expired;
     }
 
     public boolean expireOne(String approvalId, LocalDateTime now) {
-        try {
-            Boolean result = independentTx.execute(tx -> {
-                ApprovalRow row = approvalRepository.findByIdForUpdate(approvalId).orElse(null);
-                if (row == null) {
-                    return false;
-                }
-                if (!"PENDING".equals(row.status()) && !"APPROVED".equals(row.status())) {
-                    return false;
-                }
-                if (row.expiresAt().isAfter(now)) {
-                    return false;
-                }
-                lifecycleService.expireLocked(row, now, ApprovalEventService.SOURCE_WORKER);
-                return true;
-            });
-            return Boolean.TRUE.equals(result);
-        } catch (RuntimeException ex) {
-            log.warn("Expiry transition failed for approval {}: {}", approvalId,
-                    ex.getClass().getSimpleName());
-            return false;
+        try (TraceContextScope ignored = TraceContextScope.ensure("approval-expiry")) {
+            try {
+                Boolean result = independentTx.execute(tx -> {
+                    ApprovalRow row = approvalRepository.findByIdForUpdate(approvalId).orElse(null);
+                    if (row == null) {
+                        return false;
+                    }
+                    if (!"PENDING".equals(row.status()) && !"APPROVED".equals(row.status())) {
+                        return false;
+                    }
+                    if (row.expiresAt().isAfter(now)) {
+                        return false;
+                    }
+                    lifecycleService.expireLocked(row, now, ApprovalEventService.SOURCE_WORKER);
+                    return true;
+                });
+                return Boolean.TRUE.equals(result);
+            } catch (RuntimeException ex) {
+                log.warn("Expiry transition failed for approval {}: {}", approvalId,
+                        ex.getClass().getSimpleName());
+                return false;
+            }
         }
     }
 }

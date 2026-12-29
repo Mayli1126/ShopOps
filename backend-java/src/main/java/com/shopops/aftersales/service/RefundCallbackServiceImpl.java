@@ -9,8 +9,10 @@ import com.shopops.common.error.ApiException;
 import com.shopops.common.error.ErrorCode;
 import com.shopops.common.event.ProcessedEventService;
 import com.shopops.common.id.UuidV7;
+import com.shopops.common.logging.LogSanitizer;
 import com.shopops.common.outbox.OutboxEventCommand;
 import com.shopops.common.outbox.OutboxEventService;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.order.repository.OrderRepository;
 import com.shopops.order.repository.OrderRows.OrderRow;
 import com.shopops.payment.dto.PaymentCallbackAck;
@@ -77,10 +79,12 @@ public class RefundCallbackServiceImpl implements RefundCallbackExtension {
     @Override
     public PaymentCallbackAck handle(String provider, String callbackId, JsonNode envelope,
                                      LocalDateTime now) {
-        RefundCallbackPayload payload = RefundCallbackPayload.parse(envelope.get("payload"));
-        String eventType = envelope.get("event_type").asText();
-        return transactionTemplate.execute(tx ->
-                processInTx(provider, callbackId, eventType, payload, now));
+        try (TraceContextScope ignored = TraceContextScope.ensure("callback-refund")) {
+            RefundCallbackPayload payload = RefundCallbackPayload.parse(envelope.get("payload"));
+            String eventType = envelope.get("event_type").asText();
+            return transactionTemplate.execute(tx ->
+                    processInTx(provider, callbackId, eventType, payload, now));
+        }
     }
 
     private PaymentCallbackAck processInTx(String provider, String callbackId, String eventType,
@@ -249,10 +253,11 @@ public class RefundCallbackServiceImpl implements RefundCallbackExtension {
         if (updated != 1) {
             throw new ApiException(ErrorCode.REFUND_STATE_CONFLICT, "退款状态并发冲突");
         }
+        String safeFailureReason = LogSanitizer.sanitizeMessage(failureReason);
         Map<String, Object> payloadOut = new LinkedHashMap<>();
         payloadOut.put("refund_id", refund.id());
         payloadOut.put("order_id", refund.orderId());
-        payloadOut.put("failure_reason", failureReason);
+        payloadOut.put("failure_reason", safeFailureReason);
         outboxEventService.append(new OutboxEventCommand(UuidV7.nextString(), "refund.failed",
                 refund.storeId(), "REFUND", refund.id(), refund.version() + 1, payloadOut, null));
         Map<String, Object> before = new LinkedHashMap<>();
@@ -264,7 +269,7 @@ public class RefundCallbackServiceImpl implements RefundCallbackExtension {
         after.put("status", "FAILED");
         after.put("amount_cents", refund.amountCents());
         after.put("callback_id", callbackId);
-        after.put("failure_reason", RefundSupport.truncate(failureReason, 256));
+        after.put("failure_reason", RefundSupport.truncate(safeFailureReason, 256));
         securityAuditService.recordStore(refund.storeId(), "SYSTEM", null,
                 RefundActionSupport.SOURCE_REFUND_CALLBACK, "REFUND", refund.id(),
                 "REFUND_FAILED", before, after);

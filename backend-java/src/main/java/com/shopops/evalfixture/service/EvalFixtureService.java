@@ -12,6 +12,7 @@ import com.shopops.common.json.JsonCanonicalizer;
 import com.shopops.common.support.OpsSupport;
 import com.shopops.common.trace.TraceContext;
 import com.shopops.common.trace.TraceContextHolder;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.evalfixture.dto.EvalFixtureRequest;
 import com.shopops.evalfixture.dto.EvalFixtureResult;
 import com.shopops.evalfixture.service.EvalStoreService.StoreInfo;
@@ -90,6 +91,12 @@ public class EvalFixtureService {
     }
 
     public EvalFixtureResult apply(EvalFixtureRequest request) {
+        try (TraceContextScope ignored = TraceContextScope.ensure("eval-fixture")) {
+            return applyInScope(request);
+        }
+    }
+
+    private EvalFixtureResult applyInScope(EvalFixtureRequest request) {
         if (request == null) {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, "请求体不能为空");
         }

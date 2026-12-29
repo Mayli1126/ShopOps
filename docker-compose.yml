@@ -35,7 +35,10 @@ x-app-env: &app-env
   MODEL_PROVIDER: "${MODEL_PROVIDER:-fake}"
   EMBEDDING_BACKEND: "${EMBEDDING_BACKEND:-local}"
   EMBEDDING_MODEL: "${EMBEDDING_MODEL:-BAAI/bge-small-zh-v1.5}"
-  RERANKER_MODEL: "${RERANKER_MODEL:-BAAI/bge-reranker-base}"
+  RERANKER_BACKEND: "${RERANKER_BACKEND:-local}"
+  RERANKER_MODEL: "${RERANKER_MODEL:-BAAI/bge-reranker-v2-m3}"
+  HUGGINGFACE_CACHE_DIR: "${HUGGINGFACE_CACHE_DIR:-/data/huggingface}"
+  KNOWLEDGE_SEED_FILE: "${KNOWLEDGE_SEED_FILE:-/seed/policy-sop-seed.json}"
   CORS_ALLOW_ORIGINS: "${CORS_ALLOW_ORIGINS:-http://localhost}"
   LOG_LEVEL: "${LOG_LEVEL:-INFO}"
   SHOPOPS_SEED_PASSWORD: "${SHOPOPS_SEED_PASSWORD:-change-me-seed-password}"
@@ -164,6 +167,8 @@ services:
     build:
       context: ./agent-python
       dockerfile: Dockerfile
+      args:
+        INSTALL_MODELS: "${INSTALL_MODELS:-false}"
     image: shopops/agent-python:t01
     profiles: ["core", "observability"]
     restart: unless-stopped
@@ -172,6 +177,8 @@ services:
     volumes:
       - ./deploy/secrets:/app/deploy/secrets:ro
       - ./specs/tools:/specs/tools:ro
+      - ${SHOPOPS_HF_CACHE_DIR:-./deploy/models/huggingface}:/data/huggingface:ro
+      - ${SHOPOPS_KNOWLEDGE_SEED_FILE:-./backend-java/src/main/resources/seed/knowledge/policy-sop-seed.json}:/seed/policy-sop-seed.json:ro
       - model_cache:/data/models
     ports:
       - "127.0.0.1:${AGENT_PYTHON_PORT:-8000}:8000"

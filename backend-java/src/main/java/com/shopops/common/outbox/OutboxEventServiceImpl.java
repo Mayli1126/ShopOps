@@ -42,7 +42,7 @@ public class OutboxEventServiceImpl implements OutboxEventService {
         entity.setAggregateVersion(command.aggregateVersion());
         String traceId = command.traceId();
         if (traceId == null || traceId.isBlank()) {
-            traceId = TraceContextHolder.current().map(TraceContext::traceId).orElse(null);
+            traceId = TraceContextHolder.current().map(TraceContext::traceId).orElse(eventId);
         }
         entity.setTraceId(traceId);
         if (command.payload() == null) {

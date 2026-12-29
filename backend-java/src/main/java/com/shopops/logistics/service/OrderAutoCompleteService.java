@@ -6,6 +6,7 @@ import com.shopops.common.error.ErrorCode;
 import com.shopops.common.id.UuidV7;
 import com.shopops.common.outbox.OutboxEventCommand;
 import com.shopops.common.outbox.OutboxEventService;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.order.repository.OrderRepository;
 import com.shopops.order.repository.OrderRows.OrderRow;
 import org.springframework.beans.factory.annotation.Value;
@@ -50,19 +51,21 @@ public class OrderAutoCompleteService {
     }
 
     public int scanAutoCompleteOrders(LocalDateTime now) {
-        List<OrderRow> candidates = orderRepository.findDeliveredAutoCompleteCandidates(batchSize);
-        int completed = 0;
-        for (OrderRow candidate : candidates) {
-            int days = configService.autoCompleteDays(candidate.storeId());
-            if (!isDue(candidate, days, now)) {
-                continue;
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-order-auto-complete")) {
+            List<OrderRow> candidates = orderRepository.findDeliveredAutoCompleteCandidates(batchSize);
+            int completed = 0;
+            for (OrderRow candidate : candidates) {
+                int days = configService.autoCompleteDays(candidate.storeId());
+                if (!isDue(candidate, days, now)) {
+                    continue;
+                }
+                Boolean changed = transactionTemplate.execute(tx -> completeInTx(candidate.id(), now));
+                if (Boolean.TRUE.equals(changed)) {
+                    completed++;
+                }
             }
-            Boolean changed = transactionTemplate.execute(tx -> completeInTx(candidate.id(), now));
-            if (Boolean.TRUE.equals(changed)) {
-                completed++;
-            }
+            return completed;
         }
-        return completed;
     }
 
     private boolean isDue(OrderRow order, int days, LocalDateTime now) {

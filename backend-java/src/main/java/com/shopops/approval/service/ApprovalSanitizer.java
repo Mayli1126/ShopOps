@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import com.shopops.common.logging.LogSanitizer;
 import org.springframework.stereotype.Component;
 
 import java.util.Iterator;
@@ -99,6 +100,7 @@ public class ApprovalSanitizer {
                 Matcher.quoteReplacement(maskPhone(match.group(1))));
         result = EMAIL_PATTERN.matcher(result).replaceAll(match ->
                 Matcher.quoteReplacement(maskEmail(match.group())));
+        result = LogSanitizer.sanitizeMessage(result);
         return truncate(result, maxLength);
     }
 

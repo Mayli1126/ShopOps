@@ -1,5 +1,6 @@
 package com.shopops.logistics.service;
 
+import com.shopops.common.trace.TraceContextScope;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -19,6 +20,8 @@ public class OrderAutoCompleteScheduler {
 
     @Scheduled(fixedDelayString = "${shopops.logistics.auto-complete-scan-interval-ms:60000}")
     public void scan() {
-        autoCompleteService.scanAutoCompleteOrders(LocalDateTime.now(ZoneOffset.UTC));
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-order-auto-complete")) {
+            autoCompleteService.scanAutoCompleteOrders(LocalDateTime.now(ZoneOffset.UTC));
+        }
     }
 }

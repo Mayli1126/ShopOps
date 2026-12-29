@@ -43,7 +43,8 @@ public class AuditLogServiceImpl implements AuditLogService {
         entity.setRunId(command.runId());
         String traceId = command.traceId();
         if (traceId == null || traceId.isBlank()) {
-            traceId = TraceContextHolder.current().map(TraceContext::traceId).orElse(null);
+            traceId = TraceContextHolder.current().map(TraceContext::traceId)
+                    .orElseGet(() -> TraceContext.generate().traceId());
         }
         entity.setTraceId(traceId);
         auditLogMapper.insert(entity);

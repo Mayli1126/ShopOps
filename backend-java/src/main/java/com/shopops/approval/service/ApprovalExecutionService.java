@@ -13,6 +13,7 @@ import com.shopops.approval.spi.ActionExecutionResult;
 import com.shopops.approval.spi.ActionHandler;
 import com.shopops.common.error.ApiException;
 import com.shopops.common.error.ErrorCode;
+import com.shopops.common.trace.TraceContextScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -76,25 +77,27 @@ public class ApprovalExecutionService {
     }
 
     public DispatchResult dispatch(String approvalId, LocalDateTime now) {
-        Phase1Outcome outcome;
-        try {
-            outcome = phase1Template.execute(tx -> executePhase1InTx(approvalId, now));
-        } catch (RuntimeException ex) {
-            ActionExecutionException failure = classify(ex);
-            recordFailureIndependently(approvalId, failure, now);
-            return new DispatchResult(true, false, true);
-        }
-        if (outcome == null) {
+        try (TraceContextScope ignored = TraceContextScope.ensure("approval-execution")) {
+            Phase1Outcome outcome;
+            try {
+                outcome = phase1Template.execute(tx -> executePhase1InTx(approvalId, now));
+            } catch (RuntimeException ex) {
+                ActionExecutionException failure = classify(ex);
+                recordFailureIndependently(approvalId, failure, now);
+                return new DispatchResult(true, false, true);
+            }
+            if (outcome == null) {
+                return new DispatchResult(false, false, false);
+            }
+            if (outcome == Phase1Outcome.EXECUTED) {
+                return new DispatchResult(true, true, false);
+            }
+            if (outcome == Phase1Outcome.EXPIRED) {
+                expireApprovedIndependently(approvalId, now);
+                return new DispatchResult(true, false, false);
+            }
             return new DispatchResult(false, false, false);
         }
-        if (outcome == Phase1Outcome.EXECUTED) {
-            return new DispatchResult(true, true, false);
-        }
-        if (outcome == Phase1Outcome.EXPIRED) {
-            expireApprovedIndependently(approvalId, now);
-            return new DispatchResult(true, false, false);
-        }
-        return new DispatchResult(false, false, false);
     }
 
     private Phase1Outcome executePhase1InTx(String approvalId, LocalDateTime now) {
@@ -238,16 +241,18 @@ public class ApprovalExecutionService {
      * latest EXECUTION_RETRY_SCHEDULED.created_at + backoff[attempts-1] gates the next attempt.
      */
     public int scanDueExecutions(LocalDateTime now) {
-        List<ApprovalRow> candidates = approvalRepository.findApprovedCandidates(batchSize);
-        int dispatched = 0;
-        for (ApprovalRow row : candidates) {
-            if (!isDue(row, now)) {
-                continue;
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-approval-execution")) {
+            List<ApprovalRow> candidates = approvalRepository.findApprovedCandidates(batchSize);
+            int dispatched = 0;
+            for (ApprovalRow row : candidates) {
+                if (!isDue(row, now)) {
+                    continue;
+                }
+                dispatch(row.id(), now);
+                dispatched++;
             }
-            dispatch(row.id(), now);
-            dispatched++;
+            return dispatched;
         }
-        return dispatched;
     }
 
     private boolean isDue(ApprovalRow row, LocalDateTime now) {

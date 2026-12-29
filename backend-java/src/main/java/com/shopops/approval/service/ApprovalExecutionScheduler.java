@@ -1,5 +1,6 @@
 package com.shopops.approval.service;
 
+import com.shopops.common.trace.TraceContextScope;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -19,6 +20,8 @@ public class ApprovalExecutionScheduler {
 
     @Scheduled(fixedDelayString = "${shopops.approval.execution-scan-interval-ms:5000}")
     public void scan() {
-        dispatcher.scanDueExecutions(LocalDateTime.now(ZoneOffset.UTC));
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-approval-execution")) {
+            dispatcher.scanDueExecutions(LocalDateTime.now(ZoneOffset.UTC));
+        }
     }
 }

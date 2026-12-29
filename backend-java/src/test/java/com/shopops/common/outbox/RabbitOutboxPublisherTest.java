@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.MDC;
 import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.Message;
@@ -13,15 +14,18 @@ import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -43,10 +47,18 @@ class RabbitOutboxPublisherTest {
                 "2026-12-27T10:11:12.123Z", "trace-rabbit-1",
                 "00000000-0000-7000-8000-000000000003", "SUPPORT_TICKET",
                 "00000000-0000-7000-8000-000000000001", 2L, payload);
+        List<String> mdcTraces = new ArrayList<>();
+        doAnswer(invocation -> {
+            mdcTraces.add(MDC.get("trace_id"));
+            return null;
+        }).when(template).send(eq("shopops.events"), eq("support.ticket.updated"), any(Message.class));
 
         publisher.publish(envelope);
         // Topology declared once even across multiple publishes.
         publisher.publish(envelope);
+
+        assertEquals(List.of("trace-rabbit-1", "trace-rabbit-1"), mdcTraces);
+        assertNull(MDC.get("trace_id"));
 
         ArgumentCaptor<TopicExchange> exchangeCaptor = ArgumentCaptor.forClass(TopicExchange.class);
         verify(admin).declareExchange(exchangeCaptor.capture());

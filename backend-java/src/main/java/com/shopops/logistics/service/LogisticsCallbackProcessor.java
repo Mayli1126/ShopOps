@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shopops.common.error.ApiException;
 import com.shopops.common.error.ErrorCode;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.logistics.adapter.LogisticsAdapter;
 import com.shopops.logistics.adapter.LogisticsAdapterRegistry;
 import com.shopops.logistics.dto.LogisticsCallbackAck;
@@ -52,6 +53,13 @@ public class LogisticsCallbackProcessor {
 
     public LogisticsCallbackAck handle(String provider, String callbackId, String timestamp,
                                        String signature, byte[] rawBody, LocalDateTime now) {
+        try (TraceContextScope ignored = TraceContextScope.ensure("callback-logistics")) {
+            return handleInScope(provider, callbackId, timestamp, signature, rawBody, now);
+        }
+    }
+
+    private LogisticsCallbackAck handleInScope(String provider, String callbackId, String timestamp,
+                                               String signature, byte[] rawBody, LocalDateTime now) {
         LogisticsAdapter adapter = adapterRegistry.require(provider);
         if (callbackId == null || callbackId.isBlank() || callbackId.length() > 128
                 || timestamp == null || timestamp.isBlank()

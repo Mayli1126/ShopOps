@@ -6,6 +6,7 @@ import com.shopops.common.error.ErrorCode;
 import com.shopops.common.id.UuidV7;
 import com.shopops.common.support.OpsSupport;
 import com.shopops.common.trace.TraceContextHolder;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.evalfixture.dto.EvalOperationAccepted;
 import com.shopops.evalfixture.dto.EvalStoreCreateRequest;
 import com.shopops.evalfixture.dto.EvalStoreResult;
@@ -46,6 +47,12 @@ public class EvalStoreService {
     }
 
     public EvalStoreResult create(EvalStoreCreateRequest request) {
+        try (TraceContextScope ignored = TraceContextScope.ensure("eval-store")) {
+            return createInScope(request);
+        }
+    }
+
+    private EvalStoreResult createInScope(EvalStoreCreateRequest request) {
         if (request == null) {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, "请求体不能为空");
         }
@@ -96,6 +103,12 @@ public class EvalStoreService {
     }
 
     public EvalOperationAccepted cleanup(String storeIdRaw, String evalRunIdRaw) {
+        try (TraceContextScope ignored = TraceContextScope.ensure("eval-store")) {
+            return cleanupInScope(storeIdRaw, evalRunIdRaw);
+        }
+    }
+
+    private EvalOperationAccepted cleanupInScope(String storeIdRaw, String evalRunIdRaw) {
         String storeId = OpsSupport.requireUuid(storeIdRaw, "store_id");
         StoreInfo store = findStore(storeId);
         if (store == null) {

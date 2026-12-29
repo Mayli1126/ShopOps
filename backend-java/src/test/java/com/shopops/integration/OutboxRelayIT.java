@@ -7,16 +7,19 @@ import com.shopops.common.outbox.OutboxEventService;
 import com.shopops.common.outbox.OutboxPublisher;
 import com.shopops.common.outbox.OutboxRelayRepository;
 import com.shopops.common.outbox.OutboxRelayService;
+import com.shopops.common.trace.TraceContextHolder;
 import com.shopops.support.ApprovalTestBase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.MockBean;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -75,8 +79,16 @@ class OutboxRelayIT extends ApprovalTestBase {
         assertNull(row.get("published_at"));
         LocalDateTime createdAt = local(row.get("created_at"));
 
-        doNothing().when(publisher).publish(any(OutboxEnvelope.class));
+        List<String> publisherMdcTraces = new ArrayList<>();
+        doAnswer(invocation -> {
+            publisherMdcTraces.add(MDC.get("trace_id"));
+            return null;
+        }).when(publisher).publish(any(OutboxEnvelope.class));
         assertEquals(1, relayService.relayOnce());
+        assertEquals(List.of("trace-outbox-0001"), publisherMdcTraces);
+        assertNull(MDC.get("trace_id"));
+        assertNull(MDC.get("request_id"));
+        assertTrue(TraceContextHolder.current().isEmpty());
 
         ArgumentCaptor<OutboxEnvelope> captor = ArgumentCaptor.forClass(OutboxEnvelope.class);
         verify(publisher).publish(captor.capture());
@@ -146,11 +158,21 @@ class OutboxRelayIT extends ApprovalTestBase {
         LocalDateTime past = LocalDateTime.now(ZoneOffset.UTC).minusSeconds(1);
         jdbcTemplate.update("UPDATE outbox_events SET next_attempt_at = ?, updated_at = ? WHERE id = ?",
                 past, past, rowId);
+        List<String> retryMdcTraces = new ArrayList<>();
+        doAnswer(invocation -> {
+            retryMdcTraces.add(MDC.get("trace_id"));
+            return null;
+        }).when(publisher).publish(any(OutboxEnvelope.class));
         assertEquals(1, relayService.relayOnce());
         ArgumentCaptor<OutboxEnvelope> captor = ArgumentCaptor.forClass(OutboxEnvelope.class);
         verify(publisher).publish(captor.capture());
         // trace_id null fallback is deterministic event_id so the envelope remains valid.
         assertEquals(eventId, captor.getValue().traceId());
+        assertEquals(List.of(eventId), retryMdcTraces);
+        assertNull(MDC.get("trace_id"));
+        assertTrue(TraceContextHolder.current().isEmpty());
+        assertEquals(eventId, jdbcTemplate.queryForObject(
+                "SELECT trace_id FROM outbox_events WHERE id = ?", String.class, rowId));
         Map<String, Object> published = jdbcTemplate.queryForMap(
                 "SELECT status, retry_count, published_at, last_error FROM outbox_events WHERE id = ?",
                 rowId);

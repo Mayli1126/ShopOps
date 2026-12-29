@@ -6,6 +6,7 @@ import com.shopops.common.id.UuidV7;
 import com.shopops.common.outbox.OutboxEventCommand;
 import com.shopops.common.outbox.OutboxEventService;
 import com.shopops.common.support.OpsSupport;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.order.dto.AddressSnapshot;
 import com.shopops.order.repository.AddressRepository;
 import com.shopops.order.repository.OrderRepository;
@@ -78,34 +79,38 @@ public class FlashSaleOrderWorker {
         if (!enabled) {
             return;
         }
-        try {
-            processPending(batchSize);
-        } catch (RuntimeException ex) {
-            log.warn("Flash sale order worker scan failed: {}", ex.getClass().getSimpleName());
+        try (TraceContextScope ignored = TraceContextScope.ensure("worker-flash-order")) {
+            try {
+                processPending(batchSize);
+            } catch (RuntimeException ex) {
+                log.warn("Flash sale order worker scan failed: {}", ex.getClass().getSimpleName());
+            }
         }
     }
 
     public int processPending(int limit) {
-        int processed = 0;
-        List<FlashRecordRow> pending = repository.listPendingRecords(Math.max(1, limit));
-        for (FlashRecordRow record : pending) {
-            try {
-                if (processOne(record.id())) {
-                    processed++;
-                }
-            } catch (WorkerFailure failure) {
+        try (TraceContextScope ignored = TraceContextScope.ensure("worker-flash-order")) {
+            int processed = 0;
+            List<FlashRecordRow> pending = repository.listPendingRecords(Math.max(1, limit));
+            for (FlashRecordRow record : pending) {
                 try {
-                    markFailed(record.id(), failure.getMessage());
+                    if (processOne(record.id())) {
+                        processed++;
+                    }
+                } catch (WorkerFailure failure) {
+                    try {
+                        markFailed(record.id(), failure.getMessage());
+                    } catch (RuntimeException ex) {
+                        log.warn("Flash sale worker failure writeback failed for record {}",
+                                record.id());
+                    }
                 } catch (RuntimeException ex) {
-                    log.warn("Flash sale worker failure writeback failed for record {}",
-                            record.id());
+                    log.warn("Flash sale worker transient error for record {}: {}",
+                            record.id(), ex.getClass().getSimpleName());
                 }
-            } catch (RuntimeException ex) {
-                log.warn("Flash sale worker transient error for record {}: {}",
-                        record.id(), ex.getClass().getSimpleName());
             }
+            return processed;
         }
-        return processed;
     }
 
     private boolean processOne(String recordId) {

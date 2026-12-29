@@ -65,6 +65,10 @@ class FakeReranker:
 class LocalCrossEncoderReranker:
     """Lazy sentence-transformers CrossEncoder reranker (BGE reranker by default)."""
 
+    # BGE cross-encoder scores are sigmoid probabilities; below this floor a
+    # candidate is treated as no-answer evidence and filtered out.
+    relevance_floor = 0.01
+
     def __init__(self, model_name: str, cache_dir: Path | str | None = None) -> None:
         self.model_name = model_name
         self.cache_dir = resolve_hf_cache_folder(cache_dir)
@@ -81,12 +85,17 @@ class LocalCrossEncoderReranker:
                 "`pip install -e '.[models]'` and mount the HuggingFace cache, or use RERANKER_BACKEND=fake"
             ) from exc
         try:
-            kwargs: dict[str, Any] = {}
+            kwargs: dict[str, Any] = {"local_files_only": True}
             if self.cache_dir:
                 kwargs["cache_folder"] = self.cache_dir
-            model = CrossEncoder(self.model_name, **kwargs)
-        except TypeError:
-            model = CrossEncoder(self.model_name)
+            try:
+                model = CrossEncoder(self.model_name, **kwargs)
+            except TypeError:
+                kwargs.pop("local_files_only", None)
+                try:
+                    model = CrossEncoder(self.model_name, **kwargs)
+                except TypeError:
+                    model = CrossEncoder(self.model_name)
         except Exception as exc:
             raise RagDependencyError(
                 f"failed to load reranker model {self.model_name}: {type(exc).__name__}"

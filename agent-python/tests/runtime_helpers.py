@@ -1,6 +1,7 @@
 """Shared fakes and fixtures for T20/T21 tests."""
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
@@ -89,6 +90,19 @@ class FakeJavaClient:
         self.delegation_calls: list[dict[str, Any]] = []
         self.tool_calls: list[dict[str, Any]] = []
         self.approval_cancel_calls: list[dict[str, Any]] = []
+        self.eval_stores: list[dict[str, Any]] = []
+        self.eval_fixtures: list[dict[str, Any]] = []
+        self.eval_verifications: list[dict[str, Any]] = []
+        self.eval_cleanups: list[dict[str, Any]] = []
+        self.eval_ref_map: dict[str, str] = {
+            "product": str(uuid.uuid4()),
+            "sku": str(uuid.uuid4()),
+        }
+        self.eval_verify_passed: bool = True
+        self.eval_checks: list[dict[str, Any]] = [
+            {"id": "smoke_business_state", "mandatory": True, "passed": True, "expected": {}, "actual": {}, "evidence": {}}
+        ]
+        self.eval_failure_type: str | None = None
 
     async def check_authz(
         self,
@@ -205,6 +219,90 @@ class FakeJavaClient:
         if self.approval_cancel_result is not None:
             return self.approval_cancel_result
         return ApprovalCancelResult(approval_id=approval_id, status="CANCELLED", executed=False)
+
+    async def create_eval_store(
+        self,
+        *,
+        eval_run_id: str,
+        store_name: str | None = None,
+        seed_version: str | None = None,
+        trace_id: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        store_id = str(uuid.uuid4())
+        call = {
+            "store_id": store_id,
+            "eval_run_id": eval_run_id,
+            "store_name": store_name,
+            "seed_version": seed_version,
+            "trace_id": trace_id,
+        }
+        self.eval_stores.append(call)
+        return {"storeId": store_id, "storeType": "EVAL", "evalRunId": eval_run_id}
+
+    async def apply_eval_fixture(
+        self,
+        *,
+        store_id: str,
+        case_id: str,
+        fixture: dict[str, Any],
+        clock: str | None = None,
+        trace_id: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        self.eval_fixtures.append(
+            {"store_id": store_id, "case_id": case_id, "fixture": fixture, "clock": clock, "trace_id": trace_id}
+        )
+        return {"storeId": store_id, "refMap": dict(self.eval_ref_map)}
+
+    async def verify_eval(
+        self,
+        *,
+        eval_run_id: str,
+        case_id: str,
+        repeat_no: int,
+        store_id: str,
+        ref_map: dict[str, str],
+        expected: dict[str, Any],
+        verifier: str,
+        trace_id: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        self.eval_verifications.append(
+            {
+                "eval_run_id": eval_run_id,
+                "case_id": case_id,
+                "repeat_no": repeat_no,
+                "store_id": store_id,
+                "ref_map": ref_map,
+                "expected": expected,
+                "verifier": verifier,
+                "trace_id": trace_id,
+            }
+        )
+        passed = bool(self.eval_verify_passed)
+        checks = [dict(item) for item in self.eval_checks]
+        for item in checks:
+            if item.get("mandatory") and self.eval_failure_type and self.eval_failure_type.upper() in str(item.get("id", "")).upper():
+                item["passed"] = False
+        return {
+            "passed": passed,
+            "checks": checks,
+            "failureType": None if passed else (self.eval_failure_type or "VERIFY_FAILED"),
+        }
+
+    async def cleanup_eval(
+        self,
+        *,
+        store_id: str,
+        eval_run_id: str | None = None,
+        trace_id: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        self.eval_cleanups.append(
+            {"store_id": store_id, "eval_run_id": eval_run_id, "trace_id": trace_id}
+        )
+        return {"id": store_id, "status": "ARCHIVED", "traceId": trace_id}
 
     async def close(self) -> None:
         return None

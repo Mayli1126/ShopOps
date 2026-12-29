@@ -9,7 +9,7 @@ CONFIRMATION/APPROVAL 等待与读工具恢复验证）与补强后的 P1 MCP Se
 HITL Approval 关联真实 Run、续传/取消最小闭环）。
 T25 多 Agent 受控协作已实现：SINGLE/MULTI 混合路由（规则预路由 + 门控结构化分类器，`AGENT_MULTI_ENABLED` 默认开启）、
 主管 Agent + 六类只读专家（商品/库存/广告/客服/订单/营销）+ 只读审核 Agent、父子 Run/Trace/预算汇总、冲突优先级处理与主管统一 HITL 审批。
-评测（T30+）仍待后续任务。
+T30 Python 评测编排最小骨架已实现（cases 导入/查询、eval runs/results/report/cancel、Java internal eval 客户端与现有 Agent Run 路径串联；150 条数据集与完整指标待后续任务）。
 
 ## 目录结构
 
@@ -194,6 +194,16 @@ openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-p
     离线验证可加 `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`。
   - 容器内如需运行 seed 脚本且未打包 Java 种子资源，需额外挂载 seed 文件（如 `/seed/policy-sop-seed.json`）并设 `KNOWLEDGE_SEED_FILE`；
     若使用 Qdrant 需保证容器可访问 `QDRANT_URL`，并挂载 `/data/huggingface`（models 较大）以及已有 `model_cache:/data/models` 可选保留。
+    Dockerfile 已包含 `scripts/seed_knowledge.py` 与可选依赖构建参数：容器镜像安装真实模型依赖需
+    `docker build --build-arg INSTALL_MODELS=true -t shopops/agent-python:local-models agent-python`（或在 compose build args 设置
+    `INSTALL_MODELS: "true"`）；模型环境默认启用 `HF_HUB_OFFLINE=1`/`TRANSFORMERS_OFFLINE=1`，本地加载使用 `local_files_only=True`，
+    local CrossEncoder 对低于 0.01 的无关分数按无证据过滤。
+  - 真实 smoke 脚本：`scripts/smoke_local_models.py --seed-file /seed/policy-sop-seed.json`（或先执行 `scripts/seed_knowledge.py` 再跑查询；
+    输出模型名/维度/加载耗时/每次检索耗时与 document_id/version/chunk_id/rerank_score；无答案查询返回 `returned: 0`）。
+  - 可选门控测试：`LIVE_LOCAL_MODELS=1 HUGGINGFACE_CACHE_DIR=... pytest -q tests/test_live_local_models.py`。
+  - 真实 Python↔Java live smoke（默认跳过）：`tests/test_live_java_contract.py` 支持原 read-only 契约及 `LIVE_HITL_TOOL` +
+    `LIVE_HITL_ARGS_JSON` 的 delegation→read→HITL proposal→best-effort cancel 流程；所需 env：`LIVE_JAVA_BASE_URL`、
+    `LIVE_USER_JWT`、`LIVE_STORE_ID`、`LIVE_SERVICE_TOKEN`、`LIVE_RUN_ID`。
 
 ## T24 动态 Skill / 意图 / 客服工作流 / MCP
 
@@ -246,6 +256,21 @@ openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-p
 - 测试：`tests/test_routing.py`、`tests/test_multi_agent.py` 覆盖显式模式/自动路由/阈值/超时/非法输出/开关/注入、父子 Run/Trace/预算、
   专家越权拒绝、审核拒绝无证据与伪造证据/越权动作、冲突优先级与不可解 MANUAL、统一审批等待恢复验证不重复、取消/超时/预算/子 Run 不可领取。
 
+## T30 评测编排骨架（最小）
+
+- API（仅 PLATFORM_ADMIN，OpenAPI 契约）：`GET/POST /api/agent/eval/cases`、`POST/GET /api/agent/eval/runs`、
+  `GET /api/agent/eval/runs/{id}`、`GET .../results`、`GET .../report`、`POST .../cancel`；使用既有
+  `eval_cases/eval_runs/eval_results` 三张表，无新增表/DDL。
+- 编排：`app/eval/service.py` 异步执行 case × repeat：Java `/api/internal/eval/stores` 建隔离 EVAL 店 →
+  `/fixtures` 写入 initial_state 返回 ref_map → 现有 `RunService` 创建 Agent Run（按 case 自动路由，复用 Worker/Checkpoint/Trace）→
+  `/verify` 调 Java 确定性 Verifier → 写 `eval_results`（checks/failure_type/tokens/cost/latency）→ `/cleanup` 归档 EVAL 店 →
+  汇总 `report`（分母、任务指标、安全门禁、失败分类、效率）并支持取消/保留已完成结果。
+- Java 客户端 `app/tools/java_client.py` 新增 `create_eval_store/apply_eval_fixture/verify_eval/cleanup_eval`（X-Service-Token）；
+  测试用 `tests/test_eval_skeleton.py` 的 FakeJavaClient stub 验证完整链路。
+- 缺口：未造 150 条正式数据集；`initial_state.fixtures.policies` 的 Agent KB 写入、approval_script 自动审批脚本、多 Agent 单独报告
+  与完整 RAG/工具/审批指标聚合仍待 T30 后续；运行中 Java 容器需包含最新 `/api/internal/eval/**` 路由，且 EVAL 店 Agent 运行
+  需要可用的非平台管理员评测成员凭据（当前骨架复用调用者 JWT，平台管理员在真实 Java EVAL 店会被 StoreAuthzService 拒绝）。
+
 ## Qdrant 封装
 
 `app/rag/qdrant.py` 提供健康检查、collection 创建与 T23 向量追加/检索/按 document 删除适配；
@@ -263,10 +288,11 @@ scripts/healthcheck core
 容器入口 `scripts/entrypoint.sh` 先执行 `python -m alembic upgrade head`，成功后才启动 uvicorn；
 迁移失败直接退出，不吞错。镜像以非 root 用户运行，保留 `/health` Docker healthcheck。
 Dockerfile 支持构建参数 `PIP_INDEX_URL`（默认 `https://pypi.tuna.tsinghua.edu.cn/simple`），
-在其它网络环境可通过 `docker build --build-arg PIP_INDEX_URL=https://pypi.org/simple ...` 覆盖。
+在其它网络环境可通过 `docker build --build-arg PIP_INDEX_URL=https://pypi.org/simple ...` 覆盖；
+可选 `INSTALL_MODELS=true` 安装 `.[models]`（sentence-transformers + torch），默认 false 保持核心镜像与 CI 轻量。
 
 ## 当前不在范围
 
-- T30+ 评测；前端知识页面；MCP 外部工具（Client）二期与服务端会话推送。
+- T30 150 条数据集/完整评测指标与 Judge/审批脚本；前端知识/评测页面；MCP 外部工具（Client）二期与服务端会话推送。
 - `/metrics` 指标接口留给后续观测任务。
 - 不修改冻结契约 `specs/**`；Python 不访问 `shopops` 业务库；写工具只经 Java Action Registry/白名单。

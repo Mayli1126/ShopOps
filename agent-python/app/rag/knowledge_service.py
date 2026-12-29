@@ -1139,7 +1139,10 @@ class KnowledgeService:
             )
         except RagDependencyError as exc:
             raise AppError(ErrorCode.INTERNAL_ERROR, str(exc), stage="rag") from exc
-        min_score = float(getattr(self.settings, "rag_min_rerank_score", 0.0) or 0.0)
+        min_score = max(
+            float(getattr(self.settings, "rag_min_rerank_score", 0.0) or 0.0),
+            float(getattr(self.reranker, "relevance_floor", 0.0) or 0.0),
+        )
         scored: list[tuple[float, float, str, _EligibleChunk]] = []
         seen_indexes: set[int] = set()
         for hit in reranked:

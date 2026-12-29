@@ -4,6 +4,7 @@ import com.shopops.common.audit.SecurityAuditService;
 import com.shopops.common.id.UuidV7;
 import com.shopops.common.outbox.OutboxEventCommand;
 import com.shopops.common.outbox.OutboxEventService;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.logistics.repository.LogisticsRepository;
 import com.shopops.logistics.repository.LogisticsRows.LogisticsEventRow;
 import com.shopops.logistics.repository.LogisticsRows.LogisticsRow;
@@ -58,22 +59,24 @@ public class LogisticsStallService {
     }
 
     public int scanStalledLogistics(LocalDateTime now) {
-        List<LogisticsRow> candidates = logisticsRepository.findStallCandidates(batchSize);
-        Map<String, LogisticsConfigService.StallConfig> configCache = new HashMap<>();
-        int detected = 0;
-        for (LogisticsRow candidate : candidates) {
-            LogisticsConfigService.StallConfig config = configCache.computeIfAbsent(
-                    candidate.storeId(), configService::stallConfig);
-            if (!isStalledCandidate(candidate, config, now)) {
-                continue;
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-logistics-stall")) {
+            List<LogisticsRow> candidates = logisticsRepository.findStallCandidates(batchSize);
+            Map<String, LogisticsConfigService.StallConfig> configCache = new HashMap<>();
+            int detected = 0;
+            for (LogisticsRow candidate : candidates) {
+                LogisticsConfigService.StallConfig config = configCache.computeIfAbsent(
+                        candidate.storeId(), configService::stallConfig);
+                if (!isStalledCandidate(candidate, config, now)) {
+                    continue;
+                }
+                Boolean changed = transactionTemplate.execute(tx ->
+                        stallInTx(candidate.id(), config, now));
+                if (Boolean.TRUE.equals(changed)) {
+                    detected++;
+                }
             }
-            Boolean changed = transactionTemplate.execute(tx ->
-                    stallInTx(candidate.id(), config, now));
-            if (Boolean.TRUE.equals(changed)) {
-                detected++;
-            }
+            return detected;
         }
-        return detected;
     }
 
     private boolean isStalledCandidate(LogisticsRow logistics,

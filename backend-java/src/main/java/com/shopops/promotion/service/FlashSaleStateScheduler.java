@@ -1,5 +1,6 @@
 package com.shopops.promotion.service;
 
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.promotion.repository.FlashSaleRepository;
 import com.shopops.promotion.repository.PromotionRows.FlashActivityRow;
 import org.slf4j.Logger;
@@ -35,17 +36,19 @@ public class FlashSaleStateScheduler {
         if (!enabled) {
             return;
         }
-        try {
-            LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-            Set<String> storeIds = new LinkedHashSet<>();
-            for (FlashActivityRow row : repository.listAllDueOrActive(now)) {
-                storeIds.add(row.storeId());
+        try (TraceContextScope ignored = TraceContextScope.ensure("sched-flash-state")) {
+            try {
+                LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+                Set<String> storeIds = new LinkedHashSet<>();
+                for (FlashActivityRow row : repository.listAllDueOrActive(now)) {
+                    storeIds.add(row.storeId());
+                }
+                for (String storeId : storeIds) {
+                    flashSaleService.syncStore(storeId, now);
+                }
+            } catch (RuntimeException ex) {
+                log.warn("Flash sale state scheduler failed: {}", ex.getClass().getSimpleName());
             }
-            for (String storeId : storeIds) {
-                flashSaleService.syncStore(storeId, now);
-            }
-        } catch (RuntimeException ex) {
-            log.warn("Flash sale state scheduler failed: {}", ex.getClass().getSimpleName());
         }
     }
 }

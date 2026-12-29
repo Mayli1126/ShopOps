@@ -1,5 +1,6 @@
 package com.shopops.common.error;
 
+import com.shopops.common.logging.LogSanitizer;
 import com.shopops.common.web.ErrorResponse;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
@@ -21,6 +22,8 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -103,7 +106,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleUnexpected(Exception ex) {
-        log.error("Unhandled exception", ex);
+        log.error("Unhandled exception: {}", sanitizedStackTrace(ex));
         return build(ErrorCode.INTERNAL_ERROR, ErrorCode.INTERNAL_ERROR.description(), Map.of());
     }
 
@@ -124,11 +127,19 @@ public class GlobalExceptionHandler {
     }
 
     private ResponseEntity<ErrorResponse> build(ErrorCode code, String message, Map<String, Object> details) {
+        String safeLogMessage = LogSanitizer.sanitizeMessage(message);
         if (code.httpStatus() >= 500) {
-            log.error("Request failed with {} ({})", code.code(), message);
+            log.error("Request failed with {} ({})", code.code(), safeLogMessage);
         } else {
-            log.debug("Request rejected with {} ({})", code.code(), message);
+            log.debug("Request rejected with {} ({})", code.code(), safeLogMessage);
         }
         return ResponseEntity.status(code.httpStatus()).body(ErrorResponse.of(code, message, details));
+    }
+
+    private static String sanitizedStackTrace(Throwable ex) {
+        StringWriter writer = new StringWriter();
+        ex.printStackTrace(new PrintWriter(writer));
+        String sanitized = LogSanitizer.sanitizeMessage(writer.toString());
+        return sanitized.length() > 8192 ? sanitized.substring(0, 8192) + "..." : sanitized;
     }
 }

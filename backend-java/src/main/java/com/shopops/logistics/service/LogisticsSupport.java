@@ -2,6 +2,7 @@ package com.shopops.logistics.service;
 
 import com.shopops.common.error.ApiException;
 import com.shopops.common.error.ErrorCode;
+import com.shopops.common.logging.LogSanitizer;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -134,6 +135,7 @@ public final class LogisticsSupport {
             int at = email.indexOf('@');
             return at > 0 ? email.charAt(0) + "***" + email.substring(at) : "***";
         });
+        text = LogSanitizer.sanitizeMessage(text);
         return text.length() > 512 ? text.substring(0, 512) : text;
     }
 

@@ -97,17 +97,26 @@ class LocalSentenceTransformerEmbedder:
                 "`pip install -e '.[models]'` and mount the HuggingFace cache, or use EMBEDDING_BACKEND=fake"
             ) from exc
         try:
-            kwargs: dict[str, Any] = {}
+            kwargs: dict[str, Any] = {"local_files_only": True}
             if self.cache_dir:
                 kwargs["cache_folder"] = self.cache_dir
-            model = SentenceTransformer(self.model_name, **kwargs)
-        except TypeError:
-            model = SentenceTransformer(self.model_name)
+            try:
+                model = SentenceTransformer(self.model_name, **kwargs)
+            except TypeError:
+                # Older sentence-transformers releases may not accept local_files_only.
+                kwargs.pop("local_files_only", None)
+                try:
+                    model = SentenceTransformer(self.model_name, **kwargs)
+                except TypeError:
+                    model = SentenceTransformer(self.model_name)
         except Exception as exc:
             raise RagDependencyError(
                 f"failed to load embedding model {self.model_name}: {type(exc).__name__}"
             ) from exc
-        dimension = model.get_sentence_embedding_dimension()
+        getter = getattr(model, "get_embedding_dimension", None) or getattr(
+            model, "get_sentence_embedding_dimension", None
+        )
+        dimension = getter() if callable(getter) else None
         if not isinstance(dimension, int) or dimension <= 0:
             raise RagDependencyError("embedding model returned an invalid dimension")
         self._model = model

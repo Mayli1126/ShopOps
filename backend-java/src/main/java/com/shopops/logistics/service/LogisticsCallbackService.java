@@ -6,6 +6,7 @@ import com.shopops.common.error.ErrorCode;
 import com.shopops.common.id.UuidV7;
 import com.shopops.common.outbox.OutboxEventCommand;
 import com.shopops.common.outbox.OutboxEventService;
+import com.shopops.common.trace.TraceContextScope;
 import com.shopops.logistics.dto.LogisticsCallbackAck;
 import com.shopops.logistics.repository.LogisticsRepository;
 import com.shopops.logistics.repository.LogisticsRows.LogisticsEventRow;
@@ -53,7 +54,9 @@ public class LogisticsCallbackService {
     }
 
     public LogisticsCallbackAck process(VerifiedLogisticsCallback callback, LocalDateTime now) {
-        return transactionTemplate.execute(status -> processInTx(callback, now));
+        try (TraceContextScope ignored = TraceContextScope.ensure("callback-logistics")) {
+            return transactionTemplate.execute(status -> processInTx(callback, now));
+        }
     }
 
     private LogisticsCallbackAck processInTx(VerifiedLogisticsCallback callback, LocalDateTime now) {

@@ -3,6 +3,7 @@ package com.shopops.approval.service;
 import com.shopops.common.error.ApiException;
 import com.shopops.common.error.ErrorCode;
 import com.shopops.common.event.ProcessedEventService;
+import com.shopops.common.trace.TraceContextScope;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -45,11 +46,13 @@ public class ApprovalExecutionDispatcher {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, "eventId/approvalId 不能为空",
                     Map.of("field", "eventId"));
         }
-        boolean first = processedEventService.tryMarkProcessed(eventId, CONSUMER_NAME);
-        if (!first) {
-            return new EventDispatchResult(false, null);
+        try (TraceContextScope ignored = TraceContextScope.ensure("approval-event-consumer")) {
+            boolean first = processedEventService.tryMarkProcessed(eventId, CONSUMER_NAME);
+            if (!first) {
+                return new EventDispatchResult(false, null);
+            }
+            return new EventDispatchResult(true, executionService.dispatch(approvalId, now));
         }
-        return new EventDispatchResult(true, executionService.dispatch(approvalId, now));
     }
 
     public record EventDispatchResult(boolean firstDelivery,
