@@ -44,7 +44,37 @@ def _has_policy_word(text: str) -> bool:
 
 
 def _claim_stock(text: str) -> int | None:
-    match = re.search(r"(?:可用库存|库存数量|库存|stock)\s*(?:为|是|[:：=])?\s*(\d+)", str(text or ""), re.I)
+    """Extract the actual available/on-hand stock claim, ignoring safety/target/activity stock."""
+
+    source = str(text or "")
+    primary = re.search(
+        r"(?:可用库存|可售库存|现有库存|当前库存|库存数量|(?<![A-Za-z_])on_hand|(?<![A-Za-z_])available(?:_stock)?)"
+        r"\s*(?:为|是|[:：=])?\s*(\d+)",
+        source,
+        re.I,
+    )
+    if primary:
+        try:
+            return int(primary.group(1))
+        except ValueError:
+            return None
+    for match in re.finditer(
+        r"(?<![安全目标活动锁定预留])(?:库存)\s*(?:为|是|[:：=])?\s*(\d+)",
+        source,
+    ):
+        start = match.start()
+        prefix = source[max(0, start - 2):start]
+        if prefix in {"安全", "目标", "活动", "锁定", "预留"}:
+            continue
+        try:
+            return int(match.group(1))
+        except ValueError:
+            return None
+    match = re.search(
+        r"(?<![A-Za-z_])stock\s*(?:为|是|[:：=])?\s*(\d+)",
+        source,
+        re.I,
+    )
     if match:
         try:
             return int(match.group(1))
