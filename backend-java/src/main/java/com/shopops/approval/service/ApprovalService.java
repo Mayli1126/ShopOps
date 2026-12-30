@@ -267,10 +267,15 @@ public class ApprovalService {
         long newVersion = row.version() + 1;
         lifecycleService.notifyDecision(row, transition.hookStatus(), userId, text, now);
         eventService.appendEvent(row.storeId(), row.id(), transition.eventType(), userId, text, now);
+        Map<String, Object> auditAfter = eventService.auditSnapshot(row, transition.newStatus(), text);
+        if (StoreAuthzService.APPROVAL_MODE_APPROVAL.equals(row.approvalMode())
+                && StoreAuthzService.isSelfApproval(userId, row.requesterUserId())) {
+            auditAfter.put("self_approved", true);
+        }
         eventService.appendAudit(row.storeId(), row.id(), row.agentRunId(), "USER", userId,
                 ApprovalEventService.SOURCE_OPS_API, transition.auditAction(),
                 Map.of("status", row.status()),
-                eventService.auditSnapshot(row, transition.newStatus(), text));
+                auditAfter);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("approval_id", row.id());
         payload.put("approval_mode", row.approvalMode());

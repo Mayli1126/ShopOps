@@ -128,6 +128,15 @@ export function getApprovalActionPermissions(
   if (input.status === 'PENDING') {
     if (input.mode === 'APPROVAL') {
       if (isSelf) {
+        if (input.storeRole === 'STORE_ADMIN') {
+          return {
+            canDecide: true,
+            canReject: true,
+            canRequestRevision: true,
+            canCancel: true,
+            isSelfApprovalBlocked: false,
+          };
+        }
         return { ...none, canCancel: true, isSelfApprovalBlocked: true };
       }
       const canDecide = input.storeRole === 'STORE_ADMIN' || input.storeRole === 'APPROVER';

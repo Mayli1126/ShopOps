@@ -711,7 +711,9 @@ def test_sse_replay_and_trace_after_worker_success(
             assert len(trace_data["model_calls"]) == 1
             assert trace_data["model_calls"][0]["status"] == "OK"
             assert trace_data["totals"]["input_tokens"] > 0
-            assert trace_data["verifications"][-1]["check_id"] == "final_response_present"
+            check_ids = {item["check_id"]: item["passed"] for item in trace_data["verifications"]}
+            assert check_ids.get("final_response_present") is True
+            assert check_ids.get("no_ungrounded_completion_claim") is True
             assert trace_data["verifications"][-1]["passed"] is True
 
             checkpoints = client.get(

@@ -1681,10 +1681,17 @@ class MultiAgentWorkflow:
         elif tool_name in {"propose_product_price_change", "propose_product_rollback"}:
             product_id = str(args.get("product_id") or event_payload.get("biz_id") or "")
             read_tool, read_args = "get_product", {"product_id": product_id}
-        elif tool_name in {"create_product_draft", "update_product_draft"}:
+        elif tool_name == "update_product_draft":
             product_id = str(args.get("product_id") or event_payload.get("biz_id") or "")
             if product_id:
                 read_tool, read_args = "get_product", {"product_id": product_id}
+        elif tool_name == "create_product_draft":
+            # CREATE_PRODUCT_DRAFT 的审批 biz_id 是预钩子生成的随机 UUID，并非商品 ID。
+            product_id = str(args.get("product_id") or "")
+            if product_id:
+                read_tool, read_args = "get_product", {"product_id": product_id}
+            elif args.get("spu_code"):
+                read_tool, read_args = "list_products", {"keyword": str(args["spu_code"]), "page": 1, "page_size": 10}
         elif tool_name == "propose_inventory_adjustment":
             sku_id = str(args.get("sku_id") or "")
             read_tool, read_args = "get_inventory", {"sku_id": sku_id}

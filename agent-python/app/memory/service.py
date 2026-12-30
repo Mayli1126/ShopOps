@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, ErrorCode
@@ -81,6 +81,12 @@ class MemoryService:
             conditions.append(AgentMemory.deleted_at.is_(None))
         return self.session.execute(select(AgentMemory).where(*conditions)).scalar_one_or_none()
 
+    def get_any(self, *, memory_id: str, include_deleted: bool = False) -> AgentMemory | None:
+        conditions = [AgentMemory.id == memory_id]
+        if not include_deleted:
+            conditions.append(AgentMemory.deleted_at.is_(None))
+        return self.session.execute(select(AgentMemory).where(*conditions)).scalar_one_or_none()
+
     def list(
         self,
         *,
@@ -101,6 +107,39 @@ class MemoryService:
                 select(AgentMemory).where(*conditions).order_by(AgentMemory.created_at.desc())
             ).scalars().all()
         )
+
+    def list_paged(
+        self,
+        *,
+        store_id: str,
+        memory_type: str | None = None,
+        status: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+        include_deleted: bool = False,
+    ) -> tuple[list[AgentMemory], int]:
+        conditions = [AgentMemory.store_id == store_id]
+        if not include_deleted:
+            conditions.append(AgentMemory.deleted_at.is_(None))
+        if memory_type:
+            conditions.append(AgentMemory.memory_type == memory_type)
+        if status:
+            conditions.append(AgentMemory.status == status)
+        total = int(
+            self.session.execute(select(func.count()).select_from(AgentMemory).where(*conditions)).scalar_one()
+        )
+        rows = (
+            self.session.execute(
+                select(AgentMemory)
+                .where(*conditions)
+                .order_by(AgentMemory.created_at.desc(), AgentMemory.id.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+            .scalars()
+            .all()
+        )
+        return list(rows), total
 
     def list_active(self, *, store_id: str, limit: int = 10) -> list[AgentMemory]:
         now = utc_now()
@@ -127,6 +166,8 @@ class MemoryService:
         content: str | None = None,
         status: str | None = None,
         confidence: float | None = None,
+        expires_at: datetime | None = None,
+        update_expires_at: bool = False,
     ) -> AgentMemory:
         row = self.get(store_id=store_id, memory_id=memory_id)
         if row is None:
@@ -148,6 +189,8 @@ class MemoryService:
             values["status"] = status
         if confidence is not None:
             values["confidence"] = self._validate_confidence(confidence)
+        if update_expires_at:
+            values["expires_at"] = expires_at
         result = self.session.execute(
             update(AgentMemory)
             .where(

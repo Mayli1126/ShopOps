@@ -12,6 +12,7 @@ from app.api.errors import register_exception_handlers
 from app.api.routes.health import router as health_router
 from app.api.routes.eval import router as eval_router
 from app.api.routes.knowledge import router as knowledge_router
+from app.api.routes.memories import router as memories_router
 from app.api.routes.runs import router as runs_router
 from app.mcp.server import router as mcp_router
 from app.core.config import ShopOpsSettings, get_settings
@@ -145,6 +146,7 @@ def create_app(
     application.include_router(health_router)
     application.include_router(runs_router)
     application.include_router(knowledge_router)
+    application.include_router(memories_router)
     application.include_router(eval_router)
     application.include_router(mcp_router)
     return application

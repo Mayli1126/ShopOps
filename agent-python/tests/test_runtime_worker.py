@@ -387,7 +387,30 @@ async def test_worker_confirmation_wait_resumes_from_approved_decision(
             "status": "APPROVED",
         },
     }
-    assert consumer.handle_envelope(decided) is True
+    # APPROVED decision precedes execution; Run must keep waiting until execution outcome arrives.
+    assert consumer.handle_envelope(decided) is False
+    with db_session_factory() as session:
+        assert session.get(AgentRun, run_id).status == "WAITING_CONFIRMATION"
+        assert session.execute(select(AgentRunWait).where(AgentRunWait.run_id == run_id)).scalar_one().status == "WAITING"
+
+    executed = {
+        "event_id": str(uuid.uuid4()),
+        "event_type": "approval.executed",
+        "occurred_at": "2026-12-27T10:00:01Z",
+        "trace_id": str(uuid.uuid4()),
+        "store_id": STORE_ID,
+        "aggregate_type": "APPROVAL",
+        "aggregate_id": approval_id,
+        "aggregate_version": 2,
+        "payload": {
+            "approval_id": approval_id,
+            "approval_mode": "CONFIRMATION",
+            "action_type": "CONTACT_CUSTOMER",
+            "biz_type": "ORDER",
+            "biz_id": SKU_ID,
+        },
+    }
+    assert consumer.handle_envelope(executed) is True
     assert await worker.run_once() == run_id
     with db_session_factory() as session:
         assert session.get(AgentRun, run_id).status == "SUCCEEDED"
@@ -508,7 +531,7 @@ async def test_worker_step_budget_token_budget_and_loop_detection(
     assert await loop_worker.run_once() == loop_run
     with db_session_factory() as session:
         run = session.get(AgentRun, loop_run)
-        assert run.status == "FAILED"
+        assert run.status == "MANUAL"
         assert run.terminal_reason == "LOOP_DETECTED"
         tool_rows = session.execute(
             select(AgentToolCall).where(AgentToolCall.run_id == loop_run)

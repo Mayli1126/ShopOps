@@ -127,10 +127,23 @@ class ApprovalDecisionIT extends ApprovalTestBase {
         String adminProduct = UuidV7.nextString();
         String adminApproval = approvalId(publishProposal(store, admin, adminProduct, "rule-key-000001"));
         ResponseEntity<JsonNode> selfApprove = approve(store, admin, adminApproval, "rule-appr-0001", null);
-        assertEquals(403, selfApprove.getStatusCode().value());
-        assertEquals("SELF_APPROVAL_FORBIDDEN", selfApprove.getBody().path("code").asText());
+        assertEquals(200, selfApprove.getStatusCode().value(), String.valueOf(selfApprove.getBody()));
+        assertEquals("EXECUTED", selfApprove.getBody().path("data").path("status").asText());
+        assertTrue(selfApprove.getBody().path("data").path("executed").asBoolean());
+        assertEquals(1, count("SELECT COUNT(*) FROM audit_logs WHERE approval_id = ? "
+                + "AND action = 'APPROVAL_APPROVED' "
+                + "AND JSON_EXTRACT(after_json, '$.self_approved') = true", adminApproval));
+
+        // Staff APPROVER still cannot self-approve their own APPROVAL.
+        String approverProduct = UuidV7.nextString();
+        String approverApproval = approvalId(publishProposal(store, ops, approverProduct, "rule-key-000001b"));
+        jdbcTemplate.update("UPDATE approval_requests SET requester_user_id = ? WHERE id = ?",
+                approver.id(), approverApproval);
+        ResponseEntity<JsonNode> approverSelf = approve(store, approver, approverApproval, "rule-appr-0001b", null);
+        assertEquals(403, approverSelf.getStatusCode().value());
+        assertEquals("SELF_APPROVAL_FORBIDDEN", approverSelf.getBody().path("code").asText());
         assertEquals("PENDING", jdbcTemplate.queryForObject(
-                "SELECT status FROM approval_requests WHERE id = ?", String.class, adminApproval));
+                "SELECT status FROM approval_requests WHERE id = ?", String.class, approverApproval));
 
         String productId = UuidV7.nextString();
         String approvalId = approvalId(publishProposal(store, ops, productId, "rule-key-000002"));

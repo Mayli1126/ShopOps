@@ -1,8 +1,10 @@
 """DB-lease runtime worker and minimal real agent loop (T21)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -54,6 +56,31 @@ from app.tools.registry import ToolRegistry
 from app.tools.store import SessionToolCallStore
 
 logger = logging.getLogger("shopops.runtime")
+
+_COMPLETION_CLAIM_MARKERS = (
+    "已发布", "已上架", "已退款", "已补偿", "已调整", "已修改", "已暂停", "已恢复", "已执行", "已发送",
+)
+_NEGATION_PREFIXES = ("不", "未", "无", "禁止", "不能", "不可", "不得", "没有", "尚未", "无需", "避免", "切勿")
+
+
+def _has_ungrounded_completion_claim(text: str, state: dict[str, Any]) -> bool:
+    """Detect affirmative completion claims when no write action or approval execution occurred."""
+    if not text:
+        return False
+    executed = state.get("executed_actions") or []
+    last_event = state.get("last_resume_event")
+    resume_executed = isinstance(last_event, dict) and last_event.get("event_type") == "approval.executed"
+    if executed or resume_executed:
+        return False
+    for clause in re.split(r"[，,。；;！？!?\n]+", text):
+        for marker in _COMPLETION_CLAIM_MARKERS:
+            pos = clause.find(marker)
+            while pos >= 0:
+                prefix = clause[:pos]
+                if not any(neg in prefix for neg in _NEGATION_PREFIXES):
+                    return True
+                pos = clause.find(marker, pos + len(marker))
+    return False
 
 
 class RuntimeWorker:
@@ -723,6 +750,200 @@ class RuntimeWorker:
                 summary_content = response.content or "调用工具: " + ", ".join(tc.name for tc in response.tool_calls)
                 messages_history.append({"role": "assistant", "content": summary_content})
                 aborted = False
+                # A5: Parallelize batches where every call is a registered read-only tool.
+                # Concurrent HTTP runs with call_store=None; DB ToolCall/Event writes stay
+                # sequential on the main SQLAlchemy Session to keep transactions race-free.
+                batch_tools = [self.registry.get(tc.name) for tc in response.tool_calls]
+                can_parallel_read = (
+                    len(response.tool_calls) >= 2
+                    and all(tool is not None and tool.access_type == "read" for tool in batch_tools)
+                )
+                if can_parallel_read:
+                    threshold = int(self.settings.agent_loop_detection_threshold)
+                    max_calls = int(self.settings.agent_max_tool_calls)
+                    prepared: list[tuple[Any, Any, dict[str, Any], str]] = []
+                    for tool_call, tool in zip(response.tool_calls, batch_tools):
+                        tool_name = tool_call.name
+                        args = dict(tool_call.arguments or {})
+                        args_hash = canonical_args_hash(args)
+                        signature = f"{tool_name}:{args_hash}"
+                        if state.get("last_tool_signature") == signature:
+                            repeat_count = int(state.get("repeat_count") or 0) + 1
+                        else:
+                            repeat_count = 1
+                        state["last_tool_signature"] = signature
+                        state["repeat_count"] = repeat_count
+                        if repeat_count >= threshold:
+                            self._fail(
+                                session, run, state,
+                                terminal_reason="LOOP_DETECTED",
+                                error_code=ErrorCode.INTERNAL_ERROR.value,
+                                message="repeated identical tool call detected",
+                                target_status="MANUAL",
+                            )
+                            aborted = True
+                            break
+                        if int(state.get("tool_call_count") or 0) + len(prepared) >= max_calls:
+                            self._fail(
+                                session, run, state,
+                                terminal_reason="BUDGET_EXCEEDED",
+                                error_code=ErrorCode.INTERNAL_ERROR.value,
+                                message="run exceeded agent_max_tool_calls",
+                            )
+                            aborted = True
+                            break
+                        prepared.append((tool_call, tool, args, args_hash))
+                        append_event(
+                            session,
+                            run_id=run.id,
+                            event_type="tool.call",
+                            payload={
+                                "step_no": step_index,
+                                "call_id": tool_call.call_id,
+                                "tool_name": tool_name,
+                                "args_hash": args_hash,
+                                "access_type": "read",
+                                "parallel": True,
+                            },
+                        )
+                    if aborted:
+                        return
+                    self._heartbeat(session, run, state)
+                    session.commit()
+                    # Explicitly strip call_store so coroutines never share the SQLAlchemy Session.
+                    parallel_gateway = gateway.with_call_store(None)
+                    coros = [
+                        parallel_gateway.invoke(
+                            run_id=run.id,
+                            step_no=step_index,
+                            call_id=tc.call_id,
+                            tool_name=tc.name,
+                            args=tc_args,
+                            delegated_token=delegated_token,
+                            caller_roles=roles,
+                            trace_id=run.trace_id,
+                            agent_name=run.agent_name,
+                            store_id=run.store_id,
+                            user_id=run.user_id,
+                            credential_expires_at=credential.token_expires_at,
+                            allowed_tools=state.get("allowed_tools"),
+                            call_store=None,
+                        )
+                        for tc, _t, tc_args, _h in prepared
+                    ]
+                    started_batch = utc_now()
+                    parallel_results = await asyncio.gather(*coros)
+                    call_store = SessionToolCallStore(session)
+                    for (tc, _t, tc_args, tc_hash), result in zip(prepared, parallel_results):
+                        now_item = utc_now()
+                        call_id_db = new_uuid7_str()
+                        from app.tools.contracts import StoredToolCall
+
+                        call_store.insert_call(
+                            StoredToolCall(
+                                id=call_id_db,
+                                run_id=run.id,
+                                step_no=step_index,
+                                agent_name=run.agent_name,
+                                tool_name=tc.name,
+                                call_id=tc.call_id,
+                                idempotency_key=f"{run.id}:{tc.call_id}",
+                                args_hash=tc_hash,
+                                args_json_redacted=redact_value(tc_args),
+                                result_json_redacted=None,
+                                status="IN_PROGRESS",
+                                error_code=None,
+                                approval_id=None,
+                                duration_ms=None,
+                                finished_at=None,
+                                created_at=started_batch,
+                                updated_at=started_batch,
+                            )
+                        )
+                        call_store.finish_call(
+                            call_id_db,
+                            status=result.status,
+                            result_json_redacted={
+                                "data": redact_value(result.data),
+                                "error_code": result.error_code,
+                                "approval_id": result.approval_id,
+                                "message": result.message,
+                            },
+                            error_code=result.error_code,
+                            approval_id=result.approval_id,
+                            duration_ms=result.duration_ms,
+                            finished_at=now_item,
+                            updated_at=now_item,
+                        )
+                        state["tool_call_count"] = int(state.get("tool_call_count") or 0) + 1
+                        append_event(
+                            session,
+                            run_id=run.id,
+                            event_type="tool.result",
+                            payload={
+                                "step_no": step_index,
+                                "call_id": tc.call_id,
+                                "tool_name": tc.name,
+                                "status": result.status,
+                                "error_code": result.error_code,
+                                "duration_ms": result.duration_ms,
+                                "parallel": True,
+                            },
+                        )
+                        if result.status == "OK":
+                            messages_history.append(
+                                {
+                                    "role": "tool",
+                                    "name": tc.name,
+                                    "tool_call_id": tc.call_id,
+                                    "content": json.dumps(
+                                        {"status": "OK", "data": redact_value(result.data)},
+                                        ensure_ascii=False,
+                                        sort_keys=True,
+                                    ),
+                                }
+                            )
+                        else:
+                            messages_history.append(
+                                {
+                                    "role": "tool",
+                                    "name": tc.name,
+                                    "tool_call_id": tc.call_id,
+                                    "content": json.dumps(
+                                        {
+                                            "status": result.status,
+                                            "error_code": result.error_code,
+                                            "message": result.message,
+                                        },
+                                        ensure_ascii=False,
+                                        sort_keys=True,
+                                    ),
+                                }
+                            )
+                            if result.error_code == ErrorCode.DELEGATION_EXPIRED.value:
+                                self._fail(
+                                    session, run, state,
+                                    terminal_reason="DELEGATION_EXPIRED",
+                                    error_code=ErrorCode.DELEGATION_EXPIRED.value,
+                                    message="run delegation credential expired during tool call",
+                                )
+                                return
+                    self._heartbeat(session, run, state)
+                    save_checkpoint(session, run_id=run.id, node="running", state=state)
+                    append_event(
+                        session,
+                        run_id=run.id,
+                        event_type="agent.step",
+                        payload={
+                            "step_no": step_index,
+                            "step_count": state.get("step_count"),
+                            "tool_call_count": state.get("tool_call_count"),
+                            "parallel_read_count": len(prepared),
+                        },
+                    )
+                    session.commit()
+                    continue
+
                 for tool_call in response.tool_calls:
                     tool_name = tool_call.name
                     args = dict(tool_call.arguments or {})
@@ -741,7 +962,7 @@ class RuntimeWorker:
                             terminal_reason="LOOP_DETECTED",
                             error_code=ErrorCode.INTERNAL_ERROR.value,
                             message="repeated identical tool call detected",
-                            target_status="MANUAL" if False else "FAILED",
+                            target_status="MANUAL",
                         )
                         aborted = True
                         break
@@ -950,27 +1171,44 @@ class RuntimeWorker:
                 session.commit()
                 continue
 
-            # Final answer: deterministic verification transition path.
+            # Final answer: deterministic verification with bounded VERIFYING -> RUNNING replan (A1).
             final_content = (response.content or "").strip()
             if final_content:
                 messages_history.append({"role": "assistant", "content": final_content})
-            verification_passed = bool(final_content)
+            has_content = bool(final_content)
+            ungrounded_claim = _has_ungrounded_completion_claim(final_content, state)
+            verification_passed = has_content and not ungrounded_claim
+            failure_reason = (
+                "model final response was empty"
+                if not has_content
+                else "model claimed completed write action without tool execution"
+                if ungrounded_claim
+                else None
+            )
             verifications = state.get("verifications")
             if not isinstance(verifications, list):
                 verifications = []
             verifications.append(
                 {
                     "check_id": "final_response_present",
-                    "passed": verification_passed,
-                    "evidence": {"step_no": step_index, "has_content": verification_passed},
+                    "passed": has_content,
+                    "evidence": {"step_no": step_index, "has_content": has_content},
                 }
             )
+            if has_content:
+                verifications.append(
+                    {
+                        "check_id": "no_ungrounded_completion_claim",
+                        "passed": not ungrounded_claim,
+                        "evidence": {"step_no": step_index, "ungrounded_claim": ungrounded_claim},
+                    }
+                )
             state["verifications"] = verifications
             state["result_summary"] = {
                 "content": final_content,
                 "steps": state.get("step_count"),
                 "tool_calls": state.get("tool_call_count"),
-                "status": "SUCCEEDED" if verification_passed else "FAILED",
+                "status": "SUCCEEDED" if verification_passed else "VERIFYING",
                 "model": run.model,
                 "execution_mode": run.execution_mode,
                 "routing_reason": state.get("execution_routing_reason") or state.get("routing_reason"),
@@ -1000,19 +1238,54 @@ class RuntimeWorker:
                     progress=100,
                     clear_lease=True,
                 )
-            else:
+                session.commit()
+                return
+
+            replan_count = int(state.get("replan_count") or 0)
+            max_replans = max(0, int(getattr(self.settings, "agent_max_replans", 2)))
+            if replan_count < max_replans:
+                state["replan_count"] = replan_count + 1
+                feedback = (
+                    "最终回答为空，请基于已有工具证据给出简洁中文结论；若缺少信息请先调用只读工具查询。"
+                    if not has_content
+                    else "你的回答声称写操作已完成，但当前运行尚未执行任何写工具或审批。请修正表述，说明仅提供建议或需先调用相应提案工具等待人工审批。"
+                )
+                messages_history.append({"role": "user", "content": feedback})
+                state.update(self._lease_state())
                 transition_run(
                     session,
                     run,
-                    "FAILED",
-                    payload={"trigger": "verification_failed"},
-                    node="failed",
+                    "RUNNING",
+                    payload={
+                        "trigger": "verification_replan",
+                        "replan_count": state["replan_count"],
+                        "reason": failure_reason,
+                    },
+                    node="replan",
                     state=state,
-                    terminal_reason="VERIFY_FAILED",
-                    error_code=ErrorCode.INTERNAL_ERROR.value,
-                    error_message="model final response was empty",
-                    progress=run.progress,
-                    clear_lease=True,
+                    progress=max(run.progress, 60),
+                    clear_lease=False,
                 )
+                session.commit()
+                continue
+
+            state["result_summary"]["status"] = "MANUAL"
+            transition_run(
+                session,
+                run,
+                "MANUAL",
+                payload={
+                    "trigger": "replan_exhausted",
+                    "replan_count": replan_count,
+                    "reason": failure_reason,
+                },
+                node="manual",
+                state=state,
+                terminal_reason="REPLAN_EXHAUSTED",
+                error_code=ErrorCode.INTERNAL_ERROR.value,
+                error_message=failure_reason or "verification failed after replanning",
+                progress=run.progress,
+                clear_lease=True,
+            )
             session.commit()
             return

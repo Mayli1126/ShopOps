@@ -52,10 +52,16 @@ def _wait_matches(wait: AgentRunWait, envelope: ShopOpsEventEnvelope, candidates
     if envelope.event_type in APPROVAL_EVENT_TYPES or envelope.event_type.startswith("approval."):
         if wait.wait_type in {"APPROVAL", "CONFIRMATION"}:
             approval_id = envelope.payload.get("approval_id")
-            return approval_id is not None and wait.correlation_key == str(approval_id)
-    if wait.wait_type in {"APPROVAL", "CONFIRMATION"} and envelope.event_type.startswith("approval."):
-        approval_id = envelope.payload.get("approval_id")
-        return approval_id is not None and wait.correlation_key == str(approval_id)
+            if approval_id is None or wait.correlation_key != str(approval_id):
+                return False
+            if envelope.event_type == "approval.decided":
+                decision = str(envelope.payload.get("status") or "").upper()
+                # APPROVED only records the decision; wait for approval.executed /
+                # approval.execution_failed / approval.expired so we never race
+                # ahead of Java's execution transaction.
+                if decision == "APPROVED":
+                    return False
+            return True
     return wait.event_type == envelope.event_type and wait.correlation_key in candidates
 
 

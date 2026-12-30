@@ -60,8 +60,10 @@ public class StoreAuthzService {
     }
 
     /**
-     * T11 approval/confirmation decision hook. APPROVAL cannot be decided by its requester even
-     * for STORE_ADMIN/APPROVER; PLATFORM_ADMIN never obtains store decision permission.
+     * T11 approval/confirmation decision hook. Real e-commerce rule (D31 revision): STORE_ADMIN
+     * (store owner) may decide their own APPROVAL requests (audited with self_approved=true;
+     * AI agents still never decide approvals). Staff roles (APPROVER/OPS/CS) cannot self-approve,
+     * and PLATFORM_ADMIN never obtains store decision permission.
      */
     public void assertCanDecideApproval(String storeId, String approverUserId,
                                         String requesterUserId, String approvalMode) {
@@ -80,11 +82,12 @@ public class StoreAuthzService {
                     ErrorCode.CROSS_STORE_ACCESS.description());
         }
         if (APPROVAL_MODE_APPROVAL.equals(approvalMode)) {
-            if (isSelfApproval(approverUserId, requesterUserId)) {
+            StoreRole role = membership.get().storeRole();
+            if (isSelfApproval(approverUserId, requesterUserId) && role != StoreRole.STORE_ADMIN) {
                 throw new ApiException(ErrorCode.SELF_APPROVAL_FORBIDDEN,
                         ErrorCode.SELF_APPROVAL_FORBIDDEN.description());
             }
-            if (!StorePermissionPolicy.allows(membership.get().storeRole(), Permission.APPROVAL_DECIDE)) {
+            if (!StorePermissionPolicy.allows(role, Permission.APPROVAL_DECIDE)) {
                 throw forbidden("Role cannot decide approvals");
             }
         } else {

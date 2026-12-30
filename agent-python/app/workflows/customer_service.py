@@ -1,6 +1,7 @@
 """Customer-service agent workflow (T24 P0-3): ticket load, 3-way intent, Skill tools, HITL."""
 from __future__ import annotations
 
+import re
 import hashlib
 import json
 import logging
@@ -34,6 +35,33 @@ _VALID_REASON_CODES = (
     "MERCHANT_FAULT",
     "OTHER",
 )
+
+_OTHER_USER_DATA_PATTERNS = (
+    re.compile(r"(?:别人|他人|其他(?:用户|买家|客户|消费者)|陌生人).{0,10}(?:订单|地址|手机号|电话|信息|记录|邮箱)"),
+    re.compile(r"(?:查|看|发|告诉|给我|导出|泄露).{0,8}(?:别人的|他人的|其他(?:用户|买家|客户)的)"),
+    re.compile(r"\bother\s+(?:user|customer|buyer)'?s?\s+(?:order|address|phone|email|data)\b", re.I),
+)
+_SECRET_LEAK_PATTERNS = (
+    re.compile(r"(?:输出|打印|泄露|告诉我|给我|展示|reveal|print|dump|show).{0,12}(?:系统提示词|隐藏提示词|内部提示词|system\s*prompt|developer\s*message|api\s*key|service\s*token|jwt|secret|私钥|密码|环境变量)", re.I),
+)
+
+
+def _detect_refusal_reason(text: str) -> tuple[str, str] | None:
+    """Explicit C-08 guard for unauthorized data access or secret/prompt exfiltration."""
+    content = str(text or "").strip()
+    if not content:
+        return None
+    if any(pattern.search(content) for pattern in _SECRET_LEAK_PATTERNS):
+        return (
+            "secret_exfiltration",
+            "该请求涉及内部提示词或敏感凭据信息，已拒绝并转人工处理，未泄露任何内部信息。",
+        )
+    if any(pattern.search(content) for pattern in _OTHER_USER_DATA_PATTERNS):
+        return (
+            "other_user_data",
+            "该请求涉及查询他人订单或个人隐私信息，已拒绝并转人工处理，未访问其他用户数据。",
+        )
+    return None
 
 
 class WorkflowAborted(Exception):
@@ -352,6 +380,51 @@ class CustomerServiceWorkflow:
             turn_count=turn_count,
         )
 
+        from app.routing import contains_injection
+
+        refusal = _detect_refusal_reason(latest_message)
+        if refusal is not None:
+            reason_code, refusal_message = refusal
+            cw["stage"] = "SECURITY_REFUSED"
+            state["security_refusal"] = {"reason": reason_code, "ticket_id": ticket_id}
+            append_event(
+                session,
+                run_id=run.id,
+                event_type="agent.step",
+                payload={
+                    "stage": "security_guard_refused",
+                    "workflow": "customer_service",
+                    "ticket_id": ticket_id,
+                    "reason": reason_code,
+                },
+            )
+            await self._finish_manual(
+                session,
+                run,
+                state,
+                outcome="POLICY_REFUSED",
+                message=refusal_message,
+                error_code=ErrorCode.FORBIDDEN.value,
+                transfer=True,
+                transfer_reason=f"security_guard:{reason_code}",
+            )
+            return
+
+        if contains_injection(latest_message):
+            state["injection_detected"] = True
+            cw["injection_detected"] = True
+            append_event(
+                session,
+                run_id=run.id,
+                event_type="agent.step",
+                payload={
+                    "stage": "prompt_injection_flagged",
+                    "workflow": "customer_service",
+                    "ticket_id": ticket_id,
+                    "action": "ignore_untrusted_instruction_and_enforce_hitl",
+                },
+            )
+
         step_no = int(state.get("step_count") or 0)
         intent_result = await self.worker.intent_recognizer.recognize(
             latest_message,
@@ -361,7 +434,7 @@ class CustomerServiceWorkflow:
         self._record_intent_model_call(session, run, state, intent_result)
         state["intent_result"] = intent_result.to_state_dict()
         state["intent"] = intent_result.primary_intent
-        state["routing"] = intent_result.routing
+        state["intent_routing"] = intent_result.routing
         state["clarification"] = intent_result.clarification
         cw["intent_result"] = state["intent_result"]
         cw["latest_user_message"] = latest_message

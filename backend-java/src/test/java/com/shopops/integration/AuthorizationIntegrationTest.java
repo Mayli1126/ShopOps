@@ -67,9 +67,10 @@ class AuthorizationIntegrationTest extends AuthTestBase {
         @SuppressWarnings("unused")
         RegisteredUser requester = register("requester", PASSWORD);
         storeAuthzService.assertCanDecideApproval(storeId, owner.id(), requester.id(), "APPROVAL");
+        storeAuthzService.assertCanDecideApproval(storeId, owner.id(), owner.id(), "APPROVAL");
         storeAuthzService.assertCanDecideApproval(storeId, approver.id(), requester.id(), "APPROVAL");
         ApiException self = assertThrows(ApiException.class, () ->
-                storeAuthzService.assertCanDecideApproval(storeId, owner.id(), owner.id(), "APPROVAL"));
+                storeAuthzService.assertCanDecideApproval(storeId, approver.id(), approver.id(), "APPROVAL"));
         assertEquals(ErrorCode.SELF_APPROVAL_FORBIDDEN, self.getErrorCode());
         ApiException opsApprove = assertThrows(ApiException.class, () ->
                 storeAuthzService.assertCanDecideApproval(storeId, ops.id(), owner.id(), "APPROVAL"));

@@ -1,6 +1,7 @@
 """Tool Gateway: schema/identity validation, idempotency, policy precheck and dispatch."""
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime
 from typing import Any, Iterable
@@ -239,34 +240,80 @@ class ToolGateway:
                     result = await self.native_executor.execute(tool.name, args, ctx)
             else:
                 timeout_seconds = max(0.001, tool.timeout_ms / 1000.0)
-                invoke_result = await self.java_client.invoke_tool(
-                    tool_name=tool.name,
-                    args=args,
-                    run_id=delegation_run_id or run_id,
-                    step_id=f"step-{step_no}",
-                    call_id=call_id,
-                    idempotency_key=idempotency_key,
-                    delegated_token=delegated_token or "",
-                    trace_id=trace_id,
-                    timeout_seconds=timeout_seconds,
+                retry_policy = tool.retry_policy if isinstance(tool.retry_policy, dict) else {}
+                is_read_retry = tool.access_type == "read" and str(retry_policy.get("mode") or "") == "READ_RETRY"
+                max_retries = min(3, max(0, int(retry_policy.get("max_retries") or 0))) if is_read_retry else 0
+                raw_retry_on = retry_policy.get("retry_on")
+                retry_on = (
+                    {str(item) for item in raw_retry_on}
+                    if isinstance(raw_retry_on, list) and raw_retry_on
+                    else {ErrorCode.TOOL_TIMEOUT.value, ErrorCode.TOOL_FAILED.value}
                 )
-                error_code_value = invoke_result.error_code
-                if error_code_value is not None:
+                raw_backoff = retry_policy.get("backoff_ms")
+                backoff_ms = [int(item) for item in raw_backoff] if isinstance(raw_backoff, list) else []
+
+                attempt = 0
+                while True:
                     try:
-                        ErrorCode(error_code_value)
-                    except ValueError:
-                        error_code_value = (
-                            ErrorCode.TOOL_FAILED.value
-                            if invoke_result.status == "FAILED"
-                            else ErrorCode.STATE_CONFLICT.value
+                        invoke_result = await self.java_client.invoke_tool(
+                            tool_name=tool.name,
+                            args=args,
+                            run_id=delegation_run_id or run_id,
+                            step_id=f"step-{step_no}",
+                            call_id=call_id,
+                            idempotency_key=idempotency_key,
+                            delegated_token=delegated_token or "",
+                            trace_id=trace_id,
+                            timeout_seconds=timeout_seconds,
                         )
-                result = ToolGatewayResult(
-                    status=invoke_result.status,
-                    data=dict(invoke_result.data or {}),
-                    error_code=error_code_value,
-                    approval_id=invoke_result.approval_id,
-                    message=invoke_result.message,
-                )
+                    except JavaClientError as exc:
+                        if (
+                            is_read_retry
+                            and attempt < max_retries
+                            and exc.code.value in retry_on
+                            and exc.code not in {
+                                ErrorCode.FORBIDDEN,
+                                ErrorCode.CROSS_STORE_ACCESS,
+                                ErrorCode.DELEGATION_EXPIRED,
+                                ErrorCode.VALIDATION_ERROR,
+                                ErrorCode.NOT_FOUND,
+                            }
+                        ):
+                            delay_ms = backoff_ms[min(attempt, len(backoff_ms) - 1)] if backoff_ms else 0
+                            if delay_ms > 0:
+                                await asyncio.sleep(min(delay_ms, 2000) / 1000.0)
+                            attempt += 1
+                            continue
+                        raise
+                    error_code_value = invoke_result.error_code
+                    if error_code_value is not None:
+                        try:
+                            ErrorCode(error_code_value)
+                        except ValueError:
+                            error_code_value = (
+                                ErrorCode.TOOL_FAILED.value
+                                if invoke_result.status == "FAILED"
+                                else ErrorCode.STATE_CONFLICT.value
+                            )
+                    if (
+                        is_read_retry
+                        and attempt < max_retries
+                        and invoke_result.status == "FAILED"
+                        and error_code_value in retry_on
+                    ):
+                        delay_ms = backoff_ms[min(attempt, len(backoff_ms) - 1)] if backoff_ms else 0
+                        if delay_ms > 0:
+                            await asyncio.sleep(min(delay_ms, 2000) / 1000.0)
+                        attempt += 1
+                        continue
+                    result = ToolGatewayResult(
+                        status=invoke_result.status,
+                        data=dict(invoke_result.data or {}),
+                        error_code=error_code_value,
+                        approval_id=invoke_result.approval_id,
+                        message=invoke_result.message,
+                    )
+                    break
         except JavaClientError as exc:
             status = "REJECTED" if exc.code in {ErrorCode.FORBIDDEN, ErrorCode.CROSS_STORE_ACCESS} else "FAILED"
             result = ToolGatewayResult(

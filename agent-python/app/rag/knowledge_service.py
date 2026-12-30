@@ -25,6 +25,11 @@ from app.rag.bm25 import BM25Index
 from app.rag.chunking import chunk_text
 from app.rag.embeddings import Embedder, RagDependencyError, create_embedder
 from app.rag.fusion import rrf_fuse
+from app.rag.idempotency import (
+    IdempotencyStore,
+    build_idempotency_key,
+    create_idempotency_store,
+)
 from app.rag.query_rewrite import normalize_query, rewrite_query
 from app.rag.reranker import Reranker, create_reranker
 from app.rag.vector_store import (
@@ -143,13 +148,14 @@ class KnowledgeService:
         embedder: Embedder | None = None,
         reranker: Reranker | None = None,
         vector_store: KnowledgeVectorStore | None = None,
+        idempotency_store: IdempotencyStore | None = None,
     ) -> None:
         self.settings = settings
         self.session_factory = session_factory
         self.embedder: Embedder = embedder or create_embedder(settings)
         self.reranker: Reranker = reranker or create_reranker(settings)
         self.vector_store: KnowledgeVectorStore = vector_store or create_vector_store(settings)
-        self._idempotency: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self._idempotency_store: IdempotencyStore = idempotency_store or create_idempotency_store(settings)
         self._bm25_cache: dict[tuple[str, str], tuple[Any, BM25Index]] = {}
         self._cache_lock = threading.Lock()
         self._collection_name: str | None = None
@@ -166,18 +172,16 @@ class KnowledgeService:
     ) -> dict[str, Any]:
         if not idempotency_key:
             return await operation()
-        cache_key = (endpoint, actor_id, idempotency_key)
-        existing = self._idempotency.get(cache_key)
-        if existing is not None:
-            if existing["hash"] != request_hash:
-                raise AppError(
-                    ErrorCode.IDEMPOTENCY_CONFLICT,
-                    "Idempotency-Key was already used with a different request",
-                    stage="knowledge_idempotency",
-                )
-            return copy.deepcopy(existing["result"])
-        result = await operation()
-        self._idempotency[cache_key] = {"hash": request_hash, "result": copy.deepcopy(result)}
+        store_key = build_idempotency_key(endpoint, actor_id, idempotency_key)
+        claim = await asyncio.to_thread(self._idempotency_store.claim, store_key, request_hash)
+        if not claim.acquired:
+            return copy.deepcopy(claim.replayed_result or {})
+        try:
+            result = await operation()
+        except Exception:
+            await asyncio.to_thread(self._idempotency_store.release, store_key)
+            raise
+        await asyncio.to_thread(self._idempotency_store.complete, store_key, request_hash, result)
         return result
 
     # ----------------------------------------------------------------- audit
@@ -1172,9 +1176,14 @@ class KnowledgeService:
                     "source": chunk.source,
                 }
             )
+        _annotate_cross_doc_conflicts(scored, results)
         return results
 
     async def close(self) -> None:
+        try:
+            self._idempotency_store.close()
+        except Exception:
+            pass
         try:
             await self.vector_store.close()
         except Exception:
@@ -1184,6 +1193,67 @@ class KnowledgeService:
         from app.rag.seed import import_seed_documents
 
         return await import_seed_documents(self, seed_path)
+
+
+_CONFLICT_TOPIC_RE = re.compile(
+    r"(无理由|退货|退款|换货|包邮|发票|赔付|改址|修改地址|取消订单|发货|优惠券|秒杀|保修)"
+)
+_NEGATIVE_RULE_RE = re.compile(r"(不支持|不允许|禁止|不可|不能|不予|拒绝|不退|不换|不提供)")
+_POSITIVE_RULE_RE = re.compile(r"(?<!不)(?<!禁止)(支持|允许|可以|提供|予以|可退|可换)")
+_DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(工作日|小时|天|日)")
+
+
+def _extract_rule_signature(text: str) -> tuple[set[str], int, set[tuple[str, str]]]:
+    topics = set(_CONFLICT_TOPIC_RE.findall(text))
+    has_neg = bool(_NEGATIVE_RULE_RE.search(text))
+    has_pos = bool(_POSITIVE_RULE_RE.search(text))
+    polarity = -1 if has_neg and not has_pos else (1 if has_pos and not has_neg else 0)
+    durations = {(value, unit) for value, unit in _DURATION_RE.findall(text)}
+    return topics, polarity, durations
+
+
+def _annotate_cross_doc_conflicts(
+    scored: list[tuple[float, float, str, _EligibleChunk]],
+    results: list[dict[str, Any]],
+) -> None:
+    """Detect deterministic rule conflicts across distinct active documents (A2)."""
+    if len(results) < 2:
+        return
+    chunks = [item[3] for item in scored[: len(results)]]
+    signatures = [_extract_rule_signature(chunk.content) for chunk in chunks]
+    for i in range(len(results)):
+        ci = chunks[i]
+        topics_i, pol_i, dur_i = signatures[i]
+        if not topics_i:
+            continue
+        for j in range(i + 1, len(results)):
+            cj = chunks[j]
+            if ci.document_id == cj.document_id or ci.doc_type != cj.doc_type:
+                continue
+            topics_j, pol_j, dur_j = signatures[j]
+            if not (topics_i & topics_j):
+                continue
+            polarity_conflict = pol_i != 0 and pol_j != 0 and pol_i != pol_j
+            units_i = {unit: val for val, unit in dur_i}
+            units_j = {unit: val for val, unit in dur_j}
+            duration_conflict = any(
+                units_i[unit] != units_j[unit] for unit in (set(units_i) & set(units_j))
+            )
+            if not (polarity_conflict or duration_conflict):
+                continue
+            if ci.scope_key != cj.scope_key:
+                if ci.scope_key != GLOBAL_SCOPE and cj.scope_key == GLOBAL_SCOPE:
+                    results[i]["scope_override"] = True
+                    results[i]["overrides_document_id"] = cj.document_id
+                elif cj.scope_key != GLOBAL_SCOPE and ci.scope_key == GLOBAL_SCOPE:
+                    results[j]["scope_override"] = True
+                    results[j]["overrides_document_id"] = ci.document_id
+                continue
+            for idx, other in ((i, cj), (j, ci)):
+                results[idx]["conflict"] = True
+                existing = results[idx].setdefault("conflict_with", [])
+                if other.document_id not in existing:
+                    existing.append(other.document_id)
 
 
 __all__ = [

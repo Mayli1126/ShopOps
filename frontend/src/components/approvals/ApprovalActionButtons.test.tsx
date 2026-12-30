@@ -42,7 +42,7 @@ describe('ApprovalActionButtons (D16)', () => {
     expect(screen.getByRole('button', { name: '拒绝' })).toBeInTheDocument();
   });
 
-  it('blocks self-approval for STORE_ADMIN and does not render approve buttons', () => {
+  it('allows self-approval for STORE_ADMIN owner and keeps cancel available', () => {
     setActor('STORE_ADMIN', 'NONE', 'same-user');
     render(
       <ApprovalActionButtons
@@ -51,8 +51,9 @@ describe('ApprovalActionButtons (D16)', () => {
         requesterUserId="same-user"
       />,
     );
-    expect(screen.getByTestId('self-approval-blocked')).toHaveTextContent('不能审批自己发起的申请');
-    expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('self-approval-blocked')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '批准' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument();
   });
 
   it('shows APPROVAL actions to APPROVER but blocks the requester', () => {

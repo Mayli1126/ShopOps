@@ -633,18 +633,24 @@ class ProductWorkflow(BusinessWorkflow):
         kind = str(verify.get("action_kind") or "detail")
         args = pending.get("args") if isinstance(pending.get("args"), dict) else {}
         event_payload = event.get("payload") if isinstance(event, dict) and isinstance(event.get("payload"), dict) else {}
+        action_type = str(pending.get("action_type") or "")
+        is_create_draft = action_type == "CREATE_PRODUCT_DRAFT"
         product_id = str(
             verify.get("product_id")
             or args.get("product_id")
             or pick(direct_data if isinstance(direct_data, dict) else {}, "product_id", "id")
-            or (event_payload.get("biz_id") if is_uuid_text(event_payload.get("biz_id")) else "")
+            or (
+                ""
+                if is_create_draft
+                else (event_payload.get("biz_id") if is_uuid_text(event_payload.get("biz_id")) else "")
+            )
             or ""
         )
         if kind == "draft" and not product_id:
             candidate = pick(direct_data if isinstance(direct_data, dict) else {}, "product_id", "id")
             if is_uuid_text(candidate):
                 product_id = str(candidate)
-            elif is_uuid_text(event_payload.get("biz_id")):
+            elif not is_create_draft and is_uuid_text(event_payload.get("biz_id")):
                 product_id = str(event_payload["biz_id"])
         if kind == "draft" and not product_id:
             # CREATE_PRODUCT_DRAFT 的审批 biz_id 不是商品 ID；按 spu_code 回查刚创建的商品。

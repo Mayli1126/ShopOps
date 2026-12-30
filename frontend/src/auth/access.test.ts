@@ -178,6 +178,21 @@ describe('D16 store owner permissions', () => {
         currentUserId: 'same-user',
       }),
     ).toMatchObject({
+      canDecide: true,
+      canReject: true,
+      canRequestRevision: true,
+      canCancel: true,
+      isSelfApprovalBlocked: false,
+    });
+    expect(
+      getApprovalActionPermissions({
+        mode: 'APPROVAL',
+        status: 'PENDING',
+        storeRole: 'APPROVER',
+        requesterUserId: 'same-user',
+        currentUserId: 'same-user',
+      }),
+    ).toMatchObject({
       canDecide: false,
       canReject: false,
       canRequestRevision: false,
