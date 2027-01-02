@@ -180,6 +180,14 @@ describe('ApprovalDetailPage', () => {
     second.unmount();
 
     setActor('STORE_ADMIN', 'requester-1');
+    const ownerSelf = renderDetail();
+    await screen.findByTestId('approval-detail');
+    expect(screen.queryByTestId('self-approval-blocked')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '批准' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument();
+    ownerSelf.unmount();
+
+    setActor('APPROVER', 'requester-1');
     const third = renderDetail();
     await screen.findByTestId('approval-detail');
     expect(screen.getByTestId('self-approval-blocked')).toHaveTextContent('不能审批自己发起的申请');

@@ -22,7 +22,6 @@ import {
   formatSkuSpecs,
   selectedValidCartItems,
 } from './consumerUtils';
-import { ConsumerStoreSelector } from './components/ConsumerStoreSelector';
 import { useConsumerResource } from './useConsumerResource';
 
 export function CheckoutPage() {
@@ -95,13 +94,6 @@ export function CheckoutPage() {
     },
   );
 
-  const selectStore = (nextStoreId: string) => {
-    const next = new URLSearchParams(searchParams);
-    next.set('store_id', nextStoreId);
-    next.delete('address_id');
-    setSearchParams(next);
-  };
-
   const selectAddress = (nextAddressId: string) => {
     setSelectedAddressId(nextAddressId);
     const next = new URLSearchParams(searchParams);
@@ -130,10 +122,20 @@ export function CheckoutPage() {
 
   if (!storeId) {
     return (
-      <Space direction="vertical" size="middle" style={{ width: '100%' }} data-testid="checkout-page">
-        <Typography.Title level={2}>结算</Typography.Title>
-        <ConsumerStoreSelector value="" onChange={selectStore} />
-      </Space>
+      <div data-testid="checkout-page">
+        <StateView
+          kind="empty"
+          title="请先从购物车选择商品结算"
+          description="进入购物车勾选要购买的商品后，点击结算即可确认地址与金额。"
+          action={
+            <Link to="/cart">
+              <Button type="primary" className="shopops-pill-btn">
+                前往购物车
+              </Button>
+            </Link>
+          }
+        />
+      </div>
     );
   }
 

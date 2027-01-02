@@ -105,10 +105,13 @@ class ShopOpsSettings(_EnvSettings):
     delegation_ttl_hours: int = Field(default=48, ge=1)
     approval_expiry_hours: int = Field(default=24, ge=1, le=168)
     agent_worker_enabled: bool = True
+    agent_worker_concurrency: int = Field(default=4, ge=1, le=32)
     agent_consumer_enabled: bool = True
     agent_scheduler_enabled: bool = True
     agent_worker_poll_interval_seconds: float = Field(default=0.5, gt=0)
     agent_consumer_reconnect_seconds: float = Field(default=2.0, gt=0)
+    db_pool_size: int = Field(default=10, ge=2, le=64)
+    db_max_overflow: int = Field(default=20, ge=0, le=128)
     rag_chunk_tokens: int = Field(default=600, ge=1)
     rag_chunk_overlap: int = Field(default=80, ge=0)
     rag_top_k: int = Field(default=8, ge=1)

@@ -21,8 +21,21 @@ vi.mock('@/api/marketing', () => ({
   opsMarketingApi: {},
 }));
 
+vi.mock('@/api/catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/catalog')>();
+  return {
+    ...actual,
+    catalogApi: {
+      ...actual.catalogApi,
+      listStores: vi.fn(),
+    },
+  };
+});
+
+import { catalogApi } from '@/api/catalog';
 import { mallMarketingApi } from '@/api/marketing';
 
+const catalogMock = vi.mocked(catalogApi);
 const marketingMock = vi.mocked(mallMarketingApi);
 
 const ORDER_ID = '11111111-1111-7111-8111-111111111111';
@@ -135,6 +148,15 @@ describe('consumer coupon pages', () => {
     vi.clearAllMocks();
     resetAuthStoreForTests();
     setAuth('anonymous');
+    catalogMock.listStores.mockResolvedValue({
+      items: [
+        { id: 'store-1', name: '演示店铺一', status: 'ACTIVE' },
+        { id: 'store-2', name: '演示店铺二', status: 'ACTIVE' },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 100,
+    });
     marketingMock.listCoupons.mockResolvedValue({
       items: [availableCoupon, soldOutCoupon],
       total: 2,
@@ -254,5 +276,20 @@ describe('consumer coupon pages', () => {
     expect(await screen.findByText('我的优惠券加载失败')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
     expect(await screen.findByTestId('my-coupon-card-uc-1')).toBeInTheDocument();
+  });
+
+  it('auto-loads only stores with claimable coupons when store_id is omitted', async () => {
+    marketingMock.listCoupons.mockImplementation(async (query) => {
+      if (query.store_id === 'store-2') {
+        return { items: [], total: 0, page: 1, page_size: 50 };
+      }
+      return { items: [availableCoupon], total: 1, page: 1, page_size: 50 };
+    });
+
+    renderAt('/coupons');
+    expect(await screen.findByTestId('coupon-store-store-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('coupon-store-store-2')).not.toBeInTheDocument();
+    expect(screen.getByText('演示店铺一')).toBeInTheDocument();
+    expect(catalogMock.listStores).toHaveBeenCalled();
   });
 });

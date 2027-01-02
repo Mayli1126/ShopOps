@@ -45,6 +45,8 @@ export function ProductImage({ src, alt, style, className }: ProductImageProps) 
     );
   }
 
+  const isSeedPlaceholder = Boolean(src && src.startsWith('/seed/placeholders/'));
+
   return (
     <img
       className={className}
@@ -52,7 +54,13 @@ export function ProductImage({ src, alt, style, className }: ProductImageProps) 
       alt={alt}
       loading="lazy"
       onError={() => setFailed(true)}
-      style={{ ...baseStyle, ...style }}
+      style={{
+        ...baseStyle,
+        ...(isSeedPlaceholder
+          ? { filter: 'grayscale(1) contrast(0.95) brightness(1.04)' }
+          : null),
+        ...style,
+      }}
     />
   );
 }

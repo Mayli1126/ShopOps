@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { CustomerServiceOutlined } from '@ant-design/icons';
 import { Alert, Button, Card, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { Link, useParams } from 'react-router-dom';
+import { catalogApi } from '@/api/catalog';
 import { consumerApi } from '@/api/consumer';
 import { errorMessage, isApiError } from '@/api/errors';
 import type { OrderItem } from '@/api/types';
 import { StateView } from '@/components/states/StateView';
+import { CustomerServiceDrawer } from '@/components/support/CustomerServiceDrawer';
 import { usePageTitle } from '@/pages/mall/usePageTitle';
 import {
   canCancelOrder,
@@ -37,6 +40,22 @@ export function OrderDetailPage() {
   );
   usePageTitle('订单详情 - ShopOps 商城', '查看订单履约、支付与退款摘要。');
   const [addressModalOpen, setAddressModalOpen] = useState(false);
+  const [csDrawerOpen, setCsDrawerOpen] = useState(false);
+  const [storeName, setStoreName] = useState('ShopOps 店铺');
+  const currentStoreId = orderResource.data?.store_id;
+
+  useEffect(() => {
+    if (!currentStoreId) return;
+    const controller = new AbortController();
+    Promise.resolve(catalogApi.listStores({ page: 1, page_size: 100 }, { signal: controller.signal }))
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const found = res?.items?.find((item) => item.id === currentStoreId);
+        if (found?.name) setStoreName(found.name);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [currentStoreId]);
 
   if (orderResource.loading && !orderResource.data) {
     return <StateView kind="loading" description="正在加载订单详情…" />;
@@ -148,6 +167,14 @@ export function OrderDetailPage() {
           </Space>
         </div>
         <Space wrap>
+          <Button
+            className="shopops-pill-btn"
+            icon={<CustomerServiceOutlined />}
+            data-testid="order-contact-cs"
+            onClick={() => setCsDrawerOpen(true)}
+          >
+            联系客服
+          </Button>
           {canConfirmReceipt(order) ? (
             <ConfirmReceiptButton orderId={order.id} onConfirmed={orderResource.retry} />
           ) : null}
@@ -296,6 +323,16 @@ export function OrderDetailPage() {
             setAddressModalOpen(false);
             orderResource.retry();
           }}
+        />
+      ) : null}
+
+      {order.store_id ? (
+        <CustomerServiceDrawer
+          open={csDrawerOpen}
+          onClose={() => setCsDrawerOpen(false)}
+          storeId={order.store_id}
+          storeName={storeName}
+          orderId={order.id}
         />
       ) : null}
     </Space>

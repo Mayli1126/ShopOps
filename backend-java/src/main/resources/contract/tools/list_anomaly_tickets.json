@@ -66,6 +66,30 @@
           "PAYMENT_EXCEPTION"
         ]
       },
+      "risk_level": {
+        "type": "string",
+        "enum": [
+          "LOW",
+          "MEDIUM",
+          "HIGH"
+        ]
+      },
+      "priority": {
+        "type": "string",
+        "enum": [
+          "P1",
+          "P2",
+          "P3"
+        ]
+      },
+      "sort": {
+        "type": "string",
+        "enum": [
+          "created_at",
+          "-created_at"
+        ],
+        "default": "-created_at"
+      },
       "page": {
         "type": "integer",
         "minimum": 1,

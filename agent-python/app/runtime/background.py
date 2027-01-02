@@ -34,23 +34,35 @@ class BackgroundRuntime:
         self._tasks: list[asyncio.Task[Any]] = []
         self._consumer: RabbitMQEventConsumerThread | None = None
         self.worker: RuntimeWorker | None = None
+        self.workers: list[RuntimeWorker] = []
         self.scheduler: RuntimeScheduler | None = None
         self.event_consumer: RuntimeEventConsumer | None = None
 
     async def start(self) -> None:
         self._stop = asyncio.Event()
         if getattr(self.settings, "agent_worker_enabled", True):
-            self.worker = RuntimeWorker(
-                settings=self.settings,
-                session_factory=self.session_factory,
-                registry=self.registry,
-                java_client=self.java_client,
-                model_gateway=self.model_gateway,
-                knowledge_service=self.knowledge_service,
-                skill_resolver=self.skill_resolver,
-                intent_recognizer=self.intent_recognizer,
-            )
-            self._tasks.append(asyncio.create_task(self._worker_loop(), name="shopops-agent-worker"))
+            concurrency = max(1, int(getattr(self.settings, "agent_worker_concurrency", 4)))
+            self.workers = []
+            for idx in range(concurrency):
+                worker = RuntimeWorker(
+                    settings=self.settings,
+                    session_factory=self.session_factory,
+                    registry=self.registry,
+                    java_client=self.java_client,
+                    model_gateway=self.model_gateway,
+                    knowledge_service=self.knowledge_service,
+                    skill_resolver=self.skill_resolver,
+                    intent_recognizer=self.intent_recognizer,
+                    worker_id=f"worker-pool-{idx + 1}",
+                )
+                self.workers.append(worker)
+                self._tasks.append(
+                    asyncio.create_task(
+                        self._worker_loop(worker),
+                        name=f"shopops-agent-worker-{idx + 1}",
+                    )
+                )
+            self.worker = self.workers[0]
         if getattr(self.settings, "agent_scheduler_enabled", True):
             self.scheduler = RuntimeScheduler(
                 settings=self.settings,
@@ -70,13 +82,14 @@ class BackgroundRuntime:
             )
             self._consumer.start()
 
-    async def _worker_loop(self) -> None:
-        assert self.worker is not None
+    async def _worker_loop(self, worker: RuntimeWorker | None = None) -> None:
+        target = worker or self.worker
+        assert target is not None
         interval = float(getattr(self.settings, "agent_worker_poll_interval_seconds", 0.5))
         while not self._stop.is_set():
             processed = None
             try:
-                processed = await self.worker.run_once()
+                processed = await target.run_once()
             except asyncio.CancelledError:
                 raise
             except Exception:

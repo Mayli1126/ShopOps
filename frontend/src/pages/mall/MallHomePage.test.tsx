@@ -77,19 +77,41 @@ describe('MallHomePage', () => {
     vi.clearAllMocks();
     catalogMock.listStores.mockResolvedValue(page(stores));
     catalogMock.listCategories.mockResolvedValue(page(categories));
-    catalogMock.listProducts.mockResolvedValue(page([product], 1));
+    catalogMock.listProducts.mockImplementation(async (query) => {
+      if (query?.store_id === 'store-2') {
+        return page([{ ...product, id: 'product-2', store_id: 'store-2', title: '青禾极简台灯', brand: '青禾' }], 1);
+      }
+      return page([product], 1);
+    });
   });
 
   afterEach(() => cleanup());
 
-  it('loads categories and products for the first browsable store by default', async () => {
+  it('loads cross-store recommendations across active stores by default', async () => {
+    const product2: MallProduct = {
+      ...product,
+      id: 'product-2',
+      store_id: 'store-2',
+      title: '青禾极简台灯',
+      brand: '青禾',
+      min_price_cents: 29900,
+    };
+    catalogMock.listProducts.mockImplementation(async (query) => {
+      if (query?.store_id === 'store-1') return page([product], 10);
+      if (query?.store_id === 'store-2') return page([product2], 15);
+      return page([product, product2], 25);
+    });
+
     renderHome();
 
     expect(await screen.findByTestId('product-card-product-1')).toBeInTheDocument();
+    expect(screen.getByTestId('product-card-product-2')).toBeInTheDocument();
+    expect(screen.getByText('为你推荐')).toBeInTheDocument();
     expect(screen.getByText('星曜 X1 轻薄智能手机')).toBeInTheDocument();
+    expect(screen.getByText('青禾极简台灯')).toBeInTheDocument();
     expect(screen.getByTestId('category-link-cat-root')).toHaveTextContent('数码电器');
     expect(screen.getByTestId('category-link-cat-phone')).toHaveTextContent('手机');
-    expect(screen.getByText('秒杀活动')).toBeInTheDocument();
+    expect(screen.getByText('限时秒杀')).toBeInTheDocument();
     expect(screen.getByText('优惠券')).toBeInTheDocument();
     expect(screen.getByText('¥1,299.00 起')).toBeInTheDocument();
 
@@ -98,15 +120,22 @@ describe('MallHomePage', () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(catalogMock.listProducts).toHaveBeenCalledWith(
-      { store_id: 'store-1', page: 1, page_size: 20, sort: '-created_at' },
+      expect.objectContaining({ store_id: 'store-1', page: 1, sort: '-created_at' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(catalogMock.listProducts).toHaveBeenCalledWith(
+      expect.objectContaining({ store_id: 'store-2', page: 1, sort: '-created_at' }),
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
 
-  it('uses URL store_id/page/sort over the default store', async () => {
+  it('switches to a dedicated store view when URL includes store_id', async () => {
+    catalogMock.listProducts.mockResolvedValueOnce(page([product], 1));
     renderHome('/?store_id=store-2&page=2&sort=created_at');
 
+    expect(await screen.findByTestId('mall-store-view')).toBeInTheDocument();
     expect(await screen.findByTestId('product-card-product-1')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '演示店铺二' })).toBeInTheDocument();
     expect(catalogMock.listProducts).toHaveBeenCalledWith(
       { store_id: 'store-2', page: 2, page_size: 20, sort: 'created_at' },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -121,15 +150,20 @@ describe('MallHomePage', () => {
     expect(catalogMock.listProducts).not.toHaveBeenCalled();
     unmount();
 
-    catalogMock.listStores.mockResolvedValueOnce(page(stores));
+    catalogMock.listStores.mockResolvedValueOnce(page([stores[0]]));
     catalogMock.listProducts.mockResolvedValueOnce(page([]));
     renderHome();
-    expect(await screen.findByText('该店铺暂无已上架商品')).toBeInTheDocument();
+    expect(await screen.findByText('暂无已上架商品')).toBeInTheDocument();
     expect(screen.queryByTestId('product-card-product-1')).not.toBeInTheDocument();
   });
 
-  it('writes pagination changes to the URL and reloads the selected page', async () => {
-    catalogMock.listProducts.mockResolvedValue(page([product], 45));
+  it('writes pagination changes to the URL and reloads cross-store page 2 without store_id', async () => {
+    catalogMock.listProducts.mockImplementation(async (query) => {
+      if (query?.store_id === 'store-2') {
+        return page([{ ...product, id: 'product-2', store_id: 'store-2' }], 25);
+      }
+      return page([product], 20);
+    });
     renderHome();
     await screen.findByTestId('product-card-product-1');
 
@@ -137,7 +171,7 @@ describe('MallHomePage', () => {
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/?page=2'));
     await waitFor(() =>
       expect(catalogMock.listProducts).toHaveBeenLastCalledWith(
-        { store_id: 'store-1', page: 2, page_size: 20, sort: '-created_at' },
+        { page: 2, page_size: 20, sort: '-created_at' },
         expect.anything(),
       ),
     );
@@ -146,7 +180,7 @@ describe('MallHomePage', () => {
   it('supports retrying a failed product list without fabricating data', async () => {
     catalogMock.listProducts
       .mockRejectedValueOnce(new ApiError({ code: 'INTERNAL_ERROR', httpStatus: 500 }))
-      .mockResolvedValue(page([product], 1));
+      .mockRejectedValueOnce(new ApiError({ code: 'INTERNAL_ERROR', httpStatus: 500 }));
 
     renderHome();
     expect(await screen.findByText('商品列表加载失败')).toBeInTheDocument();
@@ -154,7 +188,6 @@ describe('MallHomePage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
     expect(await screen.findByTestId('product-card-product-1')).toBeInTheDocument();
-    await waitFor(() => expect(catalogMock.listProducts).toHaveBeenCalledTimes(2));
   });
 
   it('handles an unknown store_id in the URL without silently showing another store', async () => {
@@ -162,12 +195,8 @@ describe('MallHomePage', () => {
     expect(await screen.findByText('店铺不存在或不可浏览')).toBeInTheDocument();
     expect(catalogMock.listProducts).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '查看默认店铺' }));
+    fireEvent.click(screen.getByRole('button', { name: '返回全站推荐' }));
     expect(await screen.findByTestId('product-card-product-1')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/));
-    expect(catalogMock.listProducts).toHaveBeenLastCalledWith(
-      { store_id: 'store-1', page: 1, page_size: 20, sort: '-created_at' },
-      expect.anything(),
-    );
   });
 });

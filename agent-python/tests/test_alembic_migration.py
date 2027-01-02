@@ -14,7 +14,7 @@ pytestmark = pytest.mark.integration
 AGENT_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPEC_SQL = REPO_ROOT / "specs" / "db" / "shopops_agent.draft.sql"
-EXPECTED_REVISION = "0001_initial_agent_schema"
+EXPECTED_REVISION = "0002_store_cs_settings"
 
 
 def _expected_schema() -> tuple[list[str], dict[str, list[str]], dict[str, set[str]]]:
@@ -95,8 +95,8 @@ def test_empty_database_upgrade_head_creates_15_tables_and_alembic_version(empty
         with engine.connect() as connection:
             inspector = inspect(connection)
             actual_tables = set(inspector.get_table_names())
-            assert actual_tables == set(expected_tables) | {"alembic_version"}
-            assert len(actual_tables) == 16
+            assert actual_tables == set(expected_tables) | {"alembic_version", "store_cs_settings"}
+            assert len(actual_tables) == 17
 
             for table in expected_tables:
                 actual_columns = {column["name"] for column in inspector.get_columns(table)}

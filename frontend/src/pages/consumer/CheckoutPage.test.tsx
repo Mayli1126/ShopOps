@@ -265,9 +265,10 @@ describe('CheckoutPage', () => {
     expect(consumerMock.createOrder).not.toHaveBeenCalled();
   });
 
-  it('shows a store selector when store_id is missing and does not call APIs', async () => {
+  it('guides back to cart when store_id is missing and does not call APIs', async () => {
     renderCheckout('/checkout');
-    expect(await screen.findByTestId('consumer-store-selector')).toBeInTheDocument();
+    expect(await screen.findByText('请先从购物车选择商品结算')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '前往购物车' }).closest('a')).toHaveAttribute('href', '/cart');
     expect(consumerMock.getCart).not.toHaveBeenCalled();
     expect(consumerMock.listAddresses).not.toHaveBeenCalled();
   });

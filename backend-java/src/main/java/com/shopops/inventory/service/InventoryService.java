@@ -74,7 +74,7 @@ public class InventoryService {
         InventorySupport.requireEnum(alertType, "status", InventorySupport.ALERT_TYPES, true);
         String alertTypeValue = alertType == null || alertType.isBlank() ? null : alertType.trim();
         PageQuery query = InventorySupport.validatePage(page, pageSize);
-        String sortValue = InventorySupport.validateSort(sort);
+        String sortValue = InventorySupport.validateInventorySort(sort);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         if (normalizedSku != null) {
             alertService.refreshSku(storeId, normalizedSku, now);

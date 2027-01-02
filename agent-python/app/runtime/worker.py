@@ -35,6 +35,7 @@ from app.rag.knowledge_service import KnowledgeService
 from app.rag.reranker import create_reranker
 from app.rag.vector_store import create_vector_store
 from app.skills.resolver import SkillResolver, create_default_skill_resolver
+from app.tools.registry import tool_domain
 from app.workflows.registry import WorkflowRegistry, create_default_workflow_registry
 from app.runtime.credentials import TokenCipher, token_cipher_from_settings
 from app.runtime.state_machine import WAITING_STATES, is_terminal
@@ -131,6 +132,52 @@ class RuntimeWorker:
         self.workflow_registry = workflow_registry or create_default_workflow_registry()
         self.worker_id = worker_id or f"worker-{new_uuid7_str()}"
 
+    def _load_conversation_history(
+        self,
+        session: Session,
+        run: AgentRun,
+        *,
+        limit_runs: int = 6,
+    ) -> list[dict[str, str]]:
+        """Load bounded prior turns from the same store and conversation_id."""
+        if not run.conversation_id:
+            return []
+        conditions = [
+            AgentRun.store_id == run.store_id,
+            AgentRun.conversation_id == run.conversation_id,
+            AgentRun.parent_run_id.is_(None),
+            AgentRun.id != run.id,
+        ]
+        if run.created_at is not None:
+            conditions.append(AgentRun.created_at <= run.created_at)
+        prior_runs = list(
+            session.execute(
+                select(AgentRun)
+                .where(*conditions)
+                .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+                .limit(limit_runs)
+            ).scalars().all()
+        )
+        prior_runs.reverse()
+        turns: list[dict[str, str]] = []
+        for prior in prior_runs:
+            if prior.goal and prior.goal.strip():
+                turns.append({"role": "user", "content": prior.goal.strip()})
+            prior_state = latest_state(session, prior.id)
+            summary = prior_state.get("result_summary") if isinstance(prior_state.get("result_summary"), dict) else {}
+            answer = (
+                summary.get("content")
+                or summary.get("final_response")
+                or summary.get("answer")
+                or summary.get("summary")
+                or prior.error_message
+                or prior.terminal_reason
+                or ""
+            )
+            if isinstance(answer, str) and answer.strip():
+                turns.append({"role": "assistant", "content": answer.strip()})
+        return turns
+
     # ------------------------------------------------------------------ claim
     def claim_next_run(self) -> str | None:
         now_epoch = utc_now().timestamp()
@@ -162,6 +209,17 @@ class RuntimeWorker:
                                ) <= :now_epoch
                            )
                        )
+                      AND (
+                          agent_runs.conversation_id IS NULL
+                          OR NOT EXISTS (
+                              SELECT 1 FROM agent_runs active_r
+                              WHERE active_r.store_id = agent_runs.store_id
+                                AND active_r.conversation_id = agent_runs.conversation_id
+                                AND active_r.parent_run_id IS NULL
+                                AND active_r.id <> agent_runs.id
+                                AND active_r.status IN ('RUNNING', 'RESUMING')
+                          )
+                      )
                     ORDER BY created_at ASC, id ASC
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED
@@ -673,12 +731,33 @@ class RuntimeWorker:
             if state_allowed_tools is not None:
                 allowed_set = {str(name) for name in state_allowed_tools}
                 available_tools = [tool for tool in available_tools if tool.name in allowed_set]
+            else:
+                # Dynamic per-domain tool schema pruning (Item 7): cut ~60-75% prompt tokens
+                # on single/focused-domain runs while preserving safe cross-domain read helpers.
+                raw_domains = state.get("domains") or state.get("routing_domains")
+                if isinstance(raw_domains, list) and raw_domains:
+                    known_domains = {
+                        str(d).upper()
+                        for d in raw_domains
+                        if str(d).upper() in {"PRODUCT", "INVENTORY", "ADS", "SUPPORT", "ANOMALY", "MARKETING", "AFTERSALES"}
+                    }
+                    if known_domains:
+                        shared_helpers = {"get_product", "list_products", "search_policy", "search_sop"}
+                        pruned = [
+                            tool
+                            for tool in available_tools
+                            if tool_domain(tool.name) in known_domains or tool.name in shared_helpers
+                        ]
+                        if pruned:
+                            available_tools = pruned
             model_tools = self.registry.model_tool_definitions(available_tools)
             memories = MemoryService(session).list_active(store_id=run.store_id, limit=10)
+            conversation_history = self._load_conversation_history(session, run, limit_runs=6)
             messages = self.context_manager.build_messages(
                 goal=run.goal,
                 state=state,
                 memories=[row.content for row in memories],
+                conversation_history=conversation_history,
             )
             request = ModelRequest(
                 run_id=run.id,

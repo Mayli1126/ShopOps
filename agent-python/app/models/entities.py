@@ -360,9 +360,25 @@ class PromptVersion(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class StoreCsSetting(Base):
+    """Per-store consumer AI customer-service configuration (D33)."""
+
+    __tablename__ = "store_cs_settings"
+
+    store_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    ai_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    welcome_message: Mapped[str] = mapped_column(String(500), nullable=False)
+    quick_questions_json: Mapped[Any | None] = mapped_column(JSON)
+    tone: Mapped[str] = mapped_column(String(32), nullable=False, default="FRIENDLY")
+    handoff_message: Mapped[str] = mapped_column(String(500), nullable=False)
+    updated_by: Mapped[str | None] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
 __all__ = [
     "AgentRun", "AgentRunCredential", "AgentModelCall", "AgentToolCall",
     "AgentCheckpoint", "AgentRunWait", "AgentRunEvent", "AgentMemory",
     "KnowledgeDocument", "KnowledgeChunk", "KnowledgeIngestJob",
-    "EvalCase", "EvalRun", "EvalResult", "PromptVersion",
+    "EvalCase", "EvalRun", "EvalResult", "PromptVersion", "StoreCsSetting",
 ]

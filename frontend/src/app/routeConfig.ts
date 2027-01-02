@@ -78,8 +78,17 @@ export const routeSpecs: RouteSpec[] = [
   consumerRoute('/support', '客服支持', '消费者本人客服工单列表、状态/类型展示与创建工单弹窗（order_id 可选、intent 可选、content≤5000）。'),
   consumerRoute('/support/:ticketId', '客服工单', '消费者本人客服工单详情：消息/引用展示与追加消息（≤5000，CLOSED 不可回复，幂等键）。'),
 
-  // Ops overview and product/inventory
+  // Ops overview and agent workspace (prioritized above the fold)
   opsRoute('/ops', '运营概览', '运营端工作台；无店铺时展示创建店铺入口，不展示伪造指标。', AUTHENTICATED_NON_PLATFORM_ACCESS, true, '概览'),
+  opsRoute('/ops/agent', 'Agent 任务', '创建智能运营任务、自动路由多专家协作并跟踪运行列表。', STORE_ACCESS, true, 'Agent 与观测'),
+  opsRoute('/ops/agent/runs/:runId', 'Agent 任务详情', '实时查看 Agent SSE 事件流、工具轨迹、检查点、审核软警告与审批跳转。', STORE_ACCESS, false, 'Agent 与观测'),
+  opsRoute('/ops/knowledge', '知识库', '管理店铺/全局规则文档、发布/归档/重建索引与 RAG 检索测试。', STORE_OR_PLATFORM_ACCESS, true, 'Agent 与观测'),
+  opsRoute('/ops/memories', '长期记忆', '管理本店运营偏好与错例复盘记忆（支持乐观锁编辑与软删除）。', STORE_ACCESS, true, 'Agent 与观测'),
+  opsRoute('/ops/traces', 'Trace 查询', 'Trace 查询骨架，平台管理员与店铺成员按权限范围查看。', STORE_OR_PLATFORM_ACCESS, true, 'Agent 与观测'),
+  opsRoute('/ops/traces/:traceId', 'Trace 详情', 'Trace 详情骨架，待接入脱敏后的模型/工具/审批轨迹。', STORE_OR_PLATFORM_ACCESS, false, 'Agent 与观测'),
+  opsRoute('/ops/eval', '评测', '评测批次与报告骨架，仅 PLATFORM_ADMIN 可访问。', PLATFORM_ACCESS, true, 'Agent 与观测'),
+
+  // Ops product/inventory
   opsRoute('/ops/products', '商品管理', '本店商品列表：状态/类目/关键词筛选与分页排序，展示合规/风险/版本/最低价；STORE_ADMIN/OPS 可新建/编辑草稿、合规检查与提交审批提案，CS/APPROVER 只读。', STORE_ACCESS, true, '商品与库存'),
   opsRoute('/ops/products/:id', '商品详情', '商品详情：展示 OpsProductDetail、SKU、当前审批跳转与合规问题/建议、版本历史快照；发布/改价/下架/回滚只创建审批提案不直接执行。', STORE_ACCESS, false, '商品与库存'),
   opsRoute('/ops/inventory', '库存管理', '本店库存列表：展示 on_hand/reserved/locked/available、销量/可售天数/建议补货与预警投影；SKU 详情/侧栏展示策略，STORE_ADMIN/OPS 可编辑策略并提交库存调整/采购审批提案，CS/APPROVER 只读。', STORE_ACCESS, true, '商品与库存'),
@@ -110,18 +119,9 @@ export const routeSpecs: RouteSpec[] = [
   opsRoute('/ops/audit-logs', '审计日志', '本店审计日志只读查询：biz_type/biz_id/action/actor_type/actor_id/trace_id/from/to 过滤与分页排序；before/after 脱敏展示，平台管理员拒绝。', STORE_ACCESS, true, '审批与审计'),
   opsRoute('/ops/notifications', '内部通知', '本店内部通知（audience=STORE_OPS）分页/状态过滤与标记已读；通知不替代业务状态，平台管理员拒绝。', STORE_ACCESS, true, '审批与审计'),
 
-  // Ops agent/observability/eval
-  opsRoute('/ops/agent', 'Agent 任务', 'Agent 任务创建与列表骨架，待接入 Run/SSE 流程。', STORE_ACCESS, true, 'Agent 与观测'),
-  opsRoute('/ops/agent/runs/:runId', 'Agent 任务详情', 'Agent Run 详情骨架，SSE 客户端已就绪，待接入真实事件流。', STORE_ACCESS, false, 'Agent 与观测'),
-  opsRoute('/ops/traces', 'Trace 查询', 'Trace 查询骨架，平台管理员与店铺成员按权限范围查看。', STORE_OR_PLATFORM_ACCESS, true, 'Agent 与观测'),
-  opsRoute('/ops/traces/:traceId', 'Trace 详情', 'Trace 详情骨架，待接入脱敏后的模型/工具/审批轨迹。', STORE_OR_PLATFORM_ACCESS, false, 'Agent 与观测'),
-  opsRoute('/ops/eval', '评测', '评测批次与报告骨架，仅 PLATFORM_ADMIN 可访问。', PLATFORM_ACCESS, true, 'Agent 与观测'),
-
-  // Ops knowledge/memory/store/member
-  opsRoute('/ops/knowledge', '知识库', '知识文档版本与发布/重建骨架，待接入知识接口。', STORE_OR_PLATFORM_ACCESS, true, '知识与管理'),
-  opsRoute('/ops/memories', '长期记忆', '长期记忆查看/修改/删除骨架，待接入记忆接口。', STORE_ACCESS, true, '知识与管理'),
-  opsRoute('/ops/stores', '店铺管理', '我的店铺列表；已登录非平台用户可创建店铺，STORE_ADMIN 可编辑名称/时区，其余店铺角色只读。', AUTHENTICATED_NON_PLATFORM_ACCESS, true, '知识与管理'),
-  opsRoute('/ops/members', '成员管理', '店铺成员与角色骨架；成员/配置管理仅 STORE_ADMIN 可执行，其余店铺角色只读，平台管理员不进入店铺管理。', STORE_ACCESS, true, '知识与管理'),
+  // Ops store/member management
+  opsRoute('/ops/stores', '店铺管理', '我的店铺列表；已登录非平台用户可创建店铺，STORE_ADMIN 可编辑名称/时区，其余店铺角色只读。', AUTHENTICATED_NON_PLATFORM_ACCESS, true, '店铺与成员'),
+  opsRoute('/ops/members', '成员管理', '店铺成员与角色骨架；成员/配置管理仅 STORE_ADMIN 可执行，其余店铺角色只读，平台管理员不进入店铺管理。', STORE_ACCESS, true, '店铺与成员'),
 ];
 
 export const MALL_ROUTE_SPECS = routeSpecs.filter((spec) => spec.group === 'mall');

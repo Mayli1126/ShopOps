@@ -66,9 +66,14 @@ public class InventoryRepository {
     public List<InventoryRow> listInventory(String storeId, String skuId, String alertType,
                                             String sort, int limit, long offset) {
         Filter filter = buildFilter(storeId, skuId, alertType);
-        String orderBy = "created_at".equals(sort)
-                ? "ORDER BY i.created_at ASC, i.id ASC"
-                : "ORDER BY i.created_at DESC, i.id ASC";
+        String orderBy = switch (sort == null ? "-created_at" : sort) {
+            case "created_at" -> "ORDER BY i.created_at ASC, i.id ASC";
+            case "available" -> "ORDER BY (i.on_hand - i.reserved - i.locked) ASC, i.id ASC";
+            case "-available" -> "ORDER BY (i.on_hand - i.reserved - i.locked) DESC, i.id ASC";
+            case "on_hand" -> "ORDER BY i.on_hand ASC, i.id ASC";
+            case "-on_hand" -> "ORDER BY i.on_hand DESC, i.id ASC";
+            default -> "ORDER BY i.created_at DESC, i.id ASC";
+        };
         List<Object> args = new ArrayList<>(filter.args());
         args.add(limit);
         args.add(offset);

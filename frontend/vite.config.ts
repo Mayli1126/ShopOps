@@ -19,7 +19,15 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: devApiTarget,
-        changeOrigin: false,
+        changeOrigin: true,
+        // Strip browser cross-port Origin/Referer in local Vite dev proxy so nginx/Spring
+        // treats proxied calls as same-origin without weakening backend CORS or CSRF rules.
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq) => {
+            proxyReq.removeHeader('origin');
+            proxyReq.removeHeader('referer');
+          });
+        },
       },
       // Seed catalog images are served by backend-java static resources.
       '/seed': {

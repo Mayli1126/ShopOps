@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, Button, Card, Input, Pagination, Select, Space, Tag, Typography } from 'antd';
+import { DownloadOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Input, Pagination, Select, Space, Tag, Typography, message } from 'antd';
 import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage, isApiError } from '@/api/errors';
+import { downloadAuthenticatedCsv } from '@/api/exportCsv';
 import { opsInventoryApi } from '@/api/opsInventory';
 import type { Inventory, InventoryAlertType } from '@/api/types';
 import { isPlatformAdmin, selectedStoreRole } from '@/auth/access';
@@ -117,6 +119,23 @@ export function OpsInventoryPage() {
   const total = resource.data?.total ?? 0;
   const hasFilters = Boolean(state.alertType || state.skuId);
 
+  const handleExport = async () => {
+    const params = new URLSearchParams();
+    if (state.skuId) params.set('sku_id', state.skuId);
+    if (state.alertType) params.set('status', state.alertType);
+    if (state.sort) params.set('sort', state.sort);
+    const suffix = params.toString();
+    try {
+      await downloadAuthenticatedCsv(
+        suffix ? `/api/ops/inventory/export?${suffix}` : '/api/ops/inventory/export',
+        'shopops-inventory.csv',
+      );
+      void message.success('库存 CSV 导出已开始');
+    } catch (err) {
+      void message.error(errorMessage(err));
+    }
+  };
+
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }} data-testid="ops-inventory-page">
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
@@ -128,6 +147,9 @@ export function OpsInventoryPage() {
         </div>
         <Space wrap>
           {!canWrite ? <Tag>只读</Tag> : null}
+          <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>
+            导出 CSV
+          </Button>
           <Link to="/ops/inventory/alerts">
             <Button data-testid="go-inventory-alerts">库存预警</Button>
           </Link>

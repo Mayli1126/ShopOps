@@ -108,12 +108,11 @@ describe('CartPage', () => {
     expect(await screen.findByTestId('cart-item-item-1')).toBeInTheDocument();
     expect(screen.getByText('星曜 X1 轻薄智能手机')).toBeInTheDocument();
     expect(screen.getByText('颜色：雾海蓝')).toBeInTheDocument();
-    expect(screen.getByText('单价：¥10.00')).toBeInTheDocument();
-    expect(screen.getByText('小计：¥20.00')).toBeInTheDocument();
+    expect(screen.getByText('¥10.00')).toBeInTheDocument();
+    expect(screen.getByText('小计 ¥20.00')).toBeInTheDocument();
     expect(screen.getByTestId('invalid-item-2')).toHaveTextContent('商品已下架');
     expect(screen.getByTestId('select-item-2')).toBeDisabled();
-    expect(screen.getByText('商品合计：¥30.00')).toBeInTheDocument();
-    expect(screen.getByText('已选商品金额：¥20.00')).toBeInTheDocument();
+    expect(screen.getAllByText('¥20.00').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByTestId('cart-checkout')).toBeEnabled();
     expect(consumerMock.getCart).toHaveBeenCalledWith('store-1', expect.anything());
   });
@@ -147,7 +146,7 @@ describe('CartPage', () => {
     expect(await screen.findByText('购物车为空')).toBeInTheDocument();
   });
 
-  it('blocks checkout for cross-store items and shows a store selector when store_id is missing', async () => {
+  it('blocks checkout for cross-store items and automatically loads all stores when store_id is omitted', async () => {
     consumerMock.getCart.mockResolvedValueOnce({
       ...cart,
       items: [{ ...cart.items[0], store_id: 'store-2' }],
@@ -157,10 +156,33 @@ describe('CartPage', () => {
     expect(screen.getByTestId('cart-checkout')).toBeDisabled();
     first.unmount();
 
+    consumerMock.getCart.mockClear();
+    catalogMock.listStores.mockResolvedValueOnce({
+      items: [
+        { id: 'store-1', name: '演示店铺一', status: 'ACTIVE' },
+        { id: 'store-2', name: '演示店铺二', status: 'ACTIVE' },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 100,
+    });
+    consumerMock.getCart.mockImplementation(async (storeId) => {
+      if (storeId === 'store-2') {
+        return {
+          store_id: 'store-2',
+          items: [],
+          total_item_cents: 0,
+          selected_amount_cents: 0,
+        };
+      }
+      return cart;
+    });
     const second = renderCart('/cart');
-    expect(await screen.findByTestId('consumer-store-selector')).toBeInTheDocument();
-    expect(consumerMock.getCart).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId('cart-store-store-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('cart-store-store-2')).not.toBeInTheDocument();
     expect(catalogMock.listStores).toHaveBeenCalled();
+    expect(consumerMock.getCart).toHaveBeenCalledWith('store-1', expect.anything());
+    expect(consumerMock.getCart).toHaveBeenCalledWith('store-2', expect.anything());
     second.unmount();
   });
 

@@ -120,6 +120,12 @@ describe('ProductDetailPage', () => {
       user: { id: 'u-1', username: 'consumer', platform_role: 'NONE' },
     });
     catalogMock.getProduct.mockResolvedValue(detail);
+    catalogMock.listStores.mockResolvedValue({
+      items: [{ id: 'store-1', name: '演示店铺 01 · 星河优选', status: 'ACTIVE' }],
+      total: 1,
+      page: 1,
+      page_size: 100,
+    });
     consumerMock.addCartItem.mockResolvedValue({
       id: 'item-1',
       store_id: 'store-1',
@@ -146,6 +152,8 @@ describe('ProductDetailPage', () => {
     renderDetail();
 
     expect(await screen.findByRole('heading', { name: '星曜 X1 轻薄智能手机' })).toBeInTheDocument();
+    expect(await screen.findByText('演示店铺 01 · 星河优选')).toBeInTheDocument();
+    expect(screen.getByTestId('enter-store-link')).toHaveAttribute('href', '/?store_id=store-1');
     expect(document.title).toBe('星曜 X1 轻薄智能手机 - ShopOps 商城');
     expect(screen.getByText('星曜')).toBeInTheDocument();
     expect(screen.getByText('合成演示商品描述')).toBeInTheDocument();
@@ -157,10 +165,8 @@ describe('ProductDetailPage', () => {
     expect(screen.getByTestId('sku-option-sku-unavailable')).toBeDisabled();
 
     const addToCart = screen.getByTestId('add-to-cart');
-    const buyNow = screen.getByTestId('buy-now-disabled');
     expect(addToCart).toBeEnabled();
-    expect(buyNow).toBeDisabled();
-    expect(buyNow).toHaveTextContent('待后续接入');
+    expect(screen.queryByTestId('buy-now-disabled')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('sku-option-sku-blue'));
     expect(await screen.findByText('¥30.00')).toBeInTheDocument();
@@ -242,6 +248,6 @@ describe('ProductDetailPage', () => {
     expect(await screen.findByText('当前规格暂时缺货')).toBeInTheDocument();
     expect(screen.getByTestId('sku-stock-tag')).toHaveTextContent('暂时缺货');
     expect(screen.getByTestId('add-to-cart')).toBeDisabled();
-    expect(screen.getByTestId('buy-now-disabled')).toBeDisabled();
+    expect(screen.queryByTestId('buy-now-disabled')).not.toBeInTheDocument();
   });
 });

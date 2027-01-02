@@ -4,7 +4,11 @@ import com.shopops.common.error.ApiException;
 import com.shopops.common.error.ErrorCode;
 import com.shopops.common.security.AuthenticatedUser;
 import com.shopops.common.web.ApiResponse;
+import com.shopops.common.web.CsvExportSupport;
 import com.shopops.common.web.PageResult;
+import org.springframework.http.ResponseEntity;
+import java.util.ArrayList;
+import java.util.List;
 import com.shopops.inventory.dto.InventoryAlertCloseRequest;
 import com.shopops.inventory.dto.InventoryAlertResponse;
 import com.shopops.inventory.dto.InventoryPolicyResponse;
@@ -46,6 +50,62 @@ public class InventoryController {
             @RequestParam(value = "sort", required = false) String sort) {
         return ApiResponse.ok(inventoryService.listInventory(requireUser(principal), storeId,
                 skuId, status, page, pageSize, sort));
+    }
+
+    @GetMapping("/export")
+    public ResponseEntity<byte[]> exportInventory(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @RequestHeader("X-Store-Id") String storeId,
+            @RequestParam(value = "sku_id", required = false) String skuId,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "sort", required = false) String sort) {
+        String userId = requireUser(principal);
+        List<List<Object>> rows = new ArrayList<>();
+        int page = 1;
+        int pageSize = 100;
+        while (rows.size() < 5000) {
+            PageResult<InventoryResponse> batch = inventoryService.listInventory(
+                    userId, storeId, skuId, status, page, pageSize, sort);
+            if (batch.items().isEmpty()) {
+                break;
+            }
+            for (InventoryResponse item : batch.items()) {
+                if (rows.size() >= 5000) {
+                    break;
+                }
+                rows.add(List.of(
+                        nullSafe(item.skuCode()),
+                        nullSafe(item.productTitle()),
+                        nullSafe(item.specJson()),
+                        item.onHand(),
+                        item.reserved(),
+                        item.locked(),
+                        item.available(),
+                        nullSafe(item.onOrderQty()),
+                        nullSafe(item.targetStock()),
+                        nullSafe(item.paidQty7d()),
+                        nullSafe(item.netSalesQty7d()),
+                        nullSafe(item.sellableDays()),
+                        nullSafe(item.suggestedQty()),
+                        item.alertTypes() == null ? "" : String.join("|", item.alertTypes()),
+                        nullSafe(item.updatedAt())
+                ));
+            }
+            if ((long) page * pageSize >= batch.total()) {
+                break;
+            }
+            page++;
+        }
+        return CsvExportSupport.buildCsvResponse(
+                "shopops-inventory.csv",
+                List.of("SKU编码", "商品名称", "规格", "在库", "预占", "锁定", "可用",
+                        "在途", "目标库存", "近7天支付件数", "近7天净销", "可售天数",
+                        "建议补货", "预警类型", "更新时间"),
+                rows);
+    }
+
+    private static Object nullSafe(Object value) {
+        return value == null ? "" : value;
     }
 
     @GetMapping("/{skuId}")

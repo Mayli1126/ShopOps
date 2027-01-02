@@ -32,7 +32,20 @@ export function LoginPage() {
     setError(null);
     try {
       await login(values.username.trim(), values.password);
-      navigate(next, { replace: true });
+      const rawNext = params.get('next');
+      const hasExplicitNext = Boolean(rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//'));
+      if (hasExplicitNext) {
+        navigate(next, { replace: true });
+      } else {
+        const authState = useAuthStore.getState();
+        if (authState.user?.platform_role === 'PLATFORM_ADMIN') {
+          navigate('/ops/traces', { replace: true });
+        } else if (authState.stores.length > 0) {
+          navigate('/ops', { replace: true });
+        } else {
+          navigate('/', { replace: true });
+        }
+      }
     } catch (caught) {
       if (isApiError(caught)) {
         setError(caught);

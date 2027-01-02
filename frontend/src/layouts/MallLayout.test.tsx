@@ -11,8 +11,21 @@ vi.mock('@/api/consumer', () => ({
   },
 }));
 
+vi.mock('@/api/catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/catalog')>();
+  return {
+    ...actual,
+    catalogApi: {
+      ...actual.catalogApi,
+      listStores: vi.fn(),
+    },
+  };
+});
+
+import { catalogApi } from '@/api/catalog';
 import { consumerApi } from '@/api/consumer';
 
+const catalogMock = vi.mocked(catalogApi);
 const consumerMock = vi.mocked(consumerApi);
 
 function renderLayout(entry: string) {
@@ -67,5 +80,38 @@ describe('MallLayout cart badge', () => {
     const { container } = renderLayout('/');
     expect(container.querySelector('.ant-badge-count')).toBeNull();
     expect(consumerMock.getCart).not.toHaveBeenCalled();
+  });
+
+  it('aggregates valid cart quantity across all stores when authenticated without store_id', async () => {
+    catalogMock.listStores.mockResolvedValueOnce({
+      items: [
+        { id: 'store-1', name: '店一', status: 'ACTIVE' },
+        { id: 'store-2', name: '店二', status: 'ACTIVE' },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 100,
+    });
+    consumerMock.getCart.mockImplementation(async (storeId) => ({
+      store_id: storeId,
+      items: [
+        { id: `item-${storeId}`, sku_id: 'sku-1', quantity: storeId === 'store-1' ? 2 : 3, selected: true, valid: true },
+      ],
+    }));
+    useAuthStore.setState({
+      status: 'authenticated',
+      user: { id: 'u-1', username: 'consumer', platform_role: 'NONE' },
+    });
+    const { container } = renderLayout('/');
+    await waitFor(() =>
+      expect(container.querySelector('.ant-badge-count')?.textContent).toBe('5'),
+    );
+  });
+
+  it('never renders an ops console link in the storefront header', () => {
+    renderLayout('/');
+    expect(screen.queryByText('运营端')).not.toBeInTheDocument();
+    expect(screen.queryByText('商家工作台')).not.toBeInTheDocument();
+    expect(screen.queryByText('平台管理端')).not.toBeInTheDocument();
   });
 });

@@ -188,34 +188,41 @@ async def stream_run_events(
     last_seq = _resolve_last_seq(session, run_id, last_event_id)
     session_factory = request.app.state.session_factory
 
+    def _poll_events(after_seq: int) -> tuple[str, list[dict]]:
+        with session_factory() as stream_session:
+            current_run = stream_session.get(AgentRun, run_id)
+            rows = stream_session.execute(
+                select(AgentRunEvent)
+                .where(AgentRunEvent.run_id == run_id, AgentRunEvent.seq > after_seq)
+                .order_by(AgentRunEvent.seq.asc())
+            ).scalars().all()
+            current_status = current_run.status if current_run is not None else "FAILED"
+            payloads = [
+                (int(event.seq), event.event_type, event.id, service.sse_event_payload(event))
+                for event in rows
+            ]
+            return current_status, payloads
+
     async def event_stream():
         current_seq = last_seq
         idle_ticks = 0
         while True:
-            with session_factory() as stream_session:
-                current_run = stream_session.get(AgentRun, run_id)
-                events = stream_session.execute(
-                    select(AgentRunEvent)
-                    .where(AgentRunEvent.run_id == run_id, AgentRunEvent.seq > current_seq)
-                    .order_by(AgentRunEvent.seq.asc())
-                ).scalars().all()
-                status = current_run.status if current_run is not None else "FAILED"
-            for event in events:
-                data = service.sse_event_payload(event)
+            status, events = await asyncio.to_thread(_poll_events, current_seq)
+            for seq_val, event_type, event_id, data in events:
                 yield (
-                    f"event: {event.event_type}\n"
-                    f"id: {event.id}\n"
+                    f"event: {event_type}\n"
+                    f"id: {event_id}\n"
                     f"data: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n"
                 )
-                current_seq = int(event.seq)
+                current_seq = seq_val
             if status in TERMINAL_STATES and not events:
                 break
             if events:
                 idle_ticks = 0
                 continue
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.5)
             idle_ticks += 1
-            if idle_ticks >= 50:
+            if idle_ticks >= 20:
                 idle_ticks = 0
                 yield ": heartbeat\n\n"
 

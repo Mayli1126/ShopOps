@@ -10,6 +10,7 @@ export interface ProductListProps {
   loading: boolean;
   error: unknown;
   onRetry: () => void;
+  storeNames?: Record<string, string>;
   emptyTitle?: string;
   emptyDescription?: string;
   emptyAction?: ReactNode;
@@ -20,6 +21,7 @@ export function ProductList({
   loading,
   error,
   onRetry,
+  storeNames,
   emptyTitle = '暂无商品',
   emptyDescription = '当前条件下没有可展示的已上架商品。',
   emptyAction,
@@ -57,12 +59,16 @@ export function ProductList({
         data-testid="product-grid"
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-          gap: 16,
+          gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
+          gap: 20,
         }}
       >
         {products.map((product) => (
-          <ProductCard key={product.id} product={product} />
+          <ProductCard
+            key={product.id}
+            product={product}
+            storeName={storeNames?.[product.store_id]}
+          />
         ))}
       </div>
       {loading ? <Spin aria-label="正在刷新商品列表" /> : null}

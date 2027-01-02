@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
+import { CustomerServiceOutlined, ShopOutlined } from '@ant-design/icons';
 import { Alert, Button, Card, Divider, Space, Tag, Typography } from 'antd';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
+  catalogApi,
   isProductNotFoundError,
   isProductOfflineError,
 } from '@/api/catalog';
 import { consumerApi } from '@/api/consumer';
 import { errorMessage } from '@/api/errors';
 import { useAuthStore } from '@/auth/authStore';
+import { CustomerServiceDrawer } from '@/components/support/CustomerServiceDrawer';
 import { useCartStore } from '@/stores/cartStore';
-import type { MallProductSku } from '@/api/types';
+import type { MallProductSku, MallStore } from '@/api/types';
 import { StateView } from '@/components/states/StateView';
 import { ProductImage } from './components/ProductImage';
 import { ProductPrice } from './components/ProductPrice';
@@ -44,6 +47,17 @@ export function ProductDetailPage() {
   const [adding, setAdding] = useState(false);
   const [cartSuccess, setCartSuccess] = useState<string | null>(null);
   const [cartError, setCartError] = useState<unknown>(null);
+  const [storeInfo, setStoreInfo] = useState<MallStore | null>(null);
+  const [csDrawerOpen, setCsDrawerOpen] = useState(false);
+
+  const handleOpenCustomerService = () => {
+    if (authStatus !== 'authenticated') {
+      const next = `${location.pathname}${location.search}`;
+      navigate(`/login?next=${encodeURIComponent(next)}`);
+      return;
+    }
+    setCsDrawerOpen(true);
+  };
 
   usePageTitle(
     product ? `${product.title} - ShopOps 商城` : '商品详情 - ShopOps 商城',
@@ -54,6 +68,24 @@ export function ProductDetailPage() {
     setSelectedSkuId(undefined);
     setActiveImage(0);
   }, [product?.id]);
+
+  useEffect(() => {
+    if (!product?.store_id) {
+      setStoreInfo(null);
+      return;
+    }
+    const controller = new AbortController();
+    Promise.resolve(catalogApi.listStores({ page: 1, page_size: 100 }, { signal: controller.signal }))
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const found = res?.items?.find((item) => item.id === product.store_id) ?? null;
+        setStoreInfo(found);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setStoreInfo(null);
+      });
+    return () => controller.abort();
+  }, [product?.store_id]);
 
   const skus = product?.skus ?? [];
   const selectedSku = useMemo(() => {
@@ -176,9 +208,48 @@ export function ProductDetailPage() {
   const specs = selectedSku ? formatSkuSpecs(selectedSku.spec_json) : [];
   const sellingPoints = product.selling_points_json ?? [];
 
+  const storeDisplayName = storeInfo?.name ?? 'ShopOps 店铺';
+
   return (
     <Space direction="vertical" size="large" style={{ width: '100%' }} data-testid="product-detail">
-      <Link to="/">返回商城首页</Link>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+        <Link to="/" style={{ fontSize: 13, color: '#71717a' }}>
+          ← 返回全站推荐
+        </Link>
+      </div>
+
+      {/* Tmall-inspired store header bar: store context appears inside the product detail page */}
+      <section className="shopops-store-banner" aria-label="商品所属店铺" data-testid="product-store-bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span className="shopops-store-avatar" aria-hidden>
+            <ShopOutlined style={{ fontSize: 16 }} />
+          </span>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: '#0a0a0a' }}>
+              {storeDisplayName}
+            </div>
+            <div style={{ fontSize: 11.5, color: '#71717a' }}>
+              ShopOps 认证店铺 · 正品保障
+            </div>
+          </div>
+        </div>
+        <Space size={8} wrap>
+          <Button
+            className="shopops-pill-btn"
+            icon={<CustomerServiceOutlined />}
+            data-testid="contact-customer-service"
+            onClick={handleOpenCustomerService}
+          >
+            联系客服
+          </Button>
+          <Link to={`/?store_id=${encodeURIComponent(product.store_id)}`} data-testid="enter-store-link">
+            <Button className="shopops-pill-btn" icon={<ShopOutlined />}>
+              进店逛逛
+            </Button>
+          </Link>
+        </Space>
+      </section>
+
       <div
         style={{
           display: 'grid',
@@ -207,12 +278,15 @@ export function ProductDetailPage() {
 
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <div>
-            <Typography.Title level={2} style={{ marginBottom: 8 }}>
+            <Typography.Title level={2} style={{ marginBottom: 8, letterSpacing: '-0.02em' }}>
               {product.title}
             </Typography.Title>
             <Space wrap>
-              {product.brand ? <Tag color="blue">{product.brand}</Tag> : null}
-              <Tag>商品编号：{product.id}</Tag>
+              {product.brand ? (
+                <Tag style={{ background: '#f4f4f5', borderColor: '#e4e4e7', color: '#27272a' }}>
+                  {product.brand}
+                </Tag>
+              ) : null}
             </Space>
           </div>
 
@@ -285,15 +359,15 @@ export function ProductDetailPage() {
             <Space wrap>
               <Button
                 type="primary"
+                size="large"
+                className="shopops-pill-btn"
                 loading={adding}
                 disabled={adding}
                 data-testid="add-to-cart"
                 onClick={() => void handleAddToCart()}
+                style={{ minWidth: 168 }}
               >
                 加入购物车
-              </Button>
-              <Button disabled data-testid="buy-now-disabled">
-                立即购买（待后续接入）
               </Button>
             </Space>
           ) : (
@@ -304,16 +378,20 @@ export function ProductDetailPage() {
                 message="当前规格暂时缺货"
                 description="请选择其他有货规格，或稍后再来查看。"
               />
-              <Button type="primary" disabled data-testid="add-to-cart">
+              <Button
+                type="primary"
+                size="large"
+                className="shopops-pill-btn"
+                disabled
+                data-testid="add-to-cart"
+                style={{ minWidth: 168 }}
+              >
                 加入购物车
-              </Button>
-              <Button disabled data-testid="buy-now-disabled">
-                立即购买（待后续接入）
               </Button>
             </Space>
           )}
-          <Typography.Text type="secondary">
-            加入购物车调用真实接口，价格与库存以服务端为准；立即购买暂未开放，本页不会伪造下单成功。
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            商品价格与实时库存以服务端核算为准。
           </Typography.Text>
         </Space>
       </div>
@@ -352,6 +430,17 @@ export function ProductDetailPage() {
           商品级秒杀与优惠以后端活动页返回为准，不在本页伪造活动或优惠信息。
         </Typography.Paragraph>
       </Card>
+
+      {authStatus === 'authenticated' ? (
+        <CustomerServiceDrawer
+          open={csDrawerOpen}
+          onClose={() => setCsDrawerOpen(false)}
+          storeId={product.store_id}
+          storeName={storeDisplayName}
+          productId={product.id}
+          productTitle={product.title}
+        />
+      ) : null}
     </Space>
   );
 }

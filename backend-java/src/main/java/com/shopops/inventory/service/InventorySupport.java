@@ -96,6 +96,20 @@ public class InventorySupport {
         return value;
     }
 
+    public static String validateInventorySort(String sort) {
+        if (sort == null || sort.isBlank()) {
+            return "-created_at";
+        }
+        String value = sort.trim();
+        if (!Set.of("created_at", "-created_at", "available", "-available", "on_hand", "-on_hand")
+                .contains(value)) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR,
+                    "sort 仅支持 created_at/-created_at/available/-available/on_hand/-on_hand",
+                    Map.of("field", "sort"));
+        }
+        return value;
+    }
+
     public static String optionalUuid(String raw, String field) {
         if (raw == null || raw.isBlank()) {
             return null;

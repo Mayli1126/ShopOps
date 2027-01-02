@@ -13,8 +13,8 @@ def create_db_engine(settings: ShopOpsSettings) -> Engine:
         settings.database_url,
         pool_pre_ping=True,
         pool_recycle=3600,
-        pool_size=5,
-        max_overflow=10,
+        pool_size=int(getattr(settings, "db_pool_size", 10)),
+        max_overflow=int(getattr(settings, "db_max_overflow", 20)),
         future=True,
     )
 

@@ -13,7 +13,9 @@ function renderLogin(entry = '/login') {
     >
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/" element={<div data-testid="mall-home">mall-home</div>} />
         <Route path="/ops" element={<div data-testid="ops-home">ops-home</div>} />
+        <Route path="/ops/traces" element={<div data-testid="platform-traces">platform-traces</div>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -73,5 +75,48 @@ describe('LoginPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /登\s*录/ }));
     expect(await screen.findByTestId('ops-home', {}, { timeout: 10000 })).toBeInTheDocument();
     expect(login).toHaveBeenCalledWith('operator', 'password');
+  });
+
+  it('routes PLATFORM_ADMIN to /ops/traces by default when next is omitted', async () => {
+    login.mockImplementationOnce(async () => {
+      useAuthStore.setState({
+        status: 'authenticated',
+        user: { id: 'p-1', username: 'admin', platform_role: 'PLATFORM_ADMIN' },
+        stores: [],
+      });
+    });
+    renderLogin('/login');
+    fillLoginForm('admin', 'password');
+    fireEvent.click(screen.getByRole('button', { name: /登\s*录/ }));
+    expect(await screen.findByTestId('platform-traces', {}, { timeout: 10000 })).toBeInTheDocument();
+  });
+
+  it('routes merchant accounts to /ops and consumer accounts to / when next is omitted', async () => {
+    login.mockImplementationOnce(async () => {
+      useAuthStore.setState({
+        status: 'authenticated',
+        user: { id: 'm-1', username: 'owner', platform_role: 'NONE' },
+        stores: [{ storeId: 's-1', name: '演示店', role: 'STORE_ADMIN' }],
+      });
+    });
+    const first = renderLogin('/login');
+    fillLoginForm('owner', 'password');
+    fireEvent.click(screen.getByRole('button', { name: /登\s*录/ }));
+    expect(await screen.findByTestId('ops-home', {}, { timeout: 10000 })).toBeInTheDocument();
+    first.unmount();
+
+    resetAuthStoreForTests();
+    useAuthStore.setState({ status: 'anonymous', login });
+    login.mockImplementationOnce(async () => {
+      useAuthStore.setState({
+        status: 'authenticated',
+        user: { id: 'c-1', username: 'buyer', platform_role: 'NONE' },
+        stores: [],
+      });
+    });
+    renderLogin('/login');
+    fillLoginForm('buyer', 'password');
+    fireEvent.click(screen.getByRole('button', { name: /登\s*录/ }));
+    expect(await screen.findByTestId('mall-home', {}, { timeout: 10000 })).toBeInTheDocument();
   });
 });

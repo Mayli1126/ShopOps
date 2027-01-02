@@ -9,11 +9,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY pyproject.toml README.md ./
-COPY app ./app
-COPY alembic.ini ./
-COPY migrations ./migrations
-COPY scripts/entrypoint.sh ./scripts/entrypoint.sh
-COPY scripts/seed_knowledge.py ./scripts/seed_knowledge.py
 
 # Override with --build-arg PIP_INDEX_URL=... when using another registry/mirror.
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
@@ -30,15 +25,26 @@ ENV HF_HUB_OFFLINE=1 \
     HF_HUB_DISABLE_TELEMETRY=1 \
     TOKENIZERS_PARALLELISM=false
 
-RUN if [ "${INSTALL_MODELS}" = "true" ]; then \
-      pip install --no-cache-dir --index-url "${TORCH_INDEX_URL}" --extra-index-url "${PIP_INDEX_URL}" torch \
-      && pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" ".[models]" \
+# Install Python dependencies in a cached layer before copying app source.
+RUN mkdir -p app && touch app/__init__.py \
+    && if [ "${INSTALL_MODELS}" = "true" ]; then \
+      pip install --no-cache-dir --retries 5 --timeout 120 --index-url "${TORCH_INDEX_URL}" --extra-index-url "${PIP_INDEX_URL}" torch \
+      && pip install --no-cache-dir --retries 5 --timeout 120 --index-url "${PIP_INDEX_URL}" ".[models]" \
       && python -c "import sentence_transformers"; \
     else \
-      pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" .; \
+      pip install --no-cache-dir --retries 5 --timeout 120 --index-url "${PIP_INDEX_URL}" .; \
     fi \
-    && chmod +x ./scripts/entrypoint.sh \
+    && rm -rf app \
     && useradd --create-home --uid 10001 shopops
+
+COPY app ./app
+COPY alembic.ini ./
+COPY migrations ./migrations
+COPY scripts/entrypoint.sh ./scripts/entrypoint.sh
+COPY scripts/seed_knowledge.py ./scripts/seed_knowledge.py
+
+RUN pip install --no-cache-dir --no-deps --no-build-isolation . \
+    && chmod +x ./scripts/entrypoint.sh
 
 USER shopops
 EXPOSE 8000

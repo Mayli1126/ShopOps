@@ -8,6 +8,7 @@ import { SseClient, type SseEvent } from './SseClient';
 import {
   applyRunEvent,
   INITIAL_RUN_STREAM_STATE,
+  isTerminalRunStatus,
   parseRunSseEvent,
   type RunStreamState,
 } from './runEvents';
@@ -94,12 +95,20 @@ export function useRunEvents(runId: string | undefined): UseRunEventsResult {
   }, [fetchDetail, runId]);
 
   useEffect(() => {
-    if (mode !== 'polling' || !runId) return undefined;
+    if (isTerminalRunStatus(state.status)) {
+      clientRef.current?.close();
+      clientRef.current = null;
+      setMode('idle');
+    }
+  }, [state.status]);
+
+  useEffect(() => {
+    if (mode !== 'polling' || !runId || isTerminalRunStatus(state.status)) return undefined;
     const timer = setInterval(() => {
       void fetchDetail();
     }, 5000);
     return () => clearInterval(timer);
-  }, [fetchDetail, mode, runId]);
+  }, [fetchDetail, mode, runId, state.status]);
 
   return {
     state,

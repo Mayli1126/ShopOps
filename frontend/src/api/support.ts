@@ -82,13 +82,14 @@ export const consumerSupportApi = {
   create(
     body: SupportTicketCreateInput,
     idempotencyKey: string | undefined,
-    options: SupportRequestOptions = {},
+    options: SupportRequestOptions & { storeId?: string } = {},
   ): Promise<SupportTicket> {
     return apiData<SupportTicket>('/api/mall/support/tickets', {
       ...NO_STORE_SCOPE,
       method: 'POST',
       body,
       idempotencyKey,
+      headers: options.storeId ? { 'X-Store-Id': options.storeId } : undefined,
       signal: options.signal,
     });
   },

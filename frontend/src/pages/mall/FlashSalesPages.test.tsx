@@ -21,8 +21,21 @@ vi.mock('@/api/marketing', () => ({
   opsMarketingApi: {},
 }));
 
+vi.mock('@/api/catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/catalog')>();
+  return {
+    ...actual,
+    catalogApi: {
+      ...actual.catalogApi,
+      listStores: vi.fn(),
+    },
+  };
+});
+
+import { catalogApi } from '@/api/catalog';
 import { mallMarketingApi } from '@/api/marketing';
 
+const catalogMock = vi.mocked(catalogApi);
 const marketingMock = vi.mocked(mallMarketingApi);
 
 const ORDER_ID = '11111111-1111-7111-8111-111111111111';
@@ -122,6 +135,15 @@ describe('consumer flash-sale pages', () => {
     vi.clearAllMocks();
     resetAuthStoreForTests();
     setAuth('authenticated');
+    catalogMock.listStores.mockResolvedValue({
+      items: [
+        { id: 'store-1', name: '演示店铺一', status: 'ACTIVE' },
+        { id: 'store-2', name: '演示店铺二', status: 'ACTIVE' },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 100,
+    });
     marketingMock.listFlashSales.mockResolvedValue({
       items: [activity],
       total: 1,
@@ -234,5 +256,20 @@ describe('consumer flash-sale pages', () => {
       'href',
       `/orders/${ORDER_ID}`,
     );
+  });
+
+  it('auto-loads only stores with active flash sales when store_id is omitted', async () => {
+    marketingMock.listFlashSales.mockImplementation(async (query) => {
+      if (query.store_id === 'store-2') {
+        return { items: [], total: 0, page: 1, page_size: 50 };
+      }
+      return { items: [activity], total: 1, page: 1, page_size: 50 };
+    });
+
+    renderAt('/flash-sales');
+    expect(await screen.findByTestId('flash-sale-store-store-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('flash-sale-store-store-2')).not.toBeInTheDocument();
+    expect(screen.getByText('演示店铺一')).toBeInTheDocument();
+    expect(catalogMock.listStores).toHaveBeenCalled();
   });
 });

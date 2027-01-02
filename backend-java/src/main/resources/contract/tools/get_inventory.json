@@ -1,7 +1,7 @@
 {
   "name": "get_inventory",
   "version": "2.1",
-  "description": "查询当前店铺 SKU 库存（在库、预占、锁定、可用）。",
+  "description": "查询当前店铺 SKU 库存（在库、预占、锁定、可用），支持按 alert_type 过滤和按 available/on_hand/created_at 排序（精确全店排行榜）。",
   "handler": "JAVA",
   "access_type": "read",
   "risk_level": "low",
@@ -44,6 +44,28 @@
       "sku_id": {
         "type": "string",
         "format": "uuid"
+      },
+      "alert_type": {
+        "type": "string",
+        "enum": [
+          "OUT_OF_STOCK",
+          "LOW_STOCK",
+          "STOCKOUT_SOON",
+          "SLOW_MOVING",
+          "INVENTORY_INCONSISTENT"
+        ]
+      },
+      "sort": {
+        "type": "string",
+        "enum": [
+          "created_at",
+          "-created_at",
+          "available",
+          "-available",
+          "on_hand",
+          "-on_hand"
+        ],
+        "default": "-created_at"
       },
       "page": {
         "type": "integer",

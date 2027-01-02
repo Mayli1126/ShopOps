@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Button, Card, Pagination, Select, Space, Tag, Typography } from 'antd';
+import { DownloadOutlined } from '@ant-design/icons';
+import { Button, Card, Pagination, Select, Space, Tag, Typography, message } from 'antd';
 import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage, isApiError } from '@/api/errors';
+import { downloadAuthenticatedCsv } from '@/api/exportCsv';
 import { opsOrdersApi } from '@/api/opsOrders';
 import type { Order, OrderStatus } from '@/api/types';
 import { isPlatformAdmin, selectedStoreRole } from '@/auth/access';
@@ -122,13 +124,35 @@ export function OpsOrdersPage() {
   const total = ordersResource.data?.total ?? 0;
   const hasFilters = Boolean(state.status || state.riskLevel);
 
+  const handleExport = async () => {
+    const params = new URLSearchParams();
+    if (state.status) params.set('status', state.status);
+    if (state.riskLevel) params.set('risk_level', state.riskLevel);
+    if (state.sort) params.set('sort', state.sort);
+    const suffix = params.toString();
+    try {
+      await downloadAuthenticatedCsv(
+        suffix ? `/api/ops/orders/export?${suffix}` : '/api/ops/orders/export',
+        'shopops-orders.csv',
+      );
+      void message.success('订单 CSV 导出已开始');
+    } catch (err) {
+      void message.error(errorMessage(err));
+    }
+  };
+
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }} data-testid="ops-orders-page">
-      <div>
-        <Typography.Title level={2}>订单管理</Typography.Title>
-        <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-          仅展示当前选中店铺的订单；STORE_ADMIN/OPS 可发货，CS/APPROVER 只读。
-        </Typography.Paragraph>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <div>
+          <Typography.Title level={2}>订单管理</Typography.Title>
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+            仅展示当前选中店铺的订单；STORE_ADMIN/OPS 可发货，CS/APPROVER 只读。
+          </Typography.Paragraph>
+        </div>
+        <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>
+          导出 CSV
+        </Button>
       </div>
 
       <Space wrap data-testid="ops-order-filters">

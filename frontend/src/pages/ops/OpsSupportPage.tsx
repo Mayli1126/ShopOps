@@ -1,4 +1,5 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { RobotOutlined } from '@ant-design/icons';
 import { Button, Card, Pagination, Select, Space, Tag, Typography } from 'antd';
 import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage, isApiError } from '@/api/errors';
@@ -13,6 +14,7 @@ import { useAuthStore } from '@/auth/authStore';
 import { StateView } from '@/components/states/StateView';
 import { usePageTitle } from '@/pages/mall/usePageTitle';
 import { useConsumerResource } from '@/pages/consumer/useConsumerResource';
+import { StoreCsSettingsCard } from './components/StoreCsSettingsCard';
 import {
   SUPPORT_INTENTS,
   SUPPORT_INTENT_LABELS,
@@ -63,6 +65,8 @@ export function OpsSupportPage() {
   const storeRole = selectedStoreRole(stores, selectedStoreId);
   const platformAdmin = isPlatformAdmin(user?.platform_role);
   const readOnly = storeRole === 'APPROVER';
+  const canManageCsSettings = storeRole === 'STORE_ADMIN' || storeRole === 'OPS';
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const state = useMemo(
     () => parseOpsSupportParams(new URLSearchParams(searchKey)),
@@ -146,8 +150,23 @@ export function OpsSupportPage() {
             仅展示当前选中店铺的工单；STORE_ADMIN/OPS/CS 可发消息、分配与转人工，STORE_ADMIN/OPS/CS/APPROVER 可解决/关闭，全部店铺角色可只读查看。
           </Typography.Paragraph>
         </div>
-        <Space wrap>{readOnly ? <Tag>只读（不可发消息/分配/转人工；可解决/关闭）</Tag> : null}</Space>
+        <Space wrap>
+          {readOnly ? <Tag>只读（不可发消息/分配/转人工；可解决/关闭）</Tag> : null}
+          {selectedStoreId ? (
+            <Button
+              icon={<RobotOutlined />}
+              data-testid="toggle-store-cs-settings"
+              onClick={() => setSettingsOpen((v) => !v)}
+            >
+              {settingsOpen ? '收起 AI 客服设置' : 'AI 客服设置'}
+            </Button>
+          ) : null}
+        </Space>
       </div>
+
+      {settingsOpen && selectedStoreId ? (
+        <StoreCsSettingsCard storeId={selectedStoreId} canManage={canManageCsSettings} />
+      ) : null}
 
       <Space wrap data-testid="ops-support-filters">
         <Select

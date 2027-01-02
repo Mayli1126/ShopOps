@@ -347,7 +347,7 @@ public class InternalToolService {
             case "list_products" -> ToolInvokeResult.ok(toMap(productService.listProducts(
                     optText(args, "status"), optText(args, "category_id"),
                     optText(args, "keyword"), optInt(args, "page"), optInt(args, "page_size"),
-                    null)), "OK");
+                    optText(args, "sort"))), "OK");
             case "check_product_compliance" -> ToolInvokeResult.ok(
                     checkProductCompliance(userId, storeId, args), "OK");
             case "list_low_stock_products" -> ToolInvokeResult.ok(
@@ -360,8 +360,8 @@ public class InternalToolService {
             case "get_inventory" -> ToolInvokeResult.ok(fetchInventory(userId, storeId, args), "OK");
             case "list_purchase_orders" -> ToolInvokeResult.ok(toMap(
                     purchaseOrderService.listPurchaseOrders(userId, storeId,
-                            optText(args, "status"), null, optInt(args, "page"),
-                            optInt(args, "page_size"), null)), "OK");
+                            optText(args, "status"), optText(args, "sku_id"), optInt(args, "page"),
+                            optInt(args, "page_size"), optText(args, "sort"))), "OK");
             case "query_ad_performance" -> ToolInvokeResult.ok(adMetricsService.performance(
                     userId, storeId, text(args, "from"), text(args, "to"),
                     optText(args, "campaign_id"), optText(args, "product_id"),
@@ -378,7 +378,8 @@ public class InternalToolService {
                     getLogisticsStatus(userId, storeId, args), "OK");
             case "list_support_tickets" -> ToolInvokeResult.ok(toMap(
                     supportTicketService.list(userId, storeId, optText(args, "status"),
-                            null, null, optInt(args, "page"), optInt(args, "page_size"), null)),
+                            null, null, optInt(args, "page"), optInt(args, "page_size"),
+                            optText(args, "sort"))),
                     "OK");
             case "get_support_ticket" -> ToolInvokeResult.ok(toMap(
                     supportTicketService.detail(userId, storeId, text(args, "ticket_id"))), "OK");
@@ -386,8 +387,9 @@ public class InternalToolService {
                     userId, storeId, principal.runId(), args), "OK");
             case "list_anomaly_tickets" -> ToolInvokeResult.ok(toMap(anomalyService.list(
                     userId, storeId, null, null, optText(args, "status"),
-                    optText(args, "anomaly_type"), null, null, optInt(args, "page"),
-                    optInt(args, "page_size"), null)), "OK");
+                    optText(args, "anomaly_type"), optText(args, "risk_level"),
+                    optText(args, "priority"), optInt(args, "page"),
+                    optInt(args, "page_size"), optText(args, "sort"))), "OK");
             case "get_anomaly_context" -> ToolInvokeResult.ok(
                     anomalyContext(userId, storeId, args), "OK");
             case "verify_anomaly_result" -> ToolInvokeResult.ok(
@@ -535,8 +537,8 @@ public class InternalToolService {
             InventoryResponse response = inventoryService.getInventory(userId, storeId, skuId);
             return toMap(response);
         }
-        return toMap(inventoryService.listInventory(userId, storeId, null, null,
-                optInt(args, "page"), optInt(args, "page_size"), null));
+        return toMap(inventoryService.listInventory(userId, storeId, null, optText(args, "alert_type"),
+                optInt(args, "page"), optInt(args, "page_size"), optText(args, "sort")));
     }
 
     private Map<String, Object> findLowRoasCampaigns(String userId, String storeId, JsonNode args) {
